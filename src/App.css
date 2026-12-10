@@ -1,0 +1,90 @@
+:root {
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  color: #e6e6e6;
+  background: #1b1d21;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: 240px 1fr 320px;
+  grid-template-rows: 44px 1fr;
+  grid-template-areas:
+    "toolbar toolbar toolbar"
+    "sidebar graph details";
+  height: 100vh;
+}
+
+.toolbar {
+  grid-area: toolbar;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  border-bottom: 1px solid #2c2f36;
+  background: #22252a;
+}
+
+.brand {
+  font-weight: 700;
+  color: #f5b82e;
+}
+
+.actions {
+  display: flex;
+  gap: 4px;
+}
+
+.actions button {
+  background: transparent;
+  border: 1px solid #2c2f36;
+  border-radius: 4px;
+  color: inherit;
+  padding: 4px 10px;
+}
+
+.sidebar,
+.details {
+  padding: 8px 12px;
+  background: #1f2125;
+  overflow: auto;
+}
+
+.sidebar {
+  grid-area: sidebar;
+  border-right: 1px solid #2c2f36;
+}
+
+.details {
+  grid-area: details;
+  border-left: 1px solid #2c2f36;
+}
+
+h2 {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8b909a;
+  margin: 12px 0 6px;
+}
+
+.graph {
+  grid-area: graph;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty {
+  color: #8b909a;
+}
