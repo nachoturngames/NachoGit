@@ -22,11 +22,17 @@ interface Props {
   onSelect: (displayRow: number) => void;
   /** Bump `nonce` to scroll display row `index` into view. */
   scrollRequest: { index: number; nonce: number } | null;
+  /** Double-click on a ref badge: check it out. */
+  onCheckoutRef: (ref: RefInfo) => void;
+  onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+  /** Right-click on a commit row; `index` is the commit's index, not the display row. */
+  onCommitMenu: (e: React.MouseEvent, index: number) => void;
 }
 
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
 
-export function CommitGraph({ repo, wip, selected, onSelect, scrollRequest }: Props) {
+export function CommitGraph(props: Props) {
+  const { repo, wip, selected, onSelect, scrollRequest } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -192,8 +198,19 @@ export function CommitGraph({ repo, wip, selected, onSelect, scrollRequest }: Pr
         className={`commit-row${i === selected ? " selected" : ""}${c.merge ? " merge" : ""}`}
         style={{ top: i * ROW_H, gridTemplateColumns: columns }}
         onMouseDown={() => onSelect(i)}
+        onContextMenu={(e) => props.onCommitMenu(e, i - offset)}
       >
-        <div className="cell refs">{refs && <RefBadges refs={refs} color={c.color} head={repo.headBranch} />}</div>
+        <div className="cell refs">
+          {refs && (
+            <RefBadges
+              refs={refs}
+              color={c.color}
+              head={repo.headBranch}
+              onCheckout={props.onCheckoutRef}
+              onMenu={props.onRefMenu}
+            />
+          )}
+        </div>
         <div className="cell" />
         <div className="cell summary" title={c.summary}>
           {c.summary}
@@ -238,12 +255,30 @@ function defaultGraphWidth(lanes: number): number {
   return Math.max(MIN_GRAPH_W, GRAPH_PAD * 2 + Math.min(Math.max(lanes, 1), DEFAULT_LANES) * LANE_W);
 }
 
-function RefBadges({ refs, color, head }: { refs: RefInfo[]; color: number; head: string | null }) {
+function RefBadges(props: {
+  refs: RefInfo[];
+  color: number;
+  head: string | null;
+  onCheckout: (ref: RefInfo) => void;
+  onMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+}) {
+  const { refs, color, head } = props;
   const [first, ...rest] = refs;
-  const title = refs.map((r) => `${r.kind === "tag" ? "tag" : r.kind === "remote" ? "remote" : "branch"}: ${r.short}`).join("\n");
+  const title = [
+    ...refs.map((r) => `${r.kind === "tag" ? "tag" : r.kind === "remote" ? "remote" : "branch"}: ${r.short}`),
+    "Double-click to check out",
+  ].join("\n");
   return (
     <div className="ref-badges" title={title}>
-      <span className={`ref-badge ${first.kind}`} style={{ borderLeftColor: laneColor(color) }}>
+      <span
+        className={`ref-badge ${first.kind}`}
+        style={{ borderLeftColor: laneColor(color) }}
+        onDoubleClick={() => props.onCheckout(first)}
+        onContextMenu={(e) => {
+          e.stopPropagation();
+          props.onMenu(e, first);
+        }}
+      >
         {first.kind === "local" && first.short === head && <span className="head-mark">✓</span>}
         {first.kind === "tag" && <span className="tag-mark">◆</span>}
         {first.short}

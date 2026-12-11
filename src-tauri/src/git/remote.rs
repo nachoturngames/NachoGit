@@ -1,0 +1,323 @@
+//! Fetch, pull and push. These go through the `git` CLI so credential
+//! helpers, SSH agents and the user's remote config work as in a terminal.
+//! [`cli`] sets `GIT_TERMINAL_PROMPT=0`, so a remote that needs credentials
+//! git can't get fails with git's message instead of waiting on a prompt
+//! nobody can see.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use super::cli::{self, Access};
+
+/// How `pull` combines the fetched branch with local commits.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum PullMode {
+    /// Whatever the user's git config says (`pull.rebase`, `pull.ff`).
+    #[default]
+    Default,
+    /// Only fast-forward; fail if the branches have diverged.
+    FfOnly,
+    /// Merge, fast-forwarding when possible.
+    Merge,
+    /// Rebase local commits onto the fetched branch.
+    Rebase,
+}
+
+/// Fetches every remote, pruning remote branches that were deleted there.
+pub fn fetch(dir: &Path) -> Result<()> {
+    cli::write(dir, &["fetch", "--all", "--prune"], None)?;
+    Ok(())
+}
+
+/// Pulls the current branch's upstream into it.
+pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
+    let branch =
+        current_branch(dir)?.context("HEAD is detached; check out a branch to pull into")?;
+    if upstream_remote(dir, &branch)?.is_none() {
+        bail!(
+            "'{branch}' has no upstream branch to pull from. Push it first, or set one with \
+             `git branch --set-upstream-to`."
+        );
+    }
+    let mut args = vec!["pull"];
+    match mode {
+        PullMode::Default => {}
+        PullMode::FfOnly => args.push("--ff-only"),
+        PullMode::Merge => args.push("--no-rebase"),
+        PullMode::Rebase => args.push("--rebase"),
+    }
+    cli::write(dir, &args, None)?;
+    Ok(())
+}
+
+/// Pushes the current branch. A branch without an upstream is pushed to the
+/// default remote under the same name and starts tracking it. With `force`,
+/// pushes with `--force-with-lease`, which still refuses to overwrite
+/// commits on the remote that this repository hasn't fetched.
+pub fn push(dir: &Path, force: bool) -> Result<()> {
+    let branch = current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?;
+    let mut args = vec!["push"];
+    if force {
+        args.push("--force-with-lease");
+    }
+    if upstream_remote(dir, &branch)?.is_some() {
+        // git's own push.default and pushRemote config decide where it goes.
+        cli::write(dir, &args, None)?;
+        return Ok(());
+    }
+    let remote = default_remote(dir)?;
+    let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    args.extend(["--set-upstream", remote.as_str(), spec.as_str()]);
+    cli::write(dir, &args, None)?;
+    Ok(())
+}
+
+/// Short name of the checked-out branch; None when HEAD is detached.
+fn current_branch(dir: &Path) -> Result<Option<String>> {
+    let out = cli::run(
+        dir,
+        Access::Read,
+        &["symbolic-ref", "--short", "-q", "HEAD"],
+        None,
+        &[1],
+    )?;
+    let name = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok((!name.is_empty()).then_some(name))
+}
+
+fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
+    let out = cli::run(dir, Access::Read, &["config", "--get", key], None, &[1])?;
+    let value = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok((!value.is_empty()).then_some(value))
+}
+
+/// The remote `branch` tracks, if it has an upstream.
+fn upstream_remote(dir: &Path, branch: &str) -> Result<Option<String>> {
+    if config_get(dir, &format!("branch.{branch}.merge"))?.is_none() {
+        return Ok(None);
+    }
+    config_get(dir, &format!("branch.{branch}.remote"))
+}
+
+/// Where to push a branch that has no upstream yet: `remote.pushDefault`,
+/// else `origin`, else the only remote.
+fn default_remote(dir: &Path) -> Result<String> {
+    if let Some(remote) = config_get(dir, "remote.pushDefault")? {
+        return Ok(remote);
+    }
+    let out = cli::read(dir, &["remote"])?;
+    let remotes: Vec<String> = String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    match remotes.as_slice() {
+        [] => bail!(
+            "this repository has no remote to push to. Add one with `git remote add <name> <url>`."
+        ),
+        [only] => Ok(only.clone()),
+        _ if remotes.iter().any(|r| r == "origin") => Ok("origin".to_owned()),
+        _ => bail!(
+            "this repository has several remotes ({}) and none is the default. Set \
+             remote.pushDefault to choose one.",
+            remotes.join(", ")
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::status;
+    use crate::git::test_support::{bare_remote, clone_of, commit, git, temp_repo};
+    use std::fs;
+
+    /// A bare "server" with one commit on main, and two clones of it.
+    struct Setup {
+        server: std::path::PathBuf,
+        ana: std::path::PathBuf,
+        bo: std::path::PathBuf,
+    }
+
+    impl Setup {
+        fn new(name: &str) -> Self {
+            let server = bare_remote(&format!("{name}-server"));
+            let ana = clone_of(&server, &format!("{name}-ana"));
+            commit(&ana, "a.txt", "1\n", "base", 1_000);
+            push(&ana, false).unwrap();
+            let bo = clone_of(&server, &format!("{name}-bo"));
+            Setup { server, ana, bo }
+        }
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            for dir in [&self.server, &self.ana, &self.bo] {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    fn ahead_behind(dir: &Path) -> (u32, u32) {
+        let s = status::read(dir).unwrap();
+        (s.ahead, s.behind)
+    }
+
+    fn head(dir: &Path, rev: &str) -> String {
+        git(dir, &["rev-parse", rev])
+    }
+
+    #[test]
+    fn first_push_sets_the_upstream() {
+        let s = Setup::new("first-push");
+        let st = status::read(&s.ana).unwrap();
+        assert_eq!(st.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((st.ahead, st.behind), (0, 0));
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        assert_eq!(ahead_behind(&s.ana), (1, 0));
+        push(&s.ana, false).unwrap();
+        assert_eq!(ahead_behind(&s.ana), (0, 0));
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+    }
+
+    #[test]
+    fn new_branches_push_under_the_same_name() {
+        let s = Setup::new("push-branch");
+        git(&s.ana, &["switch", "-q", "-c", "feature/x"]);
+        commit(&s.ana, "b.txt", "1\n", "feature", 2_000);
+        assert_eq!(status::read(&s.ana).unwrap().upstream, None);
+        push(&s.ana, false).unwrap();
+        let st = status::read(&s.ana).unwrap();
+        assert_eq!(st.upstream.as_deref(), Some("origin/feature/x"));
+        assert_eq!(head(&s.server, "feature/x"), head(&s.ana, "HEAD"));
+    }
+
+    #[test]
+    fn fetch_counts_behind_and_pull_catches_up() {
+        let s = Setup::new("fetch-pull");
+        commit(&s.bo, "b.txt", "from bo\n", "bo's work", 2_000);
+        push(&s.bo, false).unwrap();
+
+        // Nothing is known until a fetch.
+        assert_eq!(ahead_behind(&s.ana), (0, 0));
+        fetch(&s.ana).unwrap();
+        assert_eq!(ahead_behind(&s.ana), (0, 1));
+
+        pull(&s.ana, PullMode::Default).unwrap();
+        assert_eq!(ahead_behind(&s.ana), (0, 0));
+        assert_eq!(
+            fs::read_to_string(s.ana.join("b.txt")).unwrap(),
+            "from bo\n"
+        );
+    }
+
+    #[test]
+    fn diverged_branches() {
+        let s = Setup::new("diverged");
+        commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
+        push(&s.bo, false).unwrap();
+        commit(&s.ana, "c.txt", "ana\n", "ana's work", 3_000);
+
+        let err = push(&s.ana, false).unwrap_err().to_string();
+        assert!(err.contains("rejected"), "{err}");
+        fetch(&s.ana).unwrap();
+        assert_eq!(ahead_behind(&s.ana), (1, 1));
+
+        let err = pull(&s.ana, PullMode::FfOnly).unwrap_err().to_string();
+        assert!(err.contains("fast-forward"), "{err}");
+        pull(&s.ana, PullMode::Rebase).unwrap();
+        assert_eq!(ahead_behind(&s.ana), (1, 0));
+        // Rebased, not merged: history stays linear.
+        assert_eq!(
+            git(&s.ana, &["rev-list", "--count", "--merges", "HEAD"]),
+            "0"
+        );
+        push(&s.ana, false).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+    }
+
+    #[test]
+    fn pull_merge_creates_a_merge_commit() {
+        let s = Setup::new("pull-merge");
+        commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
+        push(&s.bo, false).unwrap();
+        commit(&s.ana, "c.txt", "ana\n", "ana's work", 3_000);
+        pull(&s.ana, PullMode::Merge).unwrap();
+        assert_eq!(
+            git(&s.ana, &["rev-list", "--count", "--merges", "HEAD"]),
+            "1"
+        );
+        assert_eq!(ahead_behind(&s.ana), (2, 0));
+    }
+
+    #[test]
+    fn force_push_with_lease_replaces_a_rewritten_commit() {
+        let s = Setup::new("force");
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        push(&s.ana, false).unwrap();
+        git(
+            &s.ana,
+            &["commit", "-q", "--amend", "-m", "second, reworded"],
+        );
+        assert_eq!(ahead_behind(&s.ana), (1, 1));
+
+        assert!(push(&s.ana, false).is_err());
+        push(&s.ana, true).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+    }
+
+    #[test]
+    fn force_with_lease_refuses_unfetched_remote_work() {
+        let s = Setup::new("lease");
+        // Bo pushes work Ana hasn't fetched; Ana's forced push must not erase it.
+        commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
+        push(&s.bo, false).unwrap();
+        let bo_head = head(&s.bo, "HEAD");
+        git(&s.ana, &["commit", "-q", "--amend", "-m", "base, reworded"]);
+
+        let err = push(&s.ana, true).unwrap_err().to_string();
+        assert!(
+            err.contains("stale info") || err.contains("rejected"),
+            "{err}"
+        );
+        assert_eq!(head(&s.server, "main"), bo_head);
+    }
+
+    #[test]
+    fn helpful_errors_without_upstream_or_remote() {
+        let s = Setup::new("no-upstream");
+        git(&s.ana, &["switch", "-q", "-c", "local-only"]);
+        let err = pull(&s.ana, PullMode::Default).unwrap_err().to_string();
+        assert!(err.contains("no upstream"), "{err}");
+
+        git(&s.ana, &["switch", "-q", "--detach"]);
+        let err = push(&s.ana, false).unwrap_err().to_string();
+        assert!(err.contains("detached"), "{err}");
+
+        let lonely = temp_repo("no-remote");
+        commit(&lonely, "a.txt", "1\n", "base", 1_000);
+        let err = push(&lonely, false).unwrap_err().to_string();
+        assert!(err.contains("no remote"), "{err}");
+        let _ = fs::remove_dir_all(&lonely);
+    }
+
+    #[test]
+    fn git_errors_from_an_unreachable_remote_are_passed_on() {
+        let s = Setup::new("unreachable");
+        let missing = s.server.with_extension("missing");
+        git(
+            &s.ana,
+            &["remote", "set-url", "origin", missing.to_str().unwrap()],
+        );
+        let err = fetch(&s.ana).unwrap_err().to_string();
+        assert!(err.starts_with("git fetch failed:"), "{err}");
+        assert!(
+            err.contains("does not appear to be a git repository"),
+            "{err}"
+        );
+    }
+}

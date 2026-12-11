@@ -1,9 +1,11 @@
 //! Git engine. Reads mostly go through gitoxide; changes go through the `git` CLI.
 
+pub mod branch;
 pub mod cli;
 pub mod diff;
 pub mod graph;
 pub mod index;
+pub mod remote;
 pub mod repo;
 pub mod status;
 

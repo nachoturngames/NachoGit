@@ -1,23 +1,82 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import { commitDetails, launchPath, openRepo, pickRepoFolder, workingStatus } from "./api";
+import {
+  checkout,
+  commitDetails,
+  createBranch,
+  deleteBranch,
+  fetchAll,
+  launchPath,
+  openRepo,
+  pickRepoFolder,
+  pull,
+  push,
+  renameBranch,
+  workingStatus,
+} from "./api";
 import { CommitGraph } from "./components/CommitGraph";
+import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
+import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
 import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
+import { Toolbar } from "./components/Toolbar";
+import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { changeCount } from "./lib/status";
-import type { CommitDetails, DiffTarget, RepoSnapshot, WorkingStatus } from "./types";
+import type {
+  CheckoutTarget,
+  CommitDetails,
+  CommitRow,
+  DiffTarget,
+  PullMode,
+  RefInfo,
+  RepoSnapshot,
+  WorkingStatus,
+} from "./types";
 
-const COMING_SOON = ["Undo", "Redo", "Pull", "Push", "Branch", "Stash"];
+/** An error to show in the banner, with an optional follow-up such as "Force push…". */
+interface AppError {
+  message: string;
+  action?: { label: string; run: () => void };
+}
 
+const PULL_MODE_KEY = "nachogit.pullMode";
 
+function savedPullMode(): PullMode {
+  try {
+    const saved = localStorage.getItem(PULL_MODE_KEY);
+    if (saved === "default" || saved === "ff-only" || saved === "merge" || saved === "rebase") return saved;
+  } catch {
+    // Storage blocked: use the default.
+  }
+  return "default";
+}
+
+/** A rejected push that a force push could get past (git's ref status, or its usual hint). */
+function looksRejected(message: string): boolean {
+  return /\[rejected\]|non-fast-forward|fetch first|stale info/.test(message);
+}
+
+function checkoutTarget(ref: RefInfo): CheckoutTarget {
+  if (ref.kind === "local") return { kind: "local", name: ref.short };
+  if (ref.kind === "remote") return { kind: "remote", name: ref.short };
+  return { kind: "detached", target: ref.name };
+}
 
 function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<AppError | null>(null);
+  const setError = useCallback(
+    (e: unknown, action?: AppError["action"]) => setErrorState(e === null ? null : { message: String(e), action }),
+    [],
+  );
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  const [menu, setMenu] = useState<MenuSpec | null>(null);
+  const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
 
   // Selected commit index (-1 for none), or the WIP row when `wipSelected`.
@@ -48,10 +107,14 @@ function App() {
   // a repository chosen after it.
   const loadSeq = useRef(0);
 
-  const load = useCallback(async (path: string, keepSelection = false) => {
+  // `quiet` reloads after an operation: no "Opening…" overlay, and the
+  // operation's own error, if any, stays up.
+  const load = useCallback(async (path: string, keepSelection = false, quiet = false) => {
     const seq = ++loadSeq.current;
-    setOpening(path);
-    setError(null);
+    if (!quiet) {
+      setOpening(path);
+      setError(null);
+    }
     try {
       const snap = await openRepo(path);
       if (seq !== loadSeq.current) return;
@@ -78,11 +141,11 @@ function App() {
       setDiffTarget(null);
       if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
     } catch (e) {
-      if (seq === loadSeq.current) setError(String(e));
+      if (seq === loadSeq.current) setError(e);
     } finally {
       if (seq === loadSeq.current) setOpening(null);
     }
-  }, []);
+  }, [setError]);
 
   // On launch, open the repository given on the command line, or else the
   // last one used. Runs once, even under StrictMode.
@@ -119,9 +182,9 @@ function App() {
         setStatus(s);
       }
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
-  }, [load]);
+  }, [load, setError]);
 
   useEffect(() => {
     const onFocus = () => void refreshStatus();
@@ -192,46 +255,286 @@ function App() {
     if (path) await load(path);
   }
 
+  // ---------- Branches, fetch, pull and push ----------
+
+  /**
+   * Runs a git operation with a busy label, then reloads the repository,
+   * even after a failure: a failed pull can still leave new commits or
+   * conflicts behind. `followUp` can offer a next step for the error.
+   */
+  async function runGit(
+    label: string,
+    op: (path: string) => Promise<void>,
+    opts: { selectHead?: boolean; followUp?: (message: string) => AppError["action"] } = {},
+  ) {
+    const path = repo?.path;
+    if (!path || busy) return;
+    setBusy(label);
+    setError(null);
+    try {
+      await op(path);
+    } catch (e) {
+      setError(e, opts.followUp?.(String(e)));
+    } finally {
+      setBusy(null);
+      await load(path, !opts.selectHead, true);
+    }
+  }
+
+  /** Closes `spec` only if it's still the open dialog, so a dialog can open the next one. */
+  const closeDialog = (spec: DialogSpec) => setDialog((d) => (d === spec ? null : d));
+
+  function openDialog(spec: DialogSpec) {
+    setMenu(null);
+    setDialog(spec);
+  }
+
+  function checkoutRef(ref: RefInfo) {
+    const headBranch = status?.headBranch ?? repo?.headBranch;
+    if (ref.kind === "local" && ref.short === headBranch) return;
+    void runGit(`Checking out ${ref.short}…`, (path) => checkout(path, checkoutTarget(ref)), { selectHead: true });
+  }
+
+  function checkoutCommit(c: CommitRow) {
+    void runGit(`Checking out ${shortId(c.id)}…`, (path) => checkout(path, { kind: "detached", target: c.id }), {
+      selectHead: true,
+    });
+  }
+
+  /** Asks for a name and creates a branch at `start`: the selected commit by default, else HEAD. */
+  function newBranch(start?: { id: string; label: string }) {
+    if (!repo) return;
+    const at =
+      start ??
+      (!wipSelected && selected >= 0 && repo.commits[selected]
+        ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
+        : repo.headId
+          ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
+          : null);
+    if (!at) return;
+    const path = repo.path;
+    openDialog({
+      title: "Create branch",
+      message: (
+        <>
+          Starting at <code>{at.label}</code>
+        </>
+      ),
+      input: { value: "", placeholder: "Branch name" },
+      checkbox: { label: "Check out the new branch", checked: true },
+      confirmLabel: "Create",
+      onConfirm: async (name, checked) => {
+        try {
+          await createBranch(path, name, at.id, checked);
+        } catch (e) {
+          return String(e);
+        }
+        await load(path, !checked, true);
+      },
+    });
+  }
+
+  function renameRef(ref: RefInfo) {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: `Rename ${ref.short}`,
+      input: { value: ref.short },
+      confirmLabel: "Rename",
+      onConfirm: async (name) => {
+        if (name === ref.short) return;
+        try {
+          await renameBranch(path, ref.short, name);
+        } catch (e) {
+          return String(e);
+        }
+        await load(path, true, true);
+      },
+    });
+  }
+
+  function deleteRef(ref: RefInfo) {
+    if (!repo) return;
+    const path = repo.path;
+    const spec: DialogSpec = {
+      title: `Delete ${ref.short}?`,
+      message: "Deletes the local branch only. Branches on remotes stay as they are.",
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await deleteBranch(path, ref.short, false);
+        } catch (e) {
+          // Usually unmerged commits. Show git's reason and offer to force it.
+          openDialog({
+            title: `${ref.short} wasn't deleted`,
+            message: <pre className="git-output">{String(e)}</pre>,
+            confirmLabel: "Delete anyway",
+            danger: true,
+            onConfirm: async () => {
+              try {
+                await deleteBranch(path, ref.short, true);
+              } catch (e2) {
+                return String(e2);
+              }
+              await load(path, true, true);
+            },
+          });
+          return;
+        }
+        await load(path, true, true);
+      },
+    };
+    openDialog(spec);
+  }
+
+  function doFetch() {
+    void runGit("Fetching…", fetchAll);
+  }
+
+  function doPull(mode: PullMode) {
+    void runGit("Pulling…", (path) => pull(path, mode));
+  }
+
+  function changePullMode(mode: PullMode) {
+    setPullMode(mode);
+    try {
+      localStorage.setItem(PULL_MODE_KEY, mode);
+    } catch {
+      // Not remembered; fine.
+    }
+  }
+
+  function doPush() {
+    void runGit("Pushing…", (path) => push(path, false), {
+      followUp: (message) =>
+        looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined,
+    });
+  }
+
+  function confirmForcePush() {
+    const branch = status?.headBranch ?? repo?.headBranch ?? "this branch";
+    const upstream = status?.upstream;
+    openDialog({
+      title: `Force push ${branch}?`,
+      message: (
+        <>
+          Replaces {upstream ? <code>{upstream}</code> : "the remote branch"} with your local {branch}, dropping
+          commits there that aren't in yours. It uses <code>--force-with-lease</code>, so it still refuses if the
+          remote has commits you haven't fetched.
+        </>
+      ),
+      confirmLabel: "Force push",
+      danger: true,
+      onConfirm: () => {
+        void runGit("Force pushing…", (path) => push(path, true));
+      },
+    });
+  }
+
+  function refMenu(e: React.MouseEvent, ref: RefInfo) {
+    e.preventDefault();
+    const headBranch = status?.headBranch ?? repo?.headBranch;
+    const isHead = ref.kind === "local" && ref.short === headBranch;
+    const items: MenuItem[] = [
+      {
+        label:
+          ref.kind === "remote"
+            ? `Check out ${ref.short.slice(ref.short.indexOf("/") + 1)}`
+            : ref.kind === "tag"
+              ? "Check out (detached HEAD)"
+              : "Check out",
+        disabled: isHead,
+        onSelect: () => checkoutRef(ref),
+      },
+      { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
+    ];
+    if (ref.kind === "local") {
+      items.push(
+        { label: "Rename…", onSelect: () => renameRef(ref) },
+        "separator",
+        {
+          label: "Delete…",
+          danger: true,
+          disabled: isHead,
+          title: isHead ? "Check out another branch first" : undefined,
+          onSelect: () => deleteRef(ref),
+        },
+      );
+    }
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
+  function commitMenu(e: React.MouseEvent, index: number) {
+    e.preventDefault();
+    const c = repo?.commits[index];
+    if (!repo || !c) return;
+    const headBranch = status?.headBranch ?? repo.headBranch;
+    const refs = repo.refs.filter((r) => r.target === c.id && r.kind !== "tag");
+    const items: MenuItem[] = [
+      { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
+      ...refs
+        .filter((r) => !(r.kind === "local" && r.short === headBranch))
+        .map((r) => ({ label: `Check out ${r.short}`, onSelect: () => checkoutRef(r) })),
+      {
+        label: "Check out this commit (detached HEAD)",
+        disabled: c.id === repo.headId && !headBranch,
+        onSelect: () => checkoutCommit(c),
+      },
+    ];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
   return (
     <div className={`shell${repo ? "" : " no-repo"}`}>
-      <header className="toolbar">
-        <span className="brand">NachoGit</span>
-        {repo && (
-          <div className="repo-label" title={repo.path}>
-            <span className="repo-name">{repo.name}</span>
-            <span className="muted">{repo.headBranch ? `⎇ ${repo.headBranch}` : "detached HEAD"}</span>
-          </div>
-        )}
-        <nav className="actions">
-          <button onClick={chooseRepo} disabled={opening !== null}>
-            Open
-          </button>
-          {repo && (
-            <button onClick={() => load(repo.path, true)} disabled={opening !== null} title="Reload the repository">
-              Refresh
-            </button>
-          )}
-          <span className="divider" />
-          {COMING_SOON.map((a) => (
-            <button key={a} disabled title="Coming soon">
-              {a}
-            </button>
-          ))}
-        </nav>
-      </header>
+      <Toolbar
+        repo={repo}
+        status={status}
+        busy={busy}
+        opening={opening !== null}
+        pullMode={pullMode}
+        onOpen={chooseRepo}
+        onRefresh={() => repo && void load(repo.path, true)}
+        onPull={doPull}
+        onPullModeChange={changePullMode}
+        onFetch={doFetch}
+        onPush={doPush}
+        onBranch={() => newBranch()}
+        onMenu={setMenu}
+      />
 
       {error && (
         <div className="error-banner" role="alert">
-          {error}
-          <button className="link" onClick={() => setError(null)}>
-            Dismiss
-          </button>
+          <pre className="git-output">{error.message}</pre>
+          <div className="banner-actions">
+            {error.action && (
+              <button
+                className="link"
+                onClick={() => {
+                  const run = error.action?.run;
+                  setError(null);
+                  run?.();
+                }}
+              >
+                {error.action.label}
+              </button>
+            )}
+            <button className="link" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
       {repo ? (
         <>
-          <Sidebar repo={repo} onJump={jumpTo} />
+          <Sidebar
+            repo={repo}
+            headBranch={status?.headBranch ?? repo.headBranch}
+            onJump={jumpTo}
+            onCheckout={checkoutRef}
+            onRefMenu={refMenu}
+          />
           <main className="graph">
             {diffTarget ? (
               <DiffView
@@ -249,6 +552,9 @@ function App() {
                 selected={displaySelected}
                 onSelect={selectDisplayRow}
                 scrollRequest={scrollRequest && { index: scrollRequest.index + offset, nonce: scrollRequest.nonce }}
+                onCheckoutRef={checkoutRef}
+                onRefMenu={refMenu}
+                onCommitMenu={commitMenu}
               />
             )}
           </main>
@@ -306,6 +612,9 @@ function App() {
           )}
         </main>
       )}
+
+      {dialog && <Dialog key={dialog.title} spec={dialog} onClose={() => closeDialog(dialog)} />}
+      {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
 
       {opening && (
         <div className="loading-overlay">

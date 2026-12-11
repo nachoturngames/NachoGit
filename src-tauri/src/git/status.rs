@@ -20,6 +20,12 @@ pub struct WorkingStatus {
     pub head_id: Option<String>,
     /// The checked-out branch; None when HEAD is detached.
     pub head_branch: Option<String>,
+    /// The branch's upstream, e.g. `origin/main`; None when it has none.
+    pub upstream: Option<String>,
+    /// Commits on the branch that its upstream doesn't have, as of the last fetch.
+    pub ahead: u32,
+    /// Commits on the upstream that the branch doesn't have, as of the last fetch.
+    pub behind: u32,
 }
 
 #[cfg(test)]
@@ -89,12 +95,26 @@ fn parse(out: &str) -> WorkingStatus {
     while let Some(record) = records.next() {
         let kind = record.as_bytes()[0];
         match kind {
-            // Headers: `# branch.oid <id|(initial)>`, `# branch.head <name|(detached)>`.
+            // Headers: `# branch.oid <id|(initial)>`, `# branch.head <name|(detached)>`,
+            // and with an upstream `# branch.upstream <name>` and `# branch.ab +A -B`.
             b'#' => {
                 if let Some(id) = record.strip_prefix("# branch.oid ") {
                     status.head_id = (id != "(initial)").then(|| id.to_owned());
                 } else if let Some(name) = record.strip_prefix("# branch.head ") {
                     status.head_branch = (name != "(detached)").then(|| name.to_owned());
+                } else if let Some(name) = record.strip_prefix("# branch.upstream ") {
+                    status.upstream = Some(name.to_owned());
+                } else if let Some(ab) = record.strip_prefix("# branch.ab ") {
+                    let mut counts = ab.split(' ');
+                    let mut count = |sign: char| {
+                        counts
+                            .next()
+                            .and_then(|c| c.strip_prefix(sign))
+                            .and_then(|c| c.parse().ok())
+                            .unwrap_or(0)
+                    };
+                    status.ahead = count('+');
+                    status.behind = count('-');
                 }
             }
             // Ordinary change: `1 XY sub mH mI mW hH hI path`
@@ -177,6 +197,7 @@ mod tests {
             "# branch.oid 0123abcd",
             "# branch.head main",
             "# branch.upstream origin/main",
+            "# branch.ab +2 -15",
             "1 M. N... 100644 100644 100644 aaa bbb staged.txt",
             "1 .M N... 100644 100644 100644 aaa aaa unstaged.txt",
             "1 MM N... 100644 100644 100644 aaa bbb both.txt",
@@ -218,6 +239,8 @@ mod tests {
         );
         assert_eq!(s.head_id.as_deref(), Some("0123abcd"));
         assert_eq!(s.head_branch.as_deref(), Some("main"));
+        assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((s.ahead, s.behind), (2, 15));
     }
 
     #[test]

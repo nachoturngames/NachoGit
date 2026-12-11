@@ -994,3 +994,247 @@ code,
   border-radius: 8px;
   background: var(--toolbar);
 }
+
+/* ---------- Toolbar: split button, counts, busy ---------- */
+
+.split {
+  display: inline-flex;
+}
+
+.actions .split button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.actions .split button.caret {
+  padding: 4px 6px;
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.count-badge {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--brand);
+  color: #16181c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.busy + .actions {
+  margin-left: 0;
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- Git output in errors ---------- */
+
+.git-output {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ---------- Dialog ---------- */
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 15vh;
+  background: rgb(0 0 0 / 0.4);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(440px, 90vw);
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--toolbar);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.dialog-message {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.dialog-message code {
+  color: var(--text);
+}
+
+.dialog input:not([type="checkbox"]) {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.dialog input:not([type="checkbox"]):focus {
+  border-color: var(--brand);
+}
+
+.dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #3a2326;
+  color: #ffcdd2;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog-buttons button {
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dialog-buttons .primary {
+  border: none;
+}
+
+.secondary {
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button.danger {
+  border: none;
+  background: var(--danger);
+  color: #16181c;
+}
+
+.dialog-buttons button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------- Context menu ---------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--toolbar);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.context-menu button:hover:not(:disabled),
+.context-menu button:focus-visible {
+  background: var(--selected);
+  outline: none;
+}
+
+.context-menu button.danger {
+  background: none;
+  color: var(--danger);
+}
+
+.context-menu button.danger:hover:not(:disabled) {
+  background: #3a2326;
+}
+
+.context-menu button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+
+.ref-badge {
+  cursor: default;
+}
