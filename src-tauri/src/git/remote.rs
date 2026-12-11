@@ -89,11 +89,16 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     if force {
         args.push("--force-with-lease".to_owned());
     }
-    // A first push through push mappings tracks the first branch they send
-    // it to, in config order; a push to tags only, or to names git resolves
-    // itself, sets no upstream.
+    // A first push through push mappings tracks where it went. With one
+    // destination, git's --set-upstream decides, as it would for a plain
+    // push: it resolves a short name and sets nothing for a tag. With
+    // several, it tracks the first branch among them, in config order.
     let mut track = None;
     let dests = match (mapped, &upstream) {
+        (Some(dests), None) if dests.len() == 1 => {
+            args.push("--set-upstream".to_owned());
+            dests
+        }
         (Some(dests), None) => {
             track = dests.iter().find(|d| d.starts_with("refs/heads/")).cloned();
             dests
@@ -581,6 +586,35 @@ mod tests {
             status::read(&s.ana).unwrap().upstream.as_deref(),
             Some("origin/topic")
         );
+    }
+
+    #[test]
+    fn a_mapped_first_push_to_a_short_name_tracks_it() {
+        let s = Setup::new("map-short");
+        git(&s.ana, &["switch", "-q", "-c", "topic"]);
+        git(
+            &s.ana,
+            &["config", "remote.origin.push", "refs/heads/topic:topic"],
+        );
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(
+            status::read(&s.ana).unwrap().upstream.as_deref(),
+            Some("origin/topic")
+        );
+
+        // A tag destination pushes but sets no upstream.
+        git(&s.ana, &["switch", "-q", "-c", "tagged"]);
+        git(
+            &s.ana,
+            &[
+                "config",
+                "remote.origin.push",
+                "refs/heads/tagged:refs/tags/v1",
+            ],
+        );
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "refs/tags/v1"), head(&s.ana, "HEAD"));
+        assert_eq!(status::read(&s.ana).unwrap().upstream, None);
     }
 
     #[test]
