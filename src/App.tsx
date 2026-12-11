@@ -21,11 +21,13 @@ import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
-import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
+import { StagingPanel } from "./components/StagingPanel";
 import { Toolbar } from "./components/Toolbar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
+import { findCommits, stepMatch } from "./lib/search";
 import { changeCount, changeKinds } from "./lib/status";
 import type {
   CheckoutTarget,
@@ -265,27 +267,16 @@ function App() {
   );
 
   // Commit search: matches a message or author, or the start of an id.
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q || !repo) return [];
-    const found: number[] = [];
-    repo.commits.forEach((c, i) => {
-      if (c.summary.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.id.startsWith(q)) {
-        found.push(i);
-      }
-    });
-    return found;
-  }, [repo, query]);
+  const matches = useMemo(() => (repo ? findCommits(repo.commits, query) : []), [repo, query]);
 
   function searchFor(q: string) {
     setQuery(q);
     setMatchPos(-1);
   }
 
-  function stepMatch(direction: 1 | -1) {
-    if (!repo || matches.length === 0) return;
-    const n = matches.length;
-    const next = matchPos < 0 ? (direction > 0 ? 0 : n - 1) : (matchPos + direction + n) % n;
+  function stepToMatch(direction: 1 | -1) {
+    const next = stepMatch(matchPos, direction, matches.length);
+    if (!repo || next < 0) return;
     setMatchPos(next);
     jumpTo(repo.commits[matches[next]].id, false);
   }
@@ -595,7 +586,7 @@ function App() {
         opening={opening !== null}
         pullMode={pullMode}
         recent={recent}
-        search={{ query, onQuery: searchFor, onStep: stepMatch, matches: matches.length, current: matchPos }}
+        search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
         onOpen={chooseRepo}
         onOpenPath={(p) => void load(p)}
         onCheckoutBranch={(name) => {

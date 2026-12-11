@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { commit, commitDetails, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
+import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { changeCount } from "../lib/status";
 import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, WorkingStatus } from "../types";
 
@@ -25,26 +26,6 @@ interface Props {
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
-}
-
-export interface CommitDraft {
-  summary: string;
-  description: string;
-  amend: boolean;
-  /** The HEAD message loaded for amending, to tell whether the user has edited it. */
-  amendSource: string | null;
-}
-
-export const EMPTY_DRAFT: CommitDraft = { summary: "", description: "", amend: false, amendSource: null };
-
-function draftMessage(d: CommitDraft): string {
-  return [d.summary.trim(), d.description.trim()].filter(Boolean).join("\n\n");
-}
-
-/** Turns amend off. A prefilled message the user hasn't edited goes with it. */
-export function withoutAmend(d: CommitDraft): CommitDraft {
-  if (d.amendSource !== null && draftMessage(d) === d.amendSource.trim()) return EMPTY_DRAFT;
-  return { ...d, amend: false, amendSource: null };
 }
 
 const LETTER: Record<ChangeKind, string> = {

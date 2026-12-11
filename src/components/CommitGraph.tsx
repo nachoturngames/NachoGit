@@ -131,6 +131,7 @@ export function CommitGraph(props: Props) {
     // Only react to new requests: the parent passes a fresh object on every
     // render, and focusing the graph each time would pull focus out of any
     // text field being typed in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollRequest?.nonce]);
 
   function onKeyDown(e: React.KeyboardEvent) {
