@@ -69,7 +69,6 @@ function checkoutTarget(ref: RefInfo): CheckoutTarget {
   return { kind: "detached", target: ref.name };
 }
 
-
 const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
@@ -97,9 +96,7 @@ function App() {
   const [wipSelected, setWipSelected] = useState(false);
   // Commit index to scroll to; -1 means the WIP row.
   // `focus: false` scrolls without moving keyboard focus to the graph (commit search keeps it).
-  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(
-    null,
-  );
+  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(null);
   const [status, setStatus] = useState<WorkingStatus | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
@@ -128,52 +125,55 @@ function App() {
 
   // `quiet` reloads after an operation: no "Opening…" overlay, and the
   // operation's own error, if any, stays up.
-  const load = useCallback(async (path: string, keepSelection = false, quiet = false) => {
-    if (quiet && path !== activePath.current) return;
-    if (!quiet) activePath.current = path;
-    const seq = ++loadSeq.current;
-    if (!quiet) {
-      setOpening(path);
-      setError(null);
-    }
-    try {
-      const snap = await openRepo(path);
-      if (seq !== loadSeq.current) return;
-      const prev = repoRef.current;
-      const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
-      const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
-      const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
-      const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
-
-      const snapStatus = await workingStatus(snap.path).catch(() => null);
-      if (seq !== loadSeq.current) return;
-
-      if (prev?.path !== snap.path) {
-        setDraft(EMPTY_DRAFT);
-      } else if (prev.headId !== snap.headId) {
-        // An amend draft was made for the old HEAD and may hold its message.
-        setDraft((d) => (d.amend ? withoutAmend(d) : d));
+  const load = useCallback(
+    async (path: string, keepSelection = false, quiet = false) => {
+      if (quiet && path !== activePath.current) return;
+      if (!quiet) activePath.current = path;
+      const seq = ++loadSeq.current;
+      if (!quiet) {
+        setOpening(path);
+        setError(null);
       }
-      // The backend resolves subfolders and symlinks to the repository root,
-      // which is the path operations will report under.
-      if (!quiet) activePath.current = snap.path;
-      setRecent(rememberRepo(snap.path));
-      setRepo(snap);
-      setStatus(snapStatus);
-      setSelected(next);
-      setWipSelected(false);
-      setDiffTarget(null);
-      if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
-    } catch (e) {
-      if (seq === loadSeq.current) {
-        setError(e);
-        // The open failed, so the repository on screen is still the active one.
-        if (!quiet) activePath.current = repoRef.current?.path ?? null;
+      try {
+        const snap = await openRepo(path);
+        if (seq !== loadSeq.current) return;
+        const prev = repoRef.current;
+        const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
+        const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
+        const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
+        const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
+
+        const snapStatus = await workingStatus(snap.path).catch(() => null);
+        if (seq !== loadSeq.current) return;
+
+        if (prev?.path !== snap.path) {
+          setDraft(EMPTY_DRAFT);
+        } else if (prev.headId !== snap.headId) {
+          // An amend draft was made for the old HEAD and may hold its message.
+          setDraft((d) => (d.amend ? withoutAmend(d) : d));
+        }
+        // The backend resolves subfolders and symlinks to the repository root,
+        // which is the path operations will report under.
+        if (!quiet) activePath.current = snap.path;
+        setRecent(rememberRepo(snap.path));
+        setRepo(snap);
+        setStatus(snapStatus);
+        setSelected(next);
+        setWipSelected(false);
+        setDiffTarget(null);
+        if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
+      } catch (e) {
+        if (seq === loadSeq.current) {
+          setError(e);
+          // The open failed, so the repository on screen is still the active one.
+          if (!quiet) activePath.current = repoRef.current?.path ?? null;
+        }
+      } finally {
+        if (seq === loadSeq.current) setOpening(null);
       }
-    } finally {
-      if (seq === loadSeq.current) setOpening(null);
-    }
-  }, [setError]);
+    },
+    [setError],
+  );
 
   // On launch, open the repository given on the command line, or else the
   // last one used. Runs once, even under StrictMode.
@@ -491,8 +491,7 @@ function App() {
 
   function doPush() {
     void runGit("Pushing…", (path) => push(path, false, null), {
-      followUp: (message) =>
-        looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined,
+      followUp: (message) => (looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined),
     });
   }
 
@@ -536,17 +535,13 @@ function App() {
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
     if (ref.kind === "local") {
-      items.push(
-        { label: "Rename…", onSelect: () => renameRef(ref) },
-        "separator",
-        {
-          label: "Delete…",
-          danger: true,
-          disabled: isHead,
-          title: isHead ? "Check out another branch first" : undefined,
-          onSelect: () => deleteRef(ref),
-        },
-      );
+      items.push({ label: "Rename…", onSelect: () => renameRef(ref) }, "separator", {
+        label: "Delete…",
+        danger: true,
+        disabled: isHead,
+        title: isHead ? "Check out another branch first" : undefined,
+        onSelect: () => deleteRef(ref),
+      });
     }
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
@@ -560,9 +555,7 @@ function App() {
     const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
     // A remote branch with a local branch of the same name here would just
     // switch to that local branch, so list it once.
-    const refs = here.filter(
-      (r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)),
-    );
+    const refs = here.filter((r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)));
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
       ...refs

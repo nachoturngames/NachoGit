@@ -114,7 +114,8 @@ export function StagingPanel(props: Props) {
     );
   }
 
-  const canCommit = !locked && summary.trim() !== "" && (status.staged.length > 0 || amend) && status.conflicted.length === 0;
+  const canCommit =
+    !locked && summary.trim() !== "" && (status.staged.length > 0 || amend) && status.conflicted.length === 0;
   const isOpen = (e: StatusEntry, source: DiffSource) =>
     props.openFile?.kind === "working" &&
     props.openFile.file === e.path &&
@@ -149,7 +150,9 @@ export function StagingPanel(props: Props) {
       <FileSection
         title="Unstaged"
         count={status.unstaged.length}
-        action={status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null}
+        action={
+          status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null
+        }
         disabled={locked}
       >
         {status.unstaged.map((e) => (

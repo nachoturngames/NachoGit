@@ -42,9 +42,7 @@ if (tag !== undefined && tag !== `v${version}`) {
   problems.push(`The tag ${tag} doesn't match the version ${version}; expected v${version}.`);
 }
 if (release && !/^[A-Za-z0-9+/=]{40,}$/.test(tauriConf.plugins?.updater?.pubkey ?? "")) {
-  problems.push(
-    "plugins.updater.pubkey in src-tauri/tauri.conf.json isn't a public key yet. See RELEASING.md.",
-  );
+  problems.push("plugins.updater.pubkey in src-tauri/tauri.conf.json isn't a public key yet. See RELEASING.md.");
 }
 
 if (problems.length > 0) {

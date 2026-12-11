@@ -71,14 +71,7 @@ export interface CommitDetails {
 // Mirrors src-tauri/src/git/status.rs and diff.rs.
 
 export type ChangeKind =
-  | "added"
-  | "modified"
-  | "deleted"
-  | "renamed"
-  | "copied"
-  | "typechange"
-  | "untracked"
-  | "conflicted";
+  "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange" | "untracked" | "conflicted";
 
 export interface StatusEntry {
   path: string;
@@ -104,9 +97,7 @@ export interface WorkingStatus {
 
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
 export type CheckoutTarget =
-  | { kind: "local"; name: string }
-  | { kind: "remote"; name: string }
-  | { kind: "detached"; target: string };
+  { kind: "local"; name: string } | { kind: "remote"; name: string } | { kind: "detached"; target: string };
 
 /** How a pull combines fetched commits with local ones. "default" follows the user's git config. */
 export type PullMode = "default" | "ff-only" | "merge" | "rebase";

@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type MenuItem =
-  | { label: string; onSelect: () => void; disabled?: boolean; danger?: boolean; title?: string }
-  | "separator";
+  { label: string; onSelect: () => void; disabled?: boolean; danger?: boolean; title?: string } | "separator";
 
 export interface MenuSpec {
   x: number;
