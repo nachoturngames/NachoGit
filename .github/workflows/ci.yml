@@ -99,8 +99,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Updater bundles need the release signing key, which PRs don't get.
       - name: tauri build --debug
-        shell: bash
-        run: pnpm tauri build --debug ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: pnpm tauri build --debug ${{ matrix.args }} --config src-tauri/tauri.no-updater.conf.json
 
   # Licenses, banned or duplicate crates, crate sources, and RustSec
   # advisories; see deny.toml. A newly published advisory shouldn't turn every
