@@ -8,6 +8,12 @@ Thanks for helping out!
 2. `pnpm install`
 3. `pnpm tauri dev`
 
+To build installers locally, turn off the updater bundles, which need the release signing key:
+
+```bash
+pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
 ## Before opening a pull request
 
 - `pnpm build` passes (TypeScript type check and frontend build)
