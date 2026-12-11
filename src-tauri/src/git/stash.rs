@@ -5,25 +5,32 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use super::cli::{self, Access};
-use super::status;
-
-/// The commit `refs/stash` points at, if there are any stashes.
-fn top(dir: &Path) -> Result<Option<String>> {
-    let out = cli::run(
-        dir,
-        Access::Read,
-        &["rev-parse", "-q", "--verify", "refs/stash"],
-        None,
-        &[1],
-    )?;
-    let id = String::from_utf8_lossy(&out).trim().to_owned();
-    Ok((!id.is_empty()).then_some(id))
-}
+use super::status::{self, ChangeKind};
 
 /// Stashes staged and unstaged changes, and untracked files if asked, leaving
 /// the working tree clean. An empty `message` lets git write its own.
 pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
-    let before = top(dir)?;
+    // With nothing to save, git says so but still succeeds, so check first.
+    // Comparing the stash before and after can't tell: stashing the same
+    // changes again within a second makes the same stash commit.
+    let st = status::read(dir)?;
+    let tracked = !st.staged.is_empty()
+        || !st.conflicted.is_empty()
+        || st
+            .unstaged
+            .iter()
+            .any(|e| e.status != ChangeKind::Untracked);
+    let untracked = st
+        .unstaged
+        .iter()
+        .any(|e| e.status == ChangeKind::Untracked);
+    if !tracked && !(include_untracked && untracked) {
+        bail!(if untracked {
+            "there are no changes to stash; to stash new files, include untracked files"
+        } else {
+            "there are no changes to stash"
+        });
+    }
     let mut args = vec!["stash", "push", "-q"];
     if include_untracked {
         args.push("--include-untracked");
@@ -33,14 +40,6 @@ pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
         args.extend(["-m", message]);
     }
     cli::write(dir, &args, None)?;
-    // With nothing to save, git says so but still succeeds.
-    if top(dir)? == before {
-        bail!(if include_untracked {
-            "there are no changes to stash"
-        } else {
-            "there are no changes to stash; to stash new files, include untracked files"
-        });
-    }
     Ok(())
 }
 

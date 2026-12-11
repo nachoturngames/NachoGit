@@ -105,6 +105,14 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
                  Run `git submodule update -- {path}` to go back to its recorded commit"
             );
         }
+        for path in &restore {
+            if let Some(blocker) = obstruction(dir, path) {
+                bail!(
+                    "{path} can't be put back because {blocker} is in its place, and git would \
+                     delete what's there; move or delete {blocker} first"
+                );
+            }
+        }
         let mut args = vec!["restore", "--worktree", "--"];
         args.extend(&restore);
         cli::write(dir, &args, None)?;
@@ -125,6 +133,28 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What is in the way of restoring the tracked file at `path`, which
+/// `git restore` would delete without asking: a folder with something in it
+/// where the file was, or a file or link where one of its folders was.
+/// Either shows in status as untracked, so it isn't part of the discard.
+fn obstruction(dir: &Path, path: &str) -> Option<String> {
+    let full = dir.join(path);
+    if let Ok(meta) = std::fs::symlink_metadata(&full)
+        && meta.is_dir()
+        && std::fs::read_dir(&full).is_ok_and(|mut entries| entries.next().is_some())
+    {
+        return Some(format!("the folder {path}/"));
+    }
+    let mut parent = Path::new(path);
+    while let Some(up) = parent.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if std::fs::symlink_metadata(dir.join(up)).is_ok_and(|meta| !meta.is_dir()) {
+            return Some(up.to_string_lossy().into_owned());
+        }
+        parent = up;
+    }
+    None
 }
 
 /// Commits what's staged. With `amend`, replaces the HEAD commit instead,
@@ -559,6 +589,41 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("merge conflict"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_refuses_to_delete_untracked_files_in_the_way() {
+        let dir = temp_repo("discard-obstructed");
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::write(dir.join("f"), "x\n").unwrap();
+        fs::write(dir.join("a/b.txt"), "y\n").unwrap();
+        stage_all(&dir).unwrap();
+        commit(&dir, "base", false, None).unwrap();
+
+        // The file `f` became a folder with a new file in it.
+        fs::remove_file(dir.join("f")).unwrap();
+        fs::create_dir(dir.join("f")).unwrap();
+        fs::write(dir.join("f/new.txt"), "keep\n").unwrap();
+        let err = discard_paths(&dir, &["f".into()]).unwrap_err().to_string();
+        assert!(err.contains("the folder f/"), "{err}");
+        assert!(dir.join("f/new.txt").exists());
+
+        // The folder `a` became a file.
+        fs::remove_dir_all(dir.join("a")).unwrap();
+        fs::write(dir.join("a"), "keep\n").unwrap();
+        let err = discard_paths(&dir, &["a/b.txt".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("because a is in its place"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("a")).unwrap(), "keep\n");
+
+        // Once they're gone, both come back. An empty folder isn't in the way.
+        fs::remove_file(dir.join("a")).unwrap();
+        fs::remove_file(dir.join("f/new.txt")).unwrap();
+        discard_paths(&dir, &["f".into(), "a/b.txt".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("f")).unwrap(), "x\n");
+        assert_eq!(fs::read_to_string(dir.join("a/b.txt")).unwrap(), "y\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
