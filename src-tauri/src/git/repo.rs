@@ -84,8 +84,10 @@ pub struct CommitDetails {
     pub author: Person,
     pub committer: Person,
     pub message: String,
-    /// Changes against the first parent (or against nothing, for a root commit).
-    pub files: Vec<FileChange>,
+    /// Changes against the first parent (or against nothing, for a root
+    /// commit). None when the first parent isn't available locally, as at the
+    /// boundary of a shallow clone.
+    pub files: Option<Vec<FileChange>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -343,8 +345,6 @@ fn read_stashes(root: &Path) -> Vec<StashInfo> {
 
 /// Full message, people and changed files for one commit.
 pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
-    use gix::object::tree::diff::ChangeDetached as Change;
-
     let repo = open(path)?;
     let id = ObjectId::from_hex(id.as_bytes()).context("invalid commit id")?;
     let commit = repo.find_commit(id)?;
@@ -368,11 +368,34 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     let message = decoded.message.to_str_lossy().trim_end().to_owned();
 
     let new_tree = commit.tree()?;
-    let old_tree = match parents.first() {
-        Some(&p) => Some(repo.find_commit(p)?.tree()?),
-        None => None,
+    let files = match parents.first() {
+        None => Some(changed_files(&repo, None, &new_tree)?),
+        Some(&p) => match repo.find_commit(p) {
+            Ok(parent) => Some(changed_files(&repo, Some(&parent.tree()?), &new_tree)?),
+            // Shallow boundary: the parent is recorded but its objects aren't here.
+            Err(_) => None,
+        },
     };
-    let changes = repo.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?;
+
+    Ok(CommitDetails {
+        id: id.to_string(),
+        parents: parents.iter().map(ToString::to_string).collect(),
+        author,
+        committer,
+        message,
+        files,
+    })
+}
+
+/// Files that differ between two trees; a missing `old_tree` means everything was added.
+fn changed_files(
+    repo: &gix::Repository,
+    old_tree: Option<&gix::Tree<'_>>,
+    new_tree: &gix::Tree<'_>,
+) -> Result<Vec<FileChange>> {
+    use gix::object::tree::diff::ChangeDetached as Change;
+
+    let changes = repo.diff_tree_to_tree(old_tree, Some(new_tree), None)?;
 
     let mut files: Vec<FileChange> = changes
         .into_iter()
@@ -426,15 +449,7 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-
-    Ok(CommitDetails {
-        id: id.to_string(),
-        parents: parents.iter().map(ToString::to_string).collect(),
-        author,
-        committer,
-        message,
-        files,
-    })
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -576,7 +591,7 @@ mod tests {
         assert_eq!(details.author.time, 3_000);
         assert_eq!(details.parents, [snap.commits[1].id.clone()]);
         assert_eq!(
-            details.files,
+            details.files.unwrap(),
             [
                 FileChange {
                     path: "gone.txt".into(),
@@ -593,9 +608,35 @@ mod tests {
 
         // A root commit lists everything as added.
         let root = commit_details(&dir, &snap.commits[2].id).unwrap();
-        assert_eq!(root.files.len(), 1);
-        assert_eq!(root.files[0].status, FileStatus::Added);
+        let root_files = root.files.unwrap();
+        assert_eq!(root_files.len(), 1);
+        assert_eq!(root_files[0].status, FileStatus::Added);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shallow_boundary_commit_still_has_details() {
+        let src = temp_repo("shallow-src");
+        commit(&src, "a.txt", "1", "first", 1_000);
+        commit(&src, "a.txt", "2", "second", 2_000);
+        let dir =
+            std::env::temp_dir().join(format!("nachogit-test-shallow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let url = format!("file://{}", src.display());
+        git(
+            &std::env::temp_dir(),
+            &["clone", "-q", "--depth", "1", &url, dir.to_str().unwrap()],
+        );
+
+        let snap = load(&dir).unwrap();
+        assert_eq!(snap.commits.len(), 1);
+        let details = commit_details(&dir, &snap.commits[0].id).unwrap();
+        assert_eq!(details.message, "second");
+        assert_eq!(details.parents.len(), 1);
+        assert_eq!(details.files, None);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src);
     }
 
     /// Times loading a big repository. Run with

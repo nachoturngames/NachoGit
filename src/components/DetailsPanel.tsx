@@ -73,21 +73,29 @@ export function DetailsPanel({ details, loading, error, onJump }: Props) {
         </dd>
       </dl>
 
-      <h2>
-        {details.files.length} changed file{details.files.length === 1 ? "" : "s"}
-        {details.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
-      </h2>
-      <ul className="file-list">
-        {details.files.map((f) => (
-          <li key={f.path} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
-            <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
-            <span className="file-path">
-              <span className="file-dir">{dirname(f.path)}</span>
-              {basename(f.path)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {details.files === null ? (
+        <p className="muted">
+          Changed files aren't available: this commit's parent isn't in this shallow clone.
+        </p>
+      ) : (
+        <>
+          <h2>
+            {details.files.length} changed file{details.files.length === 1 ? "" : "s"}
+            {details.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+          </h2>
+          <ul className="file-list">
+            {details.files.map((f) => (
+              <li key={f.path} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+                <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
+                <span className="file-path">
+                  <span className="file-dir">{dirname(f.path)}</span>
+                  {basename(f.path)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </aside>
   );
 }

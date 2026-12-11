@@ -43,7 +43,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![open_repo, commit_details, launch_path])
+        .invoke_handler(tauri::generate_handler![
+            open_repo,
+            commit_details,
+            launch_path
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

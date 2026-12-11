@@ -64,5 +64,6 @@ export interface CommitDetails {
   author: Person;
   committer: Person;
   message: string;
-  files: FileChange[];
+  /** Null when the first parent isn't available locally (shallow clone boundary). */
+  files: FileChange[] | null;
 }
