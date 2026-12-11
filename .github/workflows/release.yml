@@ -1,0 +1,126 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds NachoGit for macOS, Windows and Linux and
+# uploads the installers, their updater signatures and latest.json to a draft
+# GitHub Release. Publishing the draft is a person's job: see RELEASING.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+# One release per tag at a time; a second push of the same tag waits.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Draft the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Every tag and commit, for the release notes.
+          persist-credentials: false # gh gets the token from GH_TOKEN.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Check the version numbers against the tag
+        run: node scripts/check-versions.mjs "$GITHUB_REF_NAME" --release
+      - name: Write release notes from the commits since the last tag
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          range=${previous:+$previous..}$GITHUB_REF_NAME
+          {
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s (%h)' "$range"
+            echo
+            if [ -n "$previous" ]; then
+              echo "**Full changelog:** https://github.com/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"
+              echo
+            fi
+            echo "## Installing"
+            echo
+            echo "These builds aren't code-signed yet, so macOS and Windows warn before the first launch."
+            echo "See [Installing](https://github.com/$GITHUB_REPOSITORY#installing) for how to open them."
+          } > notes.md
+          cat notes.md
+      - name: Create the draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run reuses the draft its first run made.
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "NachoGit ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi
+          echo "id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: draft
+    # The signing secrets live in this environment, which only v* tags can use.
+    environment: release
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      # One build at a time: each job reads latest.json from the release, adds
+      # its platforms and uploads it again, so two finishing together could
+      # each drop the other's entries.
+      max-parallel: 1
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            args: --target universal-apple-darwin
+          - name: Windows
+            os: windows-latest
+            args: ""
+          # The oldest supported Ubuntu, so the AppImage and .deb run on older glibc.
+          - name: Linux
+            os: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      # Build scripts run here; tauri-action gets the token through env.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-tauri -> target"
+          key: release
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Signs the updater bundles. These are repository secrets; see RELEASING.md.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.draft.outputs.release-id }}
+          args: ${{ matrix.args }}
+          # Windows updates install with the NSIS setup.exe, the installer Tauri recommends.
+          updaterJsonPreferNsis: true
+          retryAttempts: 1

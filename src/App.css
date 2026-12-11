@@ -13,7 +13,13 @@
 
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    "Inter Variable",
+    Inter,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
   font-size: 13px;
   color: var(--text);
   background: var(--bg);
@@ -255,6 +261,18 @@ code,
 
 .status-spacer {
   flex: 1;
+}
+
+.update-banner {
+  grid-area: banner;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--toolbar);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
 }
 
 .error-banner {
@@ -1426,4 +1444,47 @@ button.danger {
 
 .ref-badge {
   cursor: default;
+}
+
+/* ---------- Crash screen (ErrorBoundary) ---------- */
+
+.crash {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 720px;
+  height: 100vh;
+  margin: 0 auto;
+  padding: 48px 24px;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.crash h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.crash p {
+  margin: 0;
+}
+
+.crash .git-output {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  white-space: pre-wrap;
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.file-list-more {
+  padding: 6px 12px;
 }

@@ -131,6 +131,7 @@ export function CommitGraph(props: Props) {
     // Only react to new requests: the parent passes a fresh object on every
     // render, and focusing the graph each time would pull focus out of any
     // text field being typed in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollRequest?.nonce]);
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -156,8 +157,7 @@ export function CommitGraph(props: Props) {
     const startX = e.clientX;
     const startW = graphW;
     const maxW = Math.max(MIN_GRAPH_W, GRAPH_PAD * 2 + Math.max(repo.graph.width, 1) * LANE_W);
-    const move = (ev: PointerEvent) =>
-      setGraphW(Math.min(maxW, Math.max(MIN_GRAPH_W, startW + ev.clientX - startX)));
+    const move = (ev: PointerEvent) => setGraphW(Math.min(maxW, Math.max(MIN_GRAPH_W, startW + ev.clientX - startX)));
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -182,9 +182,21 @@ export function CommitGraph(props: Props) {
           <div className="cell" />
           <div className="cell summary">
             <span className="wip-label">Work in progress</span>
-            {wip && wip.added > 0 && <span className="wip-chip added" title="New files">+{wip.added}</span>}
-            {wip && wip.modified > 0 && <span className="wip-chip modified" title="Changed files">~{wip.modified}</span>}
-            {wip && wip.deleted > 0 && <span className="wip-chip deleted" title="Deleted files">−{wip.deleted}</span>}
+            {wip && wip.added > 0 && (
+              <span className="wip-chip added" title="New files">
+                +{wip.added}
+              </span>
+            )}
+            {wip && wip.modified > 0 && (
+              <span className="wip-chip modified" title="Changed files">
+                ~{wip.modified}
+              </span>
+            )}
+            {wip && wip.deleted > 0 && (
+              <span className="wip-chip deleted" title="Deleted files">
+                −{wip.deleted}
+              </span>
+            )}
           </div>
           <div className="cell author" />
           <div className="cell date" />

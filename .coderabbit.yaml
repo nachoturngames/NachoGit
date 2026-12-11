@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    enabled: true
+    # Review pull requests into any branch, so each PR in a stack gets its own
+    # review, not only the one into main.
+    base_branches:
+      - ".*"

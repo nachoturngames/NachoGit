@@ -2,7 +2,7 @@ import type { PullMode, RepoSnapshot, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
 
-export const PULL_MODES: { mode: PullMode; label: string }[] = [
+const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "default", label: "Pull (follow git config)" },
   { mode: "merge", label: "Pull (fast-forward if possible)" },
   { mode: "ff-only", label: "Pull (fast-forward only)" },

@@ -6,7 +6,10 @@ import {
   createBranch,
   deleteBranch,
   fetchAll,
+  INTERNAL_ERROR,
   launchPath,
+  logError,
+  openLogFolder,
   openRepo,
   pickRepoFolder,
   pull,
@@ -21,10 +24,13 @@ import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
-import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
+import { StagingPanel } from "./components/StagingPanel";
 import { Toolbar } from "./components/Toolbar";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
+import { findCommits, stepMatch } from "./lib/search";
 import { changeCount, changeKinds } from "./lib/status";
 import type {
   CheckoutTarget,
@@ -66,16 +72,22 @@ function checkoutTarget(ref: RefInfo): CheckoutTarget {
   return { kind: "detached", target: ref.name };
 }
 
-
 const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setErrorState] = useState<AppError | null>(null);
-  const setError = useCallback(
-    (e: unknown, action?: AppError["action"]) => setErrorState(e === null ? null : { message: String(e), action }),
-    [],
-  );
+  const setError = useCallback((e: unknown, action?: AppError["action"]) => {
+    if (e === null) return setErrorState(null);
+    const message = String(e);
+    // A bug in NachoGit rather than a git error: point at the log to report it with.
+    if (!action && message.startsWith(INTERNAL_ERROR))
+      action = {
+        label: "Open log folder",
+        run: () => void openLogFolder().catch((err) => logError(`Couldn't open the log folder: ${err}`)),
+      };
+    setErrorState({ message, action });
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
@@ -94,9 +106,7 @@ function App() {
   const [wipSelected, setWipSelected] = useState(false);
   // Commit index to scroll to; -1 means the WIP row.
   // `focus: false` scrolls without moving keyboard focus to the graph (commit search keeps it).
-  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(
-    null,
-  );
+  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(null);
   const [status, setStatus] = useState<WorkingStatus | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
@@ -125,52 +135,55 @@ function App() {
 
   // `quiet` reloads after an operation: no "Opening…" overlay, and the
   // operation's own error, if any, stays up.
-  const load = useCallback(async (path: string, keepSelection = false, quiet = false) => {
-    if (quiet && path !== activePath.current) return;
-    if (!quiet) activePath.current = path;
-    const seq = ++loadSeq.current;
-    if (!quiet) {
-      setOpening(path);
-      setError(null);
-    }
-    try {
-      const snap = await openRepo(path);
-      if (seq !== loadSeq.current) return;
-      const prev = repoRef.current;
-      const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
-      const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
-      const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
-      const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
-
-      const snapStatus = await workingStatus(snap.path).catch(() => null);
-      if (seq !== loadSeq.current) return;
-
-      if (prev?.path !== snap.path) {
-        setDraft(EMPTY_DRAFT);
-      } else if (prev.headId !== snap.headId) {
-        // An amend draft was made for the old HEAD and may hold its message.
-        setDraft((d) => (d.amend ? withoutAmend(d) : d));
+  const load = useCallback(
+    async (path: string, keepSelection = false, quiet = false) => {
+      if (quiet && path !== activePath.current) return;
+      if (!quiet) activePath.current = path;
+      const seq = ++loadSeq.current;
+      if (!quiet) {
+        setOpening(path);
+        setError(null);
       }
-      // The backend resolves subfolders and symlinks to the repository root,
-      // which is the path operations will report under.
-      if (!quiet) activePath.current = snap.path;
-      setRecent(rememberRepo(snap.path));
-      setRepo(snap);
-      setStatus(snapStatus);
-      setSelected(next);
-      setWipSelected(false);
-      setDiffTarget(null);
-      if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
-    } catch (e) {
-      if (seq === loadSeq.current) {
-        setError(e);
-        // The open failed, so the repository on screen is still the active one.
-        if (!quiet) activePath.current = repoRef.current?.path ?? null;
+      try {
+        const snap = await openRepo(path);
+        if (seq !== loadSeq.current) return;
+        const prev = repoRef.current;
+        const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
+        const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
+        const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
+        const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
+
+        const snapStatus = await workingStatus(snap.path).catch(() => null);
+        if (seq !== loadSeq.current) return;
+
+        if (prev?.path !== snap.path) {
+          setDraft(EMPTY_DRAFT);
+        } else if (prev.headId !== snap.headId) {
+          // An amend draft was made for the old HEAD and may hold its message.
+          setDraft((d) => (d.amend ? withoutAmend(d) : d));
+        }
+        // The backend resolves subfolders and symlinks to the repository root,
+        // which is the path operations will report under.
+        if (!quiet) activePath.current = snap.path;
+        setRecent(rememberRepo(snap.path));
+        setRepo(snap);
+        setStatus(snapStatus);
+        setSelected(next);
+        setWipSelected(false);
+        setDiffTarget(null);
+        if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
+      } catch (e) {
+        if (seq === loadSeq.current) {
+          setError(e);
+          // The open failed, so the repository on screen is still the active one.
+          if (!quiet) activePath.current = repoRef.current?.path ?? null;
+        }
+      } finally {
+        if (seq === loadSeq.current) setOpening(null);
       }
-    } finally {
-      if (seq === loadSeq.current) setOpening(null);
-    }
-  }, [setError]);
+    },
+    [setError],
+  );
 
   // On launch, open the repository given on the command line, or else the
   // last one used. Runs once, even under StrictMode.
@@ -264,27 +277,16 @@ function App() {
   );
 
   // Commit search: matches a message or author, or the start of an id.
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q || !repo) return [];
-    const found: number[] = [];
-    repo.commits.forEach((c, i) => {
-      if (c.summary.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.id.startsWith(q)) {
-        found.push(i);
-      }
-    });
-    return found;
-  }, [repo, query]);
+  const matches = useMemo(() => (repo ? findCommits(repo.commits, query) : []), [repo, query]);
 
   function searchFor(q: string) {
     setQuery(q);
     setMatchPos(-1);
   }
 
-  function stepMatch(direction: 1 | -1) {
-    if (!repo || matches.length === 0) return;
-    const n = matches.length;
-    const next = matchPos < 0 ? (direction > 0 ? 0 : n - 1) : (matchPos + direction + n) % n;
+  function stepToMatch(direction: 1 | -1) {
+    const next = stepMatch(matchPos, direction, matches.length);
+    if (!repo || next < 0) return;
     setMatchPos(next);
     jumpTo(repo.commits[matches[next]].id, false);
   }
@@ -499,8 +501,7 @@ function App() {
 
   function doPush() {
     void runGit("Pushing…", (path) => push(path, false, null), {
-      followUp: (message) =>
-        looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined,
+      followUp: (message) => (looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined),
     });
   }
 
@@ -544,17 +545,13 @@ function App() {
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
     if (ref.kind === "local") {
-      items.push(
-        { label: "Rename…", onSelect: () => renameRef(ref) },
-        "separator",
-        {
-          label: "Delete…",
-          danger: true,
-          disabled: isHead,
-          title: isHead ? "Check out another branch first" : undefined,
-          onSelect: () => deleteRef(ref),
-        },
-      );
+      items.push({ label: "Rename…", onSelect: () => renameRef(ref) }, "separator", {
+        label: "Delete…",
+        danger: true,
+        disabled: isHead,
+        title: isHead ? "Check out another branch first" : undefined,
+        onSelect: () => deleteRef(ref),
+      });
     }
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
@@ -568,9 +565,7 @@ function App() {
     const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
     // A remote branch with a local branch of the same name here would just
     // switch to that local branch, so list it once.
-    const refs = here.filter(
-      (r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)),
-    );
+    const refs = here.filter((r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)));
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
       ...refs
@@ -594,7 +589,7 @@ function App() {
         opening={opening !== null}
         pullMode={pullMode}
         recent={recent}
-        search={{ query, onQuery: searchFor, onStep: stepMatch, matches: matches.length, current: matchPos }}
+        search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
         onOpen={chooseRepo}
         onOpenPath={(p) => void load(p)}
         onCheckoutBranch={(name) => {
@@ -633,6 +628,9 @@ function App() {
           </div>
         </div>
       )}
+      {/* Shares the banner row, so it hides while an error is up. It stays
+          mounted so a download in progress or a "Later" isn't lost. */}
+      <UpdateBanner hidden={error !== null} />
 
       {repo ? (
         <>
