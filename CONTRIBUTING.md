@@ -1,6 +1,11 @@
 # Contributing to NachoGit
 
-Thanks for helping out!
+Thanks for your interest in NachoGit!
+
+**Pull requests are open to the project's collaborators only**. If you found a bug or have an idea, please [open an issue](https://github.com/nachoturngames/NachoGit/issues/new/choose): that's the best way to help.
+You're welcome to fork the project and build it yourself with the steps below.
+
+To report a security problem, see [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## Getting set up
 
@@ -17,4 +22,4 @@ Thanks for helping out!
 
 ## Reporting bugs
 
-Open an issue with your OS, NachoGit version, Git version, and steps to reproduce.
+Open an issue from the bug report template with your OS, NachoGit version, Git version, and steps to reproduce.
