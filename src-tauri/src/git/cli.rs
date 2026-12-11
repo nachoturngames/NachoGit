@@ -83,7 +83,7 @@ pub fn run(
     stdin: Option<&[u8]>,
     ok_codes: &[i32],
 ) -> Result<Vec<u8>> {
-    run_with(dir, access, args, stdin, ok_codes, None)
+    run_with(dir, access, args, stdin, ok_codes, None, false)
 }
 
 /// Runs a read-only git command that must succeed.
@@ -94,6 +94,12 @@ pub fn read(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// Runs a git command that changes the repository.
 pub fn write(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
     run(dir, Access::Write, args, stdin, &[])
+}
+
+/// Runs a git command that changes the repository, with its messages in
+/// English whatever the user's language, for output that is parsed.
+pub fn write_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_with(dir, Access::Write, args, None, &[], None, true)
 }
 
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
@@ -113,7 +119,7 @@ pub fn network_with_timeout(
     if matches!(args.first(), Some(&("fetch" | "pull" | "push"))) {
         args.insert(1, "--progress");
     }
-    run_with(dir, access, &args, None, &[], Some(idle))
+    run_with(dir, access, &args, None, &[], Some(idle), false)
 }
 
 fn run_with(
@@ -123,10 +129,15 @@ fn run_with(
     stdin: Option<&[u8]>,
     ok_codes: &[i32],
     idle: Option<Duration>,
+    untranslated: bool,
 ) -> Result<Vec<u8>> {
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
+    if untranslated {
+        // The C locale turns off git's translations.
+        cmd.env("LC_ALL", "C");
+    }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:
     // the files would be stashed and also left in place. NachoGit never

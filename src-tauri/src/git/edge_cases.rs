@@ -12,7 +12,7 @@ use super::remote::{self, PullMode};
 use super::repo;
 use super::status::{self, ChangeKind};
 use super::test_support::{bare_remote, clone_of, commit, git, git_at, temp_repo};
-use super::{cli, index};
+use super::{cli, index, stash};
 
 fn head(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
@@ -210,6 +210,29 @@ fn discarding_a_submodule_change_is_refused() {
     assert!(err.contains("lib is a submodule"), "{err}");
     assert_eq!(fs::read_to_string(dir.join("app.txt")).unwrap(), "edited\n");
     assert_eq!(fs::read_to_string(inner.join("lib.txt")).unwrap(), "v2\n");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn stashing_only_a_moved_submodule_is_refused() {
+    let (dir, lib) = with_submodule("edge-submodule-stash");
+    let inner = dir.join("lib");
+    for (key, value) in [("user.name", "Ana"), ("user.email", "ana@example.com")] {
+        git(&inner, &["config", key, value]);
+    }
+    commit(&inner, "lib.txt", "v2\n", "lib v2", 3_000);
+    assert_eq!(status::read(&dir).unwrap().unstaged.len(), 1);
+
+    // Git would succeed and save nothing.
+    let err = stash::push(&dir, "", true).unwrap_err().to_string();
+    assert!(err.contains("submodule"), "{err}");
+    assert!(repo::load(&dir).unwrap().stashes.is_empty());
+
+    // With a file change too, the file is stashed.
+    fs::write(dir.join("app.txt"), "edited\n").unwrap();
+    stash::push(&dir, "", true).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("app.txt")).unwrap(), "app\n");
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&lib);
 }

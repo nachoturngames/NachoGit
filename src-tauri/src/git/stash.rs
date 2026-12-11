@@ -7,6 +7,27 @@ use anyhow::{Result, bail};
 use super::cli::{self, Access};
 use super::status::{self, ChangeKind};
 
+/// Which of `paths` are submodules (gitlinks) in the index.
+fn submodule_paths<'a>(dir: &Path, paths: &[&'a str]) -> Result<Vec<&'a str>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["ls-files", "-s", "-z", "--"];
+    args.extend(paths);
+    let out = cli::read(dir, &args)?;
+    let listed = String::from_utf8_lossy(&out);
+    let gitlinks: Vec<&str> = listed
+        .split('\0')
+        .filter(|e| e.starts_with("160000 "))
+        .filter_map(|e| e.split_once('\t').map(|(_, path)| path))
+        .collect();
+    Ok(paths
+        .iter()
+        .copied()
+        .filter(|p| gitlinks.contains(p))
+        .collect())
+}
+
 /// Stashes staged and unstaged changes, and untracked files if asked, leaving
 /// the working tree clean. An empty `message` lets git write its own.
 pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
@@ -14,12 +35,18 @@ pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
     // Comparing the stash before and after can't tell: stashing the same
     // changes again within a second makes the same stash commit.
     let st = status::read(dir)?;
+    let changed: Vec<&str> = st
+        .unstaged
+        .iter()
+        .filter(|e| e.status != ChangeKind::Untracked)
+        .map(|e| e.path.as_str())
+        .collect();
+    // A submodule with another commit checked out shows as changed, but git
+    // can't stash that: it saves nothing and leaves the submodule as it is.
+    let submodules = submodule_paths(dir, &changed)?;
     let tracked = !st.staged.is_empty()
         || !st.conflicted.is_empty()
-        || st
-            .unstaged
-            .iter()
-            .any(|e| e.status != ChangeKind::Untracked);
+        || changed.iter().any(|p| !submodules.contains(p));
     let untracked = st
         .unstaged
         .iter()
@@ -27,6 +54,9 @@ pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
     if !tracked && !(include_untracked && untracked) {
         bail!(if untracked {
             "there are no changes to stash; to stash new files, include untracked files"
+        } else if !submodules.is_empty() {
+            "there are no changes to stash: git can't stash which commit a submodule has \
+             checked out"
         } else {
             "there are no changes to stash"
         });
@@ -129,7 +159,7 @@ fn entries(dir: &Path) -> Result<Vec<(String, String)>> {
 fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
     // Messages as listed, to give a stash put back the one it had.
     let before = entries(dir)?;
-    let out = cli::write(dir, &["stash", "drop", name], None)?;
+    let out = cli::write_untranslated(dir, &["stash", "drop", name])?;
     // "Dropped stash@{0} (<id>)"
     let out = String::from_utf8_lossy(&out);
     let Some(dropped) = out
@@ -138,8 +168,18 @@ fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
         .and_then(|(_, rest)| rest.strip_suffix(')'))
         .filter(|d| d.len() >= 40 && d.bytes().all(|b| b.is_ascii_hexdigit()))
     else {
+        // Not what git normally says. Count on the list instead: the drop
+        // was right if `id` is listed once fewer than before.
         log::warn!("couldn't tell which stash git dropped from {out:?}");
-        return Ok(());
+        let count = |list: &[(String, String)]| list.iter().filter(|(i, _)| i == id).count();
+        if count(&entries(dir)?) < count(&before) {
+            return Ok(());
+        }
+        bail!(
+            "git dropped a stash, but NachoGit couldn't confirm it was this one. Refresh and \
+             check the stash list; a stash dropped by mistake can be found with \
+             `git fsck --unreachable | grep commit`."
+        );
     };
     if dropped == id {
         return Ok(());
@@ -166,6 +206,12 @@ fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
     );
 }
 
+/// `text` as one argument for a POSIX shell, taken literally: in single
+/// quotes nothing expands, and a single quote is closed, escaped and reopened.
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 /// Stores a stash dropped by mistake back in the list. If that fails, the
 /// error says how to do it by hand, since the stash is otherwise only an
 /// unreachable commit.
@@ -174,8 +220,10 @@ fn put_back(dir: &Path, dropped: &str, message: &str) -> Result<()> {
         log::error!("couldn't put back stash {dropped} ({message:?}): {e:#}");
         bail!(
             "The stash list changed while dropping, so git dropped a different stash, and \
-             putting it back failed: {e:#}\n\nTo put it back yourself, run:\n\
-             git stash store -m {message:?} {dropped}"
+             putting it back failed: {e:#}\n\nTo put it back yourself, run this in a \
+             terminal:\n\
+             git stash store -m {} {dropped}",
+            shell_quote(message)
         );
     }
     Ok(())
@@ -281,11 +329,13 @@ mod tests {
         fs::write(dir.join("a.txt"), "first\n").unwrap();
         push(&dir, "first", false).unwrap();
         let first = stashes(&dir)[0].1.clone();
-        git(&dir, &["stash", "drop", "-q"]);
-        git(&dir, &["stash", "store", "-m", "my own words", &first]);
         fs::write(dir.join("a.txt"), "second\n").unwrap();
         push(&dir, "second", false).unwrap();
         let second = stashes(&dir)[0].1.clone();
+        // Relist "second" on top under a message unlike its commit's subject.
+        git(&dir, &["stash", "drop", "-q"]);
+        git(&dir, &["stash", "store", "-m", "my own words", &second]);
+        assert_eq!(stashes(&dir)[0].2, "my own words");
 
         // Meant to drop "first", but stash@{0} is now "second".
         let err = drop_checked(&dir, "stash@{0}", &first)
@@ -293,10 +343,9 @@ mod tests {
             .to_string();
         assert!(err.contains("has been put back"), "{err}");
         let back = stashes(&dir);
+        assert_eq!(back.len(), 2);
         let restored = back.iter().find(|s| s.1 == second).unwrap();
-        assert!(restored.2.ends_with("second"), "{}", restored.2);
-        let kept = back.iter().find(|s| s.1 == first).unwrap();
-        assert_eq!(kept.2, "my own words");
+        assert_eq!(restored.2, "my own words");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -340,15 +389,23 @@ mod tests {
         // Another git holding the stash ref.
         let lock = dir.join(".git/refs/stash.lock");
         fs::write(&lock, "").unwrap();
-        let err = put_back(&dir, &id, "On main: lost")
-            .unwrap_err()
-            .to_string();
+        // Pasted into a shell, the message must come out as it is.
+        let message = "save $HOME's `x`";
+        let err = put_back(&dir, &id, message).unwrap_err().to_string();
         assert!(
-            err.contains(&format!("git stash store -m \"On main: lost\" {id}")),
+            err.contains(&format!(r"git stash store -m 'save $HOME'\''s `x`' {id}")),
             "{err}"
         );
+        #[cfg(unix)]
+        {
+            let echoed = std::process::Command::new("sh")
+                .args(["-c", &format!("printf %s {}", shell_quote(message))])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&echoed.stdout), message);
+        }
         fs::remove_file(&lock).unwrap();
-        put_back(&dir, &id, "On main: lost").unwrap();
+        put_back(&dir, &id, message).unwrap();
         assert_eq!(stashes(&dir)[0].1, id);
         let _ = fs::remove_dir_all(&dir);
     }
