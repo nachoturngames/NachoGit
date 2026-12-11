@@ -605,7 +605,7 @@ function App() {
         onMenu={setMenu}
       />
 
-      {error ? (
+      {error && (
         <div className="error-banner" role="alert">
           <pre className="git-output">{error.message}</pre>
           <div className="banner-actions">
@@ -627,10 +627,10 @@ function App() {
             </button>
           </div>
         </div>
-      ) : (
-        // Shares the banner row, so it waits while an error is up.
-        <UpdateBanner />
       )}
+      {/* Shares the banner row, so it hides while an error is up. It stays
+          mounted so a download in progress or a "Later" isn't lost. */}
+      <UpdateBanner hidden={error !== null} />
 
       {repo ? (
         <>
