@@ -470,7 +470,13 @@ function App() {
     const c = repo?.commits[index];
     if (!repo || !c) return;
     const headBranch = status?.headBranch ?? repo.headBranch;
-    const refs = repo.refs.filter((r) => r.target === c.id && r.kind !== "tag");
+    const here = repo.refs.filter((r) => r.target === c.id && r.kind !== "tag");
+    const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
+    // A remote branch with a local branch of the same name here would just
+    // switch to that local branch, so list it once.
+    const refs = here.filter(
+      (r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)),
+    );
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
       ...refs
