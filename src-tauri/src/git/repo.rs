@@ -157,15 +157,16 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         .commits
         .into_iter()
         .zip(layout.rows)
-        .zip(&history.parents)
-        .map(|((c, row), parents)| CommitRow {
+        .map(|(c, row)| CommitRow {
             id: c.id.to_string(),
             summary: c.summary,
             author: c.author,
             time: c.author_time,
             col: row.col,
             color: row.color,
-            merge: parents.len() > 1,
+            // Counted from the commit itself: at a shallow boundary its parents
+            // aren't in the graph, but it's still a merge.
+            merge: c.parent_count > 1,
         })
         .collect();
 
@@ -225,6 +226,8 @@ struct RawCommit {
     author: String,
     author_time: i64,
     commit_time: i64,
+    /// Parents recorded in the commit, including any not available locally.
+    parent_count: usize,
 }
 
 struct History {
@@ -267,6 +270,7 @@ fn read_history(repo: &gix::Repository, tips: Vec<ObjectId>) -> Result<History> 
                 .unwrap_or_default(),
             author_time: author.map(|a| a.seconds()).unwrap_or(committer_time),
             commit_time: committer_time,
+            parent_count: parents.len(),
         });
         stack.extend(parents.iter().copied());
         raw_parents.push(parents);
@@ -696,6 +700,39 @@ mod tests {
         assert_eq!(details.parents.len(), 1);
         assert_eq!(details.files, None);
 
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src);
+    }
+
+    #[test]
+    fn shallow_merge_tip_is_still_a_merge() {
+        let src = temp_repo("shallow-merge-src");
+        commit(&src, "a.txt", "1", "base", 1_000);
+        git(&src, &["switch", "-q", "-c", "side"]);
+        commit(&src, "b.txt", "1", "side", 2_000);
+        git(&src, &["switch", "-q", "main"]);
+        commit(&src, "a.txt", "2", "main", 3_000);
+        git_at(
+            &src,
+            &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+            Some(4_000),
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "nachogit-test-shallow-merge-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let url = format!("file://{}", src.display());
+        git(
+            &std::env::temp_dir(),
+            &["clone", "-q", "--depth", "1", &url, dir.to_str().unwrap()],
+        );
+
+        let snap = load(&dir).unwrap();
+        assert_eq!(snap.commits.len(), 1);
+        assert!(snap.commits[0].merge);
+        // Neither parent is here, so the graph draws no lines to them.
+        assert_eq!(snap.graph.width, 1);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&src);
     }
