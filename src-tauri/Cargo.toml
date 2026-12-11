@@ -24,7 +24,19 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+gix = { version = "0.91.0", default-features = false, features = ["max-performance", "blob-diff", "sha1"] }
+tauri-plugin-dialog = "2.9.0"
+anyhow = "1.0.105"
 
+
+# Optimize dependencies (gitoxide especially) even in debug builds: unoptimized
+# they are about 10x slower at reading history. Our own crate gets light
+# optimization, which keeps it debuggable but makes graph layout fast enough.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

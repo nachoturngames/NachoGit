@@ -1,0 +1,141 @@
+import type { CommitRow, GraphData } from "../types";
+import { laneColor } from "./colors";
+import { initials } from "./format";
+
+export const ROW_H = 30;
+export const LANE_W = 20;
+export const GRAPH_PAD = 10;
+const NODE_R = 8;
+const MERGE_R = 4;
+const LINE_W = 2;
+
+const BUCKET = 256;
+
+/**
+ * Answers "which lines cross rows a..b?" quickly, so drawing a screenful of a
+ * 100k-commit graph only touches the lines on screen.
+ */
+export class GraphIndex {
+  private readonly buckets: number[][];
+  private readonly seen: Uint32Array;
+  private stamp = 0;
+
+  constructor(
+    private readonly data: GraphData,
+    rowCount: number,
+  ) {
+    this.buckets = Array.from({ length: Math.ceil(rowCount / BUCKET) + 1 }, () => []);
+    const runs = data.runs;
+    for (let r = 0; r < runs.length; r += 4) {
+      const first = Math.floor(runs[r + 1] / BUCKET);
+      const last = Math.floor(runs[r + 2] / BUCKET);
+      for (let b = first; b <= last; b++) this.buckets[b].push(r);
+    }
+    this.seen = new Uint32Array(runs.length / 4);
+  }
+
+  /** Calls `fn` once for every straight run that overlaps rows `a..=b`. */
+  runsIn(a: number, b: number, fn: (col: number, start: number, end: number, color: number) => void) {
+    const runs = this.data.runs;
+    const stamp = ++this.stamp;
+    const last = Math.min(Math.floor(b / BUCKET), this.buckets.length - 1);
+    for (let k = Math.max(0, Math.floor(a / BUCKET)); k <= last; k++) {
+      for (const r of this.buckets[k]) {
+        if (this.seen[r / 4] === stamp) continue;
+        this.seen[r / 4] = stamp;
+        const start = runs[r + 1];
+        const end = runs[r + 2];
+        if (end >= a && start <= b) fn(runs[r], start, end, runs[r + 3]);
+      }
+    }
+  }
+
+  /** Calls `fn` for every bend that starts on a row in `a..=b`. */
+  bendsIn(a: number, b: number, fn: (row: number, from: number, to: number, color: number) => void) {
+    const bends = this.data.bends;
+    // Binary search for the first bend with row >= a.
+    let lo = 0;
+    let hi = bends.length / 4;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (bends[mid * 4] < a) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo * 4; i < bends.length && bends[i] <= b; i += 4) {
+      fn(bends[i], bends[i + 1], bends[i + 2], bends[i + 3]);
+    }
+  }
+}
+
+export function laneX(col: number): number {
+  return GRAPH_PAD + col * LANE_W + LANE_W / 2;
+}
+
+export interface DrawOptions {
+  index: GraphIndex;
+  commits: CommitRow[];
+  /** First and last (exclusive) rows the canvas covers. */
+  start: number;
+  end: number;
+  headId: string | null;
+  selected: number;
+}
+
+/** Draws rows `start..end` onto a canvas whose top edge is the top of row `start`. */
+export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
+  const { index, commits, start, end } = o;
+  const y = (row: number) => (row - start) * ROW_H + ROW_H / 2;
+
+  ctx.lineWidth = LINE_W;
+  ctx.lineCap = "round";
+
+  // Lines first, so nodes sit on top. Include one row of margin each side so
+  // lines entering and leaving the visible area are drawn.
+  index.runsIn(start - 1, end, (col, s, e, color) => {
+    const x = laneX(col);
+    ctx.strokeStyle = laneColor(color);
+    ctx.beginPath();
+    ctx.moveTo(x, y(Math.max(s, start - 1)));
+    ctx.lineTo(x, y(Math.min(e, end)));
+    ctx.stroke();
+  });
+  index.bendsIn(start - 1, end, (row, from, to, color) => {
+    const x1 = laneX(from);
+    const x2 = laneX(to);
+    const y1 = y(row);
+    const y2 = y(row + 1);
+    ctx.strokeStyle = laneColor(color);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.bezierCurveTo(x1, y1 + ROW_H * 0.6, x2, y2 - ROW_H * 0.6, x2, y2);
+    ctx.stroke();
+  });
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 8px Inter, system-ui, sans-serif";
+  for (let row = start; row < end; row++) {
+    const c = commits[row];
+    const x = laneX(c.col);
+    const cy = y(row);
+    const color = laneColor(c.color);
+
+    if (c.id === o.headId || row === o.selected) {
+      ctx.strokeStyle = c.id === o.headId ? "#ffffff" : "#8b909a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, cy, (c.merge ? MERGE_R : NODE_R) + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, cy, c.merge ? MERGE_R : NODE_R, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!c.merge) {
+      ctx.fillStyle = "#16181c";
+      ctx.fillText(initials(c.author), x, cy + 0.5);
+    }
+  }
+}

@@ -1,0 +1,111 @@
+import type { CommitDetails, FileStatus } from "../types";
+import { fullDate, shortId } from "../lib/format";
+
+interface Props {
+  details: CommitDetails | null;
+  loading: boolean;
+  error: string | null;
+  onJump: (commitId: string) => void;
+}
+
+const STATUS_LETTER: Record<FileStatus, string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+  copied: "C",
+};
+
+export function DetailsPanel({ details, loading, error, onJump }: Props) {
+  if (error) {
+    return (
+      <aside className="details">
+        <p className="details-error">{error}</p>
+      </aside>
+    );
+  }
+  if (!details) {
+    return (
+      <aside className="details">
+        <p className="muted">{loading ? "Loading…" : "Select a commit to see its details."}</p>
+      </aside>
+    );
+  }
+
+  const [summary, ...bodyLines] = details.message.split("\n");
+  const body = bodyLines.join("\n").trim();
+  const { author, committer } = details;
+  const sameCommitter =
+    author.name === committer.name && author.email === committer.email && author.time === committer.time;
+
+  return (
+    <aside className={`details${loading ? " stale" : ""}`}>
+      <div className="details-id">
+        <span className="muted">commit</span>
+        <code title={details.id}>{shortId(details.id)}</code>
+        <button className="link" onClick={() => navigator.clipboard.writeText(details.id)} title="Copy full SHA">
+          Copy
+        </button>
+      </div>
+      <h1 className="details-summary">{summary}</h1>
+      {body && <pre className="details-body">{body}</pre>}
+
+      <dl className="details-meta">
+        <dt>Author</dt>
+        <dd title={author.email}>
+          {author.name} <span className="muted">· {fullDate(author.time)}</span>
+        </dd>
+        {!sameCommitter && (
+          <>
+            <dt>Committer</dt>
+            <dd title={committer.email}>
+              {committer.name} <span className="muted">· {fullDate(committer.time)}</span>
+            </dd>
+          </>
+        )}
+        <dt>{details.parents.length === 1 ? "Parent" : "Parents"}</dt>
+        <dd>
+          {details.parents.length === 0 && <span className="muted">none (root commit)</span>}
+          {details.parents.map((p) => (
+            <button key={p} className="link mono" onClick={() => onJump(p)} title={p}>
+              {shortId(p)}
+            </button>
+          ))}
+        </dd>
+      </dl>
+
+      {details.files === null ? (
+        <p className="muted">
+          Changed files aren't available: this commit's parent isn't in this shallow clone.
+        </p>
+      ) : (
+        <>
+          <h2>
+            {details.files.length} changed file{details.files.length === 1 ? "" : "s"}
+            {details.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+          </h2>
+          <ul className="file-list">
+            {details.files.map((f) => (
+              <li key={f.path} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+                <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
+                <span className="file-path">
+                  <span className="file-dir">{dirname(f.path)}</span>
+                  {basename(f.path)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </aside>
+  );
+}
+
+function dirname(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i + 1);
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
