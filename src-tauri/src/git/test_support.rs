@@ -47,21 +47,61 @@ pub fn commit(dir: &Path, file: &str, contents: &str, msg: &str, when: u32) {
     git_at(dir, &["commit", "-q", "-m", msg], Some(when));
 }
 
-pub fn temp_repo(name: &str) -> PathBuf {
+fn fresh_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nachogit-test-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q"]);
-    // Code under test runs plain `git` with the user's own config, so pin
-    // what matters per repository: an identity (CI has none), no signing,
-    // and hooks in the usual place even if a global core.hooksPath is set.
+    dir
+}
+
+/// Code under test runs plain `git` with the user's own config, so pin what
+/// matters per repository: an identity (CI has none), no signing, hooks in
+/// the usual place even if a global core.hooksPath is set, pulls that merge
+/// rather than following a global pull.rebase, and files checked out as
+/// committed even where the system config sets core.autocrlf (as Windows
+/// runners do).
+fn pin_config(dir: &Path) {
     for (key, value) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgsign", "false"),
         ("core.hooksPath", ".git/hooks"),
+        ("pull.rebase", "false"),
+        ("push.default", "simple"),
+        ("core.autocrlf", "false"),
     ] {
-        git(&dir, &["config", key, value]);
+        git(dir, &["config", key, value]);
     }
+}
+
+pub fn temp_repo(name: &str) -> PathBuf {
+    let dir = fresh_dir(name);
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q"]);
+    pin_config(&dir);
+    dir
+}
+
+/// An empty bare repository standing in for a server.
+pub fn bare_remote(name: &str) -> PathBuf {
+    let dir = fresh_dir(name);
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "--bare"]);
+    dir
+}
+
+/// A clone of `remote`, set up like [`temp_repo`].
+pub fn clone_of(remote: &Path, name: &str) -> PathBuf {
+    let dir = fresh_dir(name);
+    let parent = dir.parent().unwrap().to_owned();
+    git(
+        &parent,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            dir.to_str().unwrap(),
+        ],
+    );
+    pin_config(&dir);
     dir
 }

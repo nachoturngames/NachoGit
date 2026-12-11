@@ -3,11 +3,16 @@ import type { RefInfo, RepoSnapshot } from "../types";
 
 interface Props {
   repo: RepoSnapshot;
+  /** The checked-out branch, which may be fresher than `repo.headBranch`. */
+  headBranch: string | null;
   /** Selects the commit with this id in the graph. */
   onJump: (commitId: string) => void;
+  /** Double-click: checks out a branch or tag. */
+  onCheckout: (ref: RefInfo) => void;
+  onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
 }
 
-export function Sidebar({ repo, onJump }: Props) {
+export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Props) {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -57,9 +62,12 @@ export function Sidebar({ repo, onJump }: Props) {
             <Item
               key={r.name}
               label={r.short}
-              active={r.short === repo.headBranch}
-              icon={r.short === repo.headBranch ? "✓" : "⎇"}
+              active={r.short === headBranch}
+              icon={r.short === headBranch ? "✓" : "⎇"}
+              title={r.short === headBranch ? `${r.short} (checked out)` : `${r.short} · double-click to check out`}
               onClick={() => onJump(r.target)}
+              onDoubleClick={() => onCheckout(r)}
+              onContextMenu={(e) => onRefMenu(e, r)}
             />
           ))}
         </Section>
@@ -71,7 +79,10 @@ export function Sidebar({ repo, onJump }: Props) {
                   key={r.name}
                   label={r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short}
                   icon="⎇"
+                  title={`${r.short} · double-click to check out`}
                   onClick={() => onJump(r.target)}
+                  onDoubleClick={() => onCheckout(r)}
+                  onContextMenu={(e) => onRefMenu(e, r)}
                 />
               ))}
             </Section>
@@ -79,7 +90,14 @@ export function Sidebar({ repo, onJump }: Props) {
         </Section>
         <Section title="Tags" count={shownTags.length} startOpen={false}>
           {shownTags.map((r) => (
-            <Item key={r.name} label={r.short} icon="◆" onClick={() => onJump(r.target)} />
+            <Item
+              key={r.name}
+              label={r.short}
+              icon="◆"
+              onClick={() => onJump(r.target)}
+              onDoubleClick={() => onCheckout(r)}
+              onContextMenu={(e) => onRefMenu(e, r)}
+            />
           ))}
         </Section>
         <Section title="Stashes" count={shownStashes.length}>
@@ -112,11 +130,21 @@ function Section(props: {
   );
 }
 
-function Item(props: { label: string; icon: string; active?: boolean; title?: string; onClick?: () => void }) {
+function Item(props: {
+  label: string;
+  icon: string;
+  active?: boolean;
+  title?: string;
+  onClick?: () => void;
+  onDoubleClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
+}) {
   return (
     <button
       className={`item${props.active ? " active" : ""}`}
       onClick={props.onClick}
+      onDoubleClick={props.onDoubleClick}
+      onContextMenu={props.onContextMenu}
       disabled={!props.onClick}
       title={props.title ?? props.label}
     >

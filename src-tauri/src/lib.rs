@@ -2,7 +2,9 @@ mod git;
 
 use std::path::PathBuf;
 
+use git::branch::CheckoutTarget;
 use git::diff::{DiffSource, FileDiff, HunkPick};
+use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
 
@@ -96,6 +98,46 @@ async fn commit(
     blocking(move || git::index::commit(&path, &message, amend, expected_head.as_deref())).await
 }
 
+#[tauri::command]
+async fn create_branch(
+    path: PathBuf,
+    name: String,
+    start: Option<String>,
+    checkout: bool,
+) -> Result<(), String> {
+    blocking(move || git::branch::create(&path, &name, start.as_deref(), checkout)).await
+}
+
+#[tauri::command]
+async fn rename_branch(path: PathBuf, old: String, new: String) -> Result<(), String> {
+    blocking(move || git::branch::rename(&path, &old, &new)).await
+}
+
+#[tauri::command]
+async fn delete_branch(path: PathBuf, name: String, force: bool) -> Result<(), String> {
+    blocking(move || git::branch::delete(&path, &name, force)).await
+}
+
+#[tauri::command]
+async fn checkout(path: PathBuf, target: CheckoutTarget) -> Result<(), String> {
+    blocking(move || git::branch::checkout(&path, &target)).await
+}
+
+#[tauri::command]
+async fn fetch(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::remote::fetch(&path)).await
+}
+
+#[tauri::command]
+async fn pull(path: PathBuf, mode: PullMode) -> Result<(), String> {
+    blocking(move || git::remote::pull(&path, mode)).await
+}
+
+#[tauri::command]
+async fn push(path: PathBuf, force: bool, branch: Option<String>) -> Result<(), String> {
+    blocking(move || git::remote::push(&path, force, branch.as_deref())).await
+}
+
 /// The repository path given on the command line (`nachogit ~/code/project`),
 /// made absolute. Flags such as macOS's `-psn_…` are skipped.
 #[tauri::command]
@@ -125,6 +167,13 @@ pub fn run() {
             unstage_all,
             apply_hunks,
             commit,
+            create_branch,
+            rename_branch,
+            delete_branch,
+            checkout,
+            fetch,
+            pull,
+            push,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

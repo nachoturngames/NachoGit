@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { CommitDetails, DiffSource, FileDiff, HunkPick, RepoSnapshot, WorkingStatus } from "./types";
+import type {
+  CheckoutTarget,
+  CommitDetails,
+  DiffSource,
+  FileDiff,
+  HunkPick,
+  PullMode,
+  RepoSnapshot,
+  WorkingStatus,
+} from "./types";
 
 export function openRepo(path: string): Promise<RepoSnapshot> {
   return invoke("open_repo", { path });
@@ -62,4 +71,39 @@ export function applyHunks(path: string, file: string, from: DiffSource, picks: 
 /** Commits what's staged. An amend fails unless HEAD is still `expectedHead`. */
 export function commit(path: string, message: string, amend: boolean, expectedHead: string | null): Promise<void> {
   return invoke("commit", { path, message, amend, expectedHead });
+}
+
+/** Creates a branch at `start` (HEAD when null), checking it out if asked. */
+export function createBranch(path: string, name: string, start: string | null, checkout: boolean): Promise<void> {
+  return invoke("create_branch", { path, name, start, checkout });
+}
+
+export function renameBranch(path: string, old: string, name: string): Promise<void> {
+  return invoke("rename_branch", { path, old, new: name });
+}
+
+/** Deletes a local branch. Without `force`, git refuses if it has unmerged commits. */
+export function deleteBranch(path: string, name: string, force: boolean): Promise<void> {
+  return invoke("delete_branch", { path, name, force });
+}
+
+export function checkout(path: string, target: CheckoutTarget): Promise<void> {
+  return invoke("checkout", { path, target });
+}
+
+/** Fetches all remotes, pruning deleted remote branches. */
+export function fetchAll(path: string): Promise<void> {
+  return invoke("fetch", { path });
+}
+
+export function pull(path: string, mode: PullMode): Promise<void> {
+  return invoke("pull", { path, mode });
+}
+
+/**
+ * Pushes the current branch, setting its upstream if it has none. `force` uses
+ * --force-with-lease. With `branch`, pushes only if that branch is still checked out.
+ */
+export function push(path: string, force: boolean, branch: string | null): Promise<void> {
+  return invoke("push", { path, force, branch });
 }

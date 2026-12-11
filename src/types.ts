@@ -94,7 +94,22 @@ export interface WorkingStatus {
   headId: string | null;
   /** The branch checked out right now; null when HEAD is detached. */
   headBranch: string | null;
+  /** The branch's upstream, e.g. `origin/main`; null when it has none. */
+  upstream: string | null;
+  /** Commits the upstream doesn't have, as of the last fetch. */
+  ahead: number;
+  /** Upstream commits the branch doesn't have, as of the last fetch. */
+  behind: number;
 }
+
+/** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
+export type CheckoutTarget =
+  | { kind: "local"; name: string }
+  | { kind: "remote"; name: string }
+  | { kind: "detached"; target: string };
+
+/** How a pull combines fetched commits with local ones. "default" follows the user's git config. */
+export type PullMode = "default" | "ff-only" | "merge" | "rebase";
 
 export type LineKind = "context" | "add" | "del";
 

@@ -12,9 +12,16 @@ interface Props {
   openFile: DiffTarget | null;
   onOpenFile: (target: DiffTarget) => void;
   /** Called after staging changes, so status refreshes. */
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
   /** Called after a successful commit, so history reloads. */
-  onCommitted: () => void;
+  onCommitted: () => Promise<void>;
+  /** Another git operation is running; nothing here can start. */
+  gitBusy: boolean;
+  /**
+   * Runs a change under the app's git operation lock, held through the
+   * refresh after it. Resolves with an error message, if any.
+   */
+  withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
@@ -63,14 +70,25 @@ export function StagingPanel(props: Props) {
   const total = changeCount(status);
   const message = draftMessage(props.draft);
 
-  async function run(action: () => Promise<void>, after: () => void = props.onChanged) {
+  const locked = busy || props.gitBusy;
+
+  async function run(
+    action: () => Promise<void>,
+    after: () => Promise<void> = props.onChanged,
+    label = "Updating changes…",
+  ) {
     setBusy(true);
     setError(null);
     try {
-      await action();
-      after();
-    } catch (e) {
-      setError(String(e));
+      const problem = await props.withLock(label, async () => {
+        try {
+          await action();
+        } catch (e) {
+          return String(e);
+        }
+        await after();
+      });
+      if (problem) setError(problem);
     } finally {
       setBusy(false);
     }
@@ -107,14 +125,15 @@ export function StagingPanel(props: Props) {
   function doCommit() {
     void run(
       () => commit(repoPath, message, amend, props.headId),
-      () => {
+      async () => {
         props.onDraftChange(EMPTY_DRAFT);
-        props.onCommitted();
+        await props.onCommitted();
       },
+      "Committing…",
     );
   }
 
-  const canCommit = !busy && summary.trim() !== "" && (status.staged.length > 0 || amend) && status.conflicted.length === 0;
+  const canCommit = !locked && summary.trim() !== "" && (status.staged.length > 0 || amend) && status.conflicted.length === 0;
   const isOpen = (e: StatusEntry, source: DiffSource) =>
     props.openFile?.kind === "working" &&
     props.openFile.file === e.path &&
@@ -140,7 +159,7 @@ export function StagingPanel(props: Props) {
               action="Mark resolved"
               actionClass="stage-btn"
               onAction={() => run(() => stageFiles(repoPath, [e.path]))}
-              disabled={busy}
+              disabled={locked}
             />
           ))}
         </FileSection>
@@ -150,7 +169,7 @@ export function StagingPanel(props: Props) {
         title="Unstaged files"
         count={status.unstaged.length}
         action={status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null}
-        disabled={busy}
+        disabled={locked}
       >
         {status.unstaged.map((e) => (
           <FileRow
@@ -161,7 +180,7 @@ export function StagingPanel(props: Props) {
             action="Stage"
             actionClass="stage-btn"
             onAction={() => run(() => stageFiles(repoPath, filesOf(e)))}
-            disabled={busy}
+            disabled={locked}
           />
         ))}
       </FileSection>
@@ -172,7 +191,7 @@ export function StagingPanel(props: Props) {
         action={
           status.staged.length > 0 ? { label: "Unstage all", onClick: () => run(() => unstageAll(repoPath)) } : null
         }
-        disabled={busy}
+        disabled={locked}
       >
         {status.staged.map((e) => (
           <FileRow
@@ -183,7 +202,7 @@ export function StagingPanel(props: Props) {
             action="Unstage"
             actionClass="unstage-btn"
             onAction={() => run(() => unstageFiles(repoPath, filesOf(e)))}
-            disabled={busy}
+            disabled={locked}
           />
         ))}
       </FileSection>
@@ -193,7 +212,7 @@ export function StagingPanel(props: Props) {
           <input
             type="checkbox"
             checked={amend}
-            disabled={!props.headId || busy}
+            disabled={!props.headId || locked}
             onChange={(e) => void toggleAmend(e.target.checked)}
           />
           Amend previous commit
