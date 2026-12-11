@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use super::cli::{self, Access};
+use super::refspec;
 
 /// How `pull` combines the fetched branch with local commits.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
@@ -54,10 +55,13 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
     Ok(())
 }
 
-/// Pushes the current branch, and only it. A branch without an upstream is
-/// pushed under the same name to its push remote (see [`push_remote`]) and
-/// starts tracking it. A tracked branch goes where git would send it (see
-/// [`push_destination`]). With `force`, pushes with `--force-with-lease`,
+/// Pushes the current branch, and only it, where git would send it: the
+/// remote is `branch.<name>.pushRemote`, then `remote.pushDefault`, then the
+/// upstream's remote (or, without an upstream, the only remote or
+/// `origin`; see [`push_remote`]); the destination comes from that remote's
+/// `remote.<name>.push` mappings, else `push.default` (see
+/// [`push_destination`]). A branch without an upstream that's pushed to a
+/// branch starts tracking it. With `force`, pushes with `--force-with-lease`,
 /// which still refuses to overwrite commits on the remote that this
 /// repository hasn't fetched.
 ///
@@ -72,59 +76,97 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     if let Some(expected) = expected_branch.filter(|e| *e != branch) {
         bail!("'{branch}' is checked out now, not '{expected}'. Nothing was pushed.");
     }
+    let upstream = upstream_remote(dir, &branch)?;
+    let remote = match &upstream {
+        Some(upstream) => match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
+            Some(r) => r,
+            None => config_get(dir, "remote.pushDefault")?.unwrap_or_else(|| upstream.clone()),
+        },
+        None => push_remote(dir, &branch)?,
+    };
+    let dest = match mapped_destination(dir, &remote, &branch)? {
+        Some(dest) => dest,
+        None => match &upstream {
+            Some(upstream) => push_destination(dir, &branch, &remote, upstream)?,
+            None => format!("refs/heads/{branch}"),
+        },
+    };
     let mut args = vec!["push"];
     if force {
         args.push("--force-with-lease");
     }
-    let (remote, dest) = match push_destination(dir, &branch)? {
-        Some(found) => found,
-        None => {
-            args.push("--set-upstream");
-            (push_remote(dir, &branch)?, format!("refs/heads/{branch}"))
-        }
-    };
+    if upstream.is_none() && dest.starts_with("refs/heads/") {
+        args.push("--set-upstream");
+    }
     let spec = format!("refs/heads/{branch}:{dest}");
     args.extend([remote.as_str(), spec.as_str()]);
     cli::write(dir, &args, None)?;
     Ok(())
 }
 
-/// Where git would push a tracked branch, as (remote, destination ref):
-/// the remote is `branch.<name>.pushRemote`, `remote.pushDefault` or the
-/// upstream's remote, and `push.default` picks the destination. None when
-/// the branch has no upstream. Errors where git itself would refuse.
-fn push_destination(dir: &Path, branch: &str) -> Result<Option<(String, String)>> {
-    let Some(upstream) = upstream_remote(dir, branch)? else {
+/// Where `remote.<remote>.push` sends `branch`, most specific mapping first.
+/// None when the remote has no push mappings; an error when it has some but
+/// none covers this branch, since git would then push nothing.
+fn mapped_destination(dir: &Path, remote: &str, branch: &str) -> Result<Option<String>> {
+    let specs = config_get_all(dir, &format!("remote.{remote}.push"))?;
+    if specs.is_empty() {
         return Ok(None);
+    }
+    let full = format!("refs/heads/{branch}");
+    let qualify = |side: &str| match side {
+        "HEAD" | "@" => full.clone(),
+        s if s.starts_with("refs/") => s.to_owned(),
+        s => format!("refs/heads/{s}"),
     };
-    let merge = config_get(dir, &format!("branch.{branch}.merge"))?
-        .context("the branch's upstream has no merge ref")?;
-    let remote = match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
-        Some(r) => r,
-        None => config_get(dir, "remote.pushDefault")?.unwrap_or_else(|| upstream.clone()),
-    };
+    specs
+        .iter()
+        .filter_map(|spec| refspec::sides(spec))
+        .filter_map(|(src, dst)| refspec::map(&qualify(src), &qualify(dst), &full))
+        .max_by_key(|(specificity, _)| *specificity)
+        .map(|(_, dest)| Some(dest))
+        .with_context(|| {
+            format!(
+                "remote.{remote}.push doesn't include '{branch}', so git wouldn't push it. \
+                 Nothing was pushed."
+            )
+        })
+}
+
+/// Where `push.default` sends a tracked branch, as git would, including
+/// git's refusals.
+fn push_destination(dir: &Path, branch: &str, remote: &str, upstream: &str) -> Result<String> {
     let same_name = format!("refs/heads/{branch}");
     let to_upstream = remote == upstream;
     let mode = config_get(dir, "push.default")?.unwrap_or_else(|| "simple".to_owned());
-    let dest = match mode.as_str() {
+    // Only this branch, even under `matching`: the user asked to push it.
+    match mode.as_str() {
         "nothing" => {
             bail!("push.default is 'nothing', so git pushes no branch without being told which.")
         }
-        // Only this branch, even under `matching`: the user asked to push it.
-        "current" | "matching" => same_name,
-        "upstream" | "tracking" if to_upstream => merge,
-        "upstream" | "tracking" => bail!(
+        "current" | "matching" => return Ok(same_name),
+        "upstream" | "tracking" if !to_upstream => bail!(
             "'{branch}' pushes to '{remote}', which isn't its upstream's remote, and push.default is \
              'upstream'."
         ),
-        _ if !to_upstream => same_name,
-        _ if merge == same_name => merge,
-        _ => bail!(
-            "'{branch}' tracks '{merge}', a branch of another name, and push.default 'simple' only \
-             pushes to a branch of the same name. Set push.default to 'upstream' to push there."
-        ),
+        "upstream" | "tracking" => {}
+        _ if !to_upstream => return Ok(same_name),
+        _ => {}
+    }
+    let merges = config_get_all(dir, &format!("branch.{branch}.merge"))?;
+    let [merge] = merges.as_slice() else {
+        bail!(
+            "'{branch}' has {} upstream branches (branch.{branch}.merge), so git won't choose one to \
+             push to.",
+            merges.len()
+        );
     };
-    Ok(Some((remote, dest)))
+    if mode != "simple" || *merge == same_name {
+        return Ok(merge.clone());
+    }
+    bail!(
+        "'{branch}' tracks '{merge}', a branch of another name, and push.default 'simple' only pushes \
+         to a branch of the same name. Set push.default to 'upstream' to push there."
+    )
 }
 
 /// Short name of the checked-out branch; None when HEAD is detached.
@@ -140,6 +182,14 @@ fn current_branch(dir: &Path) -> Result<Option<String>> {
     )?;
     let full = String::from_utf8_lossy(&out).trim().to_owned();
     Ok(full.strip_prefix("refs/heads/").map(str::to_owned))
+}
+
+fn config_get_all(dir: &Path, key: &str) -> Result<Vec<String>> {
+    let out = cli::run(dir, Access::Read, &["config", "--get-all", key], None, &[1])?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_owned)
+        .collect())
 }
 
 fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
@@ -411,6 +461,52 @@ mod tests {
         push(&s.ana, false, None).unwrap();
         assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
         assert_eq!(ahead_behind(&s.ana), (0, 0));
+    }
+
+    #[test]
+    fn push_follows_the_remotes_push_mapping() {
+        let s = Setup::new("push-map");
+        git(
+            &s.ana,
+            &[
+                "config",
+                "remote.origin.push",
+                "refs/heads/main:refs/heads/review",
+            ],
+        );
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        let main_before = head(&s.server, "main");
+
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "review"), head(&s.ana, "HEAD"));
+        assert_eq!(head(&s.server, "main"), main_before);
+
+        // A mapping that doesn't cover the branch: git would push nothing.
+        git(&s.ana, &["switch", "-q", "-c", "other"]);
+        let err = push(&s.ana, false, None).unwrap_err().to_string();
+        assert!(err.contains("remote.origin.push"), "{err}");
+        assert!(git(&s.server, &["branch", "--list", "other"]).is_empty());
+    }
+
+    #[test]
+    fn push_refuses_several_upstream_branches() {
+        let s = Setup::new("multi-merge");
+        git(&s.ana, &["config", "push.default", "upstream"]);
+        git(
+            &s.ana,
+            &["config", "--add", "branch.main.merge", "refs/heads/other"],
+        );
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        let before = head(&s.server, "main");
+
+        let err = push(&s.ana, false, None).unwrap_err().to_string();
+        assert!(err.contains("upstream branches"), "{err}");
+        assert_eq!(head(&s.server, "main"), before);
+
+        // `current` doesn't use the upstream, so it still pushes.
+        git(&s.ana, &["config", "push.default", "current"]);
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
     }
 
     #[test]

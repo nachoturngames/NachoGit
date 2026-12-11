@@ -65,6 +65,8 @@ function checkoutTarget(ref: RefInfo): CheckoutTarget {
   return { kind: "detached", target: ref.name };
 }
 
+
+const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
@@ -305,6 +307,26 @@ function App() {
     }
   }
 
+  /**
+   * Runs a dialog's git change under the same lock as runGit, held through
+   * its reload. Returns the dialog's error, or a note that another operation
+   * is still running.
+   */
+  async function withLock(label: string, change: () => Promise<string | void>): Promise<string | void> {
+    if (operation.current) return BUSY_MESSAGE;
+    const token = Symbol(label);
+    operation.current = token;
+    setBusy(label);
+    try {
+      return await change();
+    } finally {
+      if (operation.current === token) {
+        operation.current = null;
+        setBusy(null);
+      }
+    }
+  }
+
   /** Closes `spec` only if it's still the open dialog, so a dialog can open the next one. */
   const closeDialog = (spec: DialogSpec) => setDialog((d) => (d === spec ? null : d));
 
@@ -347,14 +369,15 @@ function App() {
       input: { value: "", placeholder: "Branch name" },
       checkbox: { label: "Check out the new branch", checked: true },
       confirmLabel: "Create",
-      onConfirm: async (name, checked) => {
-        try {
-          await createBranch(path, name, at.id, checked);
-        } catch (e) {
-          return String(e);
-        }
-        await load(path, !checked, true);
-      },
+      onConfirm: (name, checked) =>
+        withLock("Creating branch…", async () => {
+          try {
+            await createBranch(path, name, at.id, checked);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, !checked, true);
+        }),
     });
   }
 
@@ -367,12 +390,14 @@ function App() {
       confirmLabel: "Rename",
       onConfirm: async (name) => {
         if (name === ref.short) return;
-        try {
-          await renameBranch(path, ref.short, name);
-        } catch (e) {
-          return String(e);
-        }
-        await load(path, true, true);
+        return withLock("Renaming branch…", async () => {
+          try {
+            await renameBranch(path, ref.short, name);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        });
       },
     });
   }
@@ -385,29 +410,31 @@ function App() {
       message: "Deletes the local branch only. Branches on remotes stay as they are.",
       confirmLabel: "Delete",
       danger: true,
-      onConfirm: async () => {
-        try {
-          await deleteBranch(path, ref.short, false);
-        } catch (e) {
-          // Usually unmerged commits. Show git's reason and offer to force it.
-          openDialog({
-            title: `${ref.short} wasn't deleted`,
-            message: <pre className="git-output">{String(e)}</pre>,
-            confirmLabel: "Delete anyway",
-            danger: true,
-            onConfirm: async () => {
-              try {
-                await deleteBranch(path, ref.short, true);
-              } catch (e2) {
-                return String(e2);
-              }
-              await load(path, true, true);
-            },
-          });
-          return;
-        }
-        await load(path, true, true);
-      },
+      onConfirm: () =>
+        withLock("Deleting branch…", async () => {
+          try {
+            await deleteBranch(path, ref.short, false);
+          } catch (e) {
+            // Usually unmerged commits. Show git's reason and offer to force it.
+            openDialog({
+              title: `${ref.short} wasn't deleted`,
+              message: <pre className="git-output">{String(e)}</pre>,
+              confirmLabel: "Delete anyway",
+              danger: true,
+              onConfirm: () =>
+                withLock("Deleting branch…", async () => {
+                  try {
+                    await deleteBranch(path, ref.short, true);
+                  } catch (e2) {
+                    return String(e2);
+                  }
+                  await load(path, true, true);
+                }),
+            });
+            return;
+          }
+          await load(path, true, true);
+        }),
     };
     openDialog(spec);
   }
@@ -451,7 +478,7 @@ function App() {
       confirmLabel: "Force push",
       danger: true,
       onConfirm: () => {
-        if (operation.current) return "Another git operation is still running. Try again when it finishes.";
+        if (operation.current) return BUSY_MESSAGE;
         // Pushes only if this is still the checked-out branch.
         void runGit("Force pushing…", (path) => push(path, true, branch));
       },

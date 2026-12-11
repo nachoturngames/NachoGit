@@ -5,6 +5,7 @@ pub mod cli;
 pub mod diff;
 pub mod graph;
 pub mod index;
+pub mod refspec;
 pub mod remote;
 pub mod repo;
 pub mod status;

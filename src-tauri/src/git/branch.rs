@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 
 use super::cli::{self, Access};
+use super::refspec;
 
 /// What to check out. Mirrors the kinds of ref the UI shows.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -107,10 +108,11 @@ pub fn delete(dir: &Path, name: &str, force: bool) -> Result<()> {
 }
 
 /// The branch name on its remote for a remote-tracking branch's short name
-/// (`origin/topic` → `topic`), found through the remotes' fetch refspecs, so
-/// remotes with slashes in their names and remotes that fetch into another
-/// folder (`upstream` into `refs/remotes/review/*`) both work. The most
-/// specific mapping wins. None when no fetch refspec maps to it.
+/// (`origin/topic` → `topic`), found by mapping `refs/remotes/<short>` back
+/// through the remotes' fetch refspecs, so remotes with slashes in their
+/// names, remotes that fetch into another folder (`upstream` into
+/// `refs/remotes/review/*`) and exact or mid-pattern mappings all work. The
+/// most specific mapping wins. None when no fetch refspec maps to it.
 fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
     let out = cli::run(
         dir,
@@ -124,12 +126,11 @@ fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
     Ok(text
         .lines()
         .filter_map(|line| line.split_once(' ').map(|(_, spec)| spec))
-        .filter_map(|spec| {
-            let (src, dst) = spec.trim_start_matches('+').split_once(':')?;
-            let src = src.strip_prefix("refs/heads/")?.strip_suffix('*')?;
-            let (dst_head, dst_tail) = dst.split_once('*')?;
-            let middle = full.strip_prefix(dst_head)?.strip_suffix(dst_tail)?;
-            (!middle.is_empty()).then(|| (dst_head.len(), format!("{src}{middle}")))
+        .filter_map(refspec::sides)
+        .filter_map(|(src, dst)| {
+            let (specificity, source) = refspec::map(dst, src, &full)?;
+            let branch = source.strip_prefix("refs/heads/")?;
+            (!branch.is_empty()).then(|| (specificity, branch.to_owned()))
         })
         .max_by_key(|(specificity, _)| *specificity)
         .map(|(_, branch)| branch))
@@ -356,6 +357,36 @@ mod tests {
         checkout(&bo, &mapped).unwrap();
         assert_eq!(current(&bo), "mapped");
         assert_eq!(git(&bo, &["config", "branch.mapped.remote"]), "upstream");
+
+        // Exact, mid-pattern and empty-match mappings.
+        for b in ["exact", "qa1release", "qa"] {
+            git(&ana, &["switch", "-q", "-c", b, "main"]);
+            git(&ana, &["push", "-q", "origin", b]);
+        }
+        for spec in [
+            "+refs/heads/exact:refs/remotes/pinned/exact",
+            "+refs/heads/qa*release:refs/remotes/rel/qa*release",
+            "+refs/heads/qa*:refs/remotes/qas/qa*",
+        ] {
+            git(&bo, &["config", "--add", "remote.upstream.fetch", spec]);
+        }
+        git(&bo, &["fetch", "-q", "upstream"]);
+        for (name, branch) in [
+            ("pinned/exact", "exact"),
+            ("rel/qa1release", "qa1release"),
+            ("qas/qa", "qa"),
+        ] {
+            checkout(&bo, &CheckoutTarget::Remote { name: name.into() }).unwrap();
+            assert_eq!(current(&bo), branch);
+            assert_eq!(
+                git(&bo, &["config", &format!("branch.{branch}.remote")]),
+                "upstream"
+            );
+            assert_eq!(
+                git(&bo, &["config", &format!("branch.{branch}.merge")]),
+                format!("refs/heads/{branch}")
+            );
+        }
 
         for dir in [server, ana, bo] {
             let _ = fs::remove_dir_all(dir);
