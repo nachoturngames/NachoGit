@@ -106,10 +106,15 @@ function App() {
   // Only the newest `load` may apply its result, so a slow open can't replace
   // a repository chosen after it.
   const loadSeq = useRef(0);
+  // The repository the user last chose to open. An operation that finishes
+  // after they've moved on mustn't reload or report on its old repository.
+  const activePath = useRef<string | null>(null);
 
   // `quiet` reloads after an operation: no "Opening…" overlay, and the
   // operation's own error, if any, stays up.
   const load = useCallback(async (path: string, keepSelection = false, quiet = false) => {
+    if (quiet && path !== activePath.current) return;
+    if (!quiet) activePath.current = path;
     const seq = ++loadSeq.current;
     if (!quiet) {
       setOpening(path);
@@ -274,7 +279,7 @@ function App() {
     try {
       await op(path);
     } catch (e) {
-      setError(e, opts.followUp?.(String(e)));
+      if (path === activePath.current) setError(e, opts.followUp?.(String(e)));
     } finally {
       setBusy(null);
       await load(path, !opts.selectHead, true);

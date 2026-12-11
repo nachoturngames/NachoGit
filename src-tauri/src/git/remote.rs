@@ -46,15 +46,17 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
     match mode {
         PullMode::Default => {}
         PullMode::FfOnly => args.push("--ff-only"),
-        PullMode::Merge => args.push("--no-rebase"),
+        // --ff too, or pull.ff=false would still make a merge commit.
+        PullMode::Merge => args.extend(["--no-rebase", "--ff"]),
         PullMode::Rebase => args.push("--rebase"),
     }
     cli::write(dir, &args, None)?;
     Ok(())
 }
 
-/// Pushes the current branch. A branch without an upstream is pushed to the
-/// default remote under the same name and starts tracking it. With `force`,
+/// Pushes the current branch. A branch without an upstream is pushed under
+/// the same name to its push remote (see [`push_remote`]) and starts
+/// tracking it. With `force`,
 /// pushes with `--force-with-lease`, which still refuses to overwrite
 /// commits on the remote that this repository hasn't fetched.
 pub fn push(dir: &Path, force: bool) -> Result<()> {
@@ -68,7 +70,7 @@ pub fn push(dir: &Path, force: bool) -> Result<()> {
         cli::write(dir, &args, None)?;
         return Ok(());
     }
-    let remote = default_remote(dir)?;
+    let remote = push_remote(dir, &branch)?;
     let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
     args.extend(["--set-upstream", remote.as_str(), spec.as_str()]);
     cli::write(dir, &args, None)?;
@@ -102,9 +104,13 @@ fn upstream_remote(dir: &Path, branch: &str) -> Result<Option<String>> {
     config_get(dir, &format!("branch.{branch}.remote"))
 }
 
-/// Where to push a branch that has no upstream yet: `remote.pushDefault`,
-/// else `origin`, else the only remote.
-fn default_remote(dir: &Path) -> Result<String> {
+/// Where to push a branch that has no upstream yet, in git's own order:
+/// `branch.<name>.pushRemote`, then `remote.pushDefault`, then the only
+/// remote, or `origin` when there are several.
+fn push_remote(dir: &Path, branch: &str) -> Result<String> {
+    if let Some(remote) = config_get(dir, &format!("branch.{branch}.pushRemote"))? {
+        return Ok(remote);
+    }
     if let Some(remote) = config_get(dir, "remote.pushDefault")? {
         return Ok(remote);
     }
@@ -252,6 +258,39 @@ mod tests {
             "1"
         );
         assert_eq!(ahead_behind(&s.ana), (2, 0));
+    }
+
+    #[test]
+    fn pull_merge_fast_forwards_even_when_config_says_not_to() {
+        let s = Setup::new("pull-merge-ff");
+        commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
+        push(&s.bo, false).unwrap();
+        git(&s.ana, &["config", "pull.ff", "false"]);
+        pull(&s.ana, PullMode::Merge).unwrap();
+        assert_eq!(
+            git(&s.ana, &["rev-list", "--count", "--merges", "HEAD"]),
+            "0"
+        );
+        assert_eq!(head(&s.ana, "HEAD"), head(&s.bo, "HEAD"));
+    }
+
+    #[test]
+    fn first_push_follows_the_branch_push_remote() {
+        let s = Setup::new("push-remote");
+        let fork = bare_remote("push-remote-fork");
+        git(&s.ana, &["remote", "add", "fork", fork.to_str().unwrap()]);
+        git(&s.ana, &["config", "remote.pushDefault", "origin"]);
+        git(&s.ana, &["switch", "-q", "-c", "topic"]);
+        git(&s.ana, &["config", "branch.topic.pushRemote", "fork"]);
+        commit(&s.ana, "t.txt", "1\n", "topic", 2_000);
+
+        push(&s.ana, false).unwrap();
+        assert_eq!(head(&fork, "topic"), head(&s.ana, "HEAD"));
+        assert_eq!(
+            status::read(&s.ana).unwrap().upstream.as_deref(),
+            Some("fork/topic")
+        );
+        let _ = fs::remove_dir_all(&fork);
     }
 
     #[test]
