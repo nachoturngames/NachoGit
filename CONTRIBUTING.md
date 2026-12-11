@@ -17,6 +17,7 @@ pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ## Before opening a pull request
 
 - `pnpm build` passes (TypeScript type check and frontend build)
+- `pnpm test`, `pnpm lint` and `pnpm format:check` pass (`pnpm format` fixes formatting)
 - `cargo fmt --check` and `cargo clippy -- -D warnings` pass in `src-tauri/`
 - `cargo test` passes in `src-tauri/`
 - Keep pull requests focused: one feature or fix each

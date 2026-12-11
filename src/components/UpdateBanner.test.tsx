@@ -1,0 +1,84 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const check = vi.fn();
+const relaunch = vi.fn();
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }));
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: () => relaunch() }));
+
+const { UpdateBanner } = await import("./UpdateBanner");
+
+describe("UpdateBanner", () => {
+  beforeEach(() => {
+    // Development builds skip the check, and tests run as one.
+    vi.stubEnv("DEV", false);
+    check.mockReset();
+    relaunch.mockReset();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("shows nothing when there's no update or the check fails", async () => {
+    check.mockResolvedValueOnce(null);
+    const { container, unmount } = render(<UpdateBanner />);
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    check.mockRejectedValueOnce(new Error("offline"));
+    const second = render(<UpdateBanner />);
+    await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+    expect(second.container).toBeEmptyDOMElement();
+  });
+
+  it("doesn't check in development", () => {
+    vi.stubEnv("DEV", true);
+    render(<UpdateBanner />);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("installs the update with progress, then restarts", async () => {
+    const user = userEvent.setup();
+    let progress!: (event: unknown) => void;
+    let finish!: () => void;
+    const update = {
+      version: "0.2.0",
+      downloadAndInstall: vi.fn((onEvent: (event: unknown) => void) => {
+        progress = onEvent;
+        return new Promise<void>((resolve) => (finish = resolve));
+      }),
+    };
+    check.mockResolvedValueOnce(update);
+    render(<UpdateBanner />);
+
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    progress({ event: "Started", data: { contentLength: 200 } });
+    progress({ event: "Progress", data: { chunkLength: 50 } });
+    expect(await screen.findByText("Installing NachoGit 0.2.0 (25%)")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    finish();
+    await vi.waitFor(() => expect(relaunch).toHaveBeenCalled());
+  });
+
+  it("offers to try again when installing fails", async () => {
+    const user = userEvent.setup();
+    const update = { version: "0.2.0", downloadAndInstall: vi.fn().mockRejectedValue("signature mismatch") };
+    check.mockResolvedValueOnce(update);
+    render(<UpdateBanner />);
+
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    expect(await screen.findByText(/Couldn't install NachoGit 0.2.0: signature mismatch/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  it("goes away on Later", async () => {
+    const user = userEvent.setup();
+    check.mockResolvedValueOnce({ version: "0.2.0", downloadAndInstall: vi.fn() });
+    const { container } = render(<UpdateBanner />);
+    await user.click(await screen.findByRole("button", { name: "Later" }));
+    expect(container).toBeEmptyDOMElement();
+  });
+});
