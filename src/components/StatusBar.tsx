@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import { relativeTime } from "../lib/format";
+import type { RepoSnapshot, WorkingStatus } from "../types";
+
+interface Props {
+  repo: RepoSnapshot;
+  status: WorkingStatus | null;
+  /** When this session last fetched or pulled, in ms; null if it hasn't. */
+  lastFetch: number | null;
+}
+
+/** One line under everything: branch, how it compares with its upstream, and local changes. */
+export function StatusBar({ repo, status, lastFetch }: Props) {
+  // Re-render each minute so "Fetched 3 minutes ago" stays true.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const branch = status ? status.headBranch : repo.headBranch;
+  const upstream = status?.upstream ?? null;
+  const ahead = status?.ahead ?? 0;
+  const behind = status?.behind ?? 0;
+  const staged = status?.staged.length ?? 0;
+  const unstaged = (status?.unstaged.length ?? 0) + (status?.conflicted.length ?? 0);
+
+  let tracking: string;
+  if (!branch) tracking = "Detached HEAD";
+  else if (!upstream) tracking = "No upstream branch";
+  else if (ahead === 0 && behind === 0) tracking = `Up to date with ${upstream}`;
+  else tracking = [ahead > 0 && `↑${ahead} ahead`, behind > 0 && `↓${behind} behind`].filter(Boolean).join(", ") + ` of ${upstream}`;
+
+  return (
+    <footer className="status-bar">
+      <span className="status-branch">
+        <span className="status-dot" aria-hidden="true" />
+        {branch ?? "detached"}
+      </span>
+      <span>{tracking}</span>
+      <span>
+        {unstaged} unstaged · {staged} staged
+      </span>
+      <span className="status-spacer" />
+      <span>{lastFetch === null ? "Not fetched this session" : `Fetched ${relativeTime(lastFetch / 1000)}`}</span>
+    </footer>
+  );
+}

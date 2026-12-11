@@ -1,10 +1,14 @@
 import { useMemo, useState } from "react";
+import { laneColor } from "../lib/colors";
 import type { RefInfo, RepoSnapshot } from "../types";
+import { Icon } from "./Icon";
 
 interface Props {
   repo: RepoSnapshot;
   /** The checked-out branch, which may be fresher than `repo.headBranch`. */
   headBranch: string | null;
+  /** Commits the checked-out branch has that its upstream doesn't. */
+  ahead: number;
   /** Selects the commit with this id in the graph. */
   onJump: (commitId: string) => void;
   /** Double-click: checks out a branch or tag. */
@@ -12,7 +16,7 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
 }
 
-export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Props) {
+export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu }: Props) {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -39,6 +43,10 @@ export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Pro
     return { local, remotes: [...remotes.entries()].sort(([a], [b]) => a.localeCompare(b)), tags };
   }, [repo.refs]);
 
+  // Each ref's dot takes the lane color of the commit it points at.
+  const colorById = useMemo(() => new Map(repo.commits.map((c) => [c.id, laneColor(c.color)])), [repo.commits]);
+  const dot = (r: RefInfo) => colorById.get(r.target) ?? "var(--muted)";
+
   const shownLocal = local.filter((r) => matches(r.short));
   const shownTags = tags.filter((r) => matches(r.short));
   const shownStashes = repo.stashes.filter((s) => matches(s.message));
@@ -63,7 +71,8 @@ export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Pro
               key={r.name}
               label={r.short}
               active={r.short === headBranch}
-              icon={r.short === headBranch ? "✓" : "⎇"}
+              dot={dot(r)}
+              meta={r.short === headBranch && ahead > 0 ? `↑${ahead}` : undefined}
               title={r.short === headBranch ? `${r.short} (checked out)` : `${r.short} · double-click to check out`}
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
@@ -78,7 +87,7 @@ export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Pro
                 <Item
                   key={r.name}
                   label={r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short}
-                  icon="⎇"
+                  dot={dot(r)}
                   title={`${r.short} · double-click to check out`}
                   onClick={() => onJump(r.target)}
                   onDoubleClick={() => onCheckout(r)}
@@ -93,7 +102,7 @@ export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Pro
             <Item
               key={r.name}
               label={r.short}
-              icon="◆"
+              icon="tag"
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
               onContextMenu={(e) => onRefMenu(e, r)}
@@ -102,7 +111,7 @@ export function Sidebar({ repo, headBranch, onJump, onCheckout, onRefMenu }: Pro
         </Section>
         <Section title="Stashes" count={shownStashes.length}>
           {shownStashes.map((s) => (
-            <Item key={s.name} label={s.message} icon="⧉" title={s.name} />
+            <Item key={s.name} label={s.message} icon="stash" title={s.name} />
           ))}
         </Section>
       </div>
@@ -132,7 +141,10 @@ function Section(props: {
 
 function Item(props: {
   label: string;
-  icon: string;
+  /** A lane-colored dot, or else an icon. */
+  dot?: string;
+  icon?: "tag" | "stash";
+  meta?: string;
   active?: boolean;
   title?: string;
   onClick?: () => void;
@@ -148,8 +160,15 @@ function Item(props: {
       disabled={!props.onClick}
       title={props.title ?? props.label}
     >
-      <span className="item-icon">{props.icon}</span>
+      <span className="item-icon">
+        {props.dot ? (
+          <span className="item-dot" style={{ background: props.dot }} />
+        ) : props.icon ? (
+          <Icon name={props.icon} size={13} />
+        ) : null}
+      </span>
       <span className="item-label">{props.label}</span>
+      {props.meta && <span className="item-meta">{props.meta}</span>}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 import type { PullMode, RepoSnapshot, WorkingStatus } from "../types";
-import type { MenuSpec } from "./ContextMenu";
+import type { MenuItem, MenuSpec } from "./ContextMenu";
+import { Icon, Logo } from "./Icon";
 
 export const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "default", label: "Pull (follow git config)" },
@@ -8,7 +9,15 @@ export const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "rebase", label: "Pull (rebase)" },
 ];
 
-const LATER = ["Undo", "Redo", "Stash"];
+export interface CommitSearch {
+  query: string;
+  onQuery: (query: string) => void;
+  /** Selects the next (1) or previous (-1) match. */
+  onStep: (direction: 1 | -1) => void;
+  matches: number;
+  /** Index of the selected match, or -1. */
+  current: number;
+}
 
 interface Props {
   repo: RepoSnapshot | null;
@@ -17,8 +26,12 @@ interface Props {
   busy: string | null;
   opening: boolean;
   pullMode: PullMode;
+  recent: string[];
+  search: CommitSearch;
   onOpen: () => void;
+  onOpenPath: (path: string) => void;
   onRefresh: () => void;
+  onCheckoutBranch: (name: string) => void;
   onPull: (mode: PullMode) => void;
   onPullModeChange: (mode: PullMode) => void;
   onFetch: () => void;
@@ -27,8 +40,10 @@ interface Props {
   onMenu: (menu: MenuSpec) => void;
 }
 
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
 export function Toolbar(props: Props) {
-  const { repo, status, busy } = props;
+  const { repo, status, busy, search } = props;
   // Status is fresher than the snapshot: it's re-read on focus.
   const branch = status ? status.headBranch : (repo?.headBranch ?? null);
   const upstream = status?.upstream ?? null;
@@ -44,82 +59,181 @@ export function Toolbar(props: Props) {
   const pushTitle = !branch
     ? "Check out a branch to push"
     : upstream
-      ? `Push ${branch} to ${upstream}`
+      ? `Push ${branch} to its remote`
       : `Push ${branch} and start tracking it on the remote`;
 
-  function openPullMenu(e: React.MouseEvent) {
+  function menuBelow(e: React.MouseEvent, items: MenuItem[]) {
     const rect = e.currentTarget.getBoundingClientRect();
-    props.onMenu({
-      x: rect.left,
-      y: rect.bottom + 4,
-      items: [
-        { label: "Fetch all remotes", onSelect: props.onFetch },
-        "separator",
-        ...PULL_MODES.map(({ mode, label }) => ({
-          label: `${mode === props.pullMode ? "✓ " : " "}${label}`,
-          disabled: !branch || !upstream,
-          onSelect: () => {
-            props.onPullModeChange(mode);
-            props.onPull(mode);
-          },
-        })),
-      ],
-    });
+    props.onMenu({ x: rect.left, y: rect.bottom + 4, items });
+  }
+
+  function openPullMenu(e: React.MouseEvent) {
+    menuBelow(e, [
+      { label: "Fetch all remotes", onSelect: props.onFetch },
+      "separator",
+      ...PULL_MODES.map(({ mode, label }) => ({
+        label: `${mode === props.pullMode ? "✓ " : " "}${label}`,
+        disabled: !branch || !upstream,
+        onSelect: () => {
+          props.onPullModeChange(mode);
+          props.onPull(mode);
+        },
+      })),
+    ]);
+  }
+
+  function openRepoMenu(e: React.MouseEvent) {
+    const others = props.recent.filter((p) => p !== repo?.path);
+    menuBelow(e, [
+      ...others.map((p) => ({ label: baseName(p), title: p, onSelect: () => props.onOpenPath(p) })),
+      ...(others.length > 0 ? (["separator"] as const) : []),
+      { label: "Open a repository…", onSelect: props.onOpen },
+    ]);
+  }
+
+  function openBranchMenu(e: React.MouseEvent) {
+    if (!repo) return;
+    const locals = repo.refs
+      .filter((r) => r.kind === "local")
+      .map((r) => r.short)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    menuBelow(e, [
+      ...locals.map((name) => ({
+        label: `${name === branch ? "✓ " : " "}${name}`,
+        disabled: name === branch || !idle,
+        onSelect: () => props.onCheckoutBranch(name),
+      })),
+      ...(locals.length > 0 ? (["separator"] as const) : []),
+      { label: "New branch…", disabled: !idle || repo.commits.length === 0, onSelect: props.onBranch },
+    ]);
   }
 
   return (
     <header className="toolbar">
-      <span className="brand">NachoGit</span>
-      {repo && (
-        <div className="repo-label" title={repo.path}>
-          <span className="repo-name">{repo.name}</span>
-          <span className="muted">{branch ? `⎇ ${branch}` : "detached HEAD"}</span>
-        </div>
-      )}
+      <div className="brand-mark">
+        <Logo />
+        <span className="brand">NachoGit</span>
+      </div>
+
+      <div className="pickers">
+        <button
+          className="picker"
+          onClick={openRepoMenu}
+          disabled={props.opening}
+          title={repo?.path ?? "Open a repository"}
+        >
+          <span className="picker-label">Repository</span>
+          <span className="picker-value">{repo ? repo.name : "None"}</span>
+          <Icon name="chevron" size={12} strokeWidth={2} />
+        </button>
+        {repo && (
+          <button className="picker" onClick={openBranchMenu} title="Switch branch">
+            <span className="picker-label">Branch</span>
+            <span className="picker-value">{branch ?? "detached HEAD"}</span>
+            <Icon name="chevron" size={12} strokeWidth={2} />
+          </button>
+        )}
+      </div>
+
       {busy && (
         <span className="busy" role="status">
           <span className="spinner" aria-hidden />
           {busy}
         </span>
       )}
-      <nav className="actions">
-        <button onClick={props.onOpen} disabled={props.opening}>
-          Open
+
+      <nav className="actions" aria-label="Repository actions">
+        <button className="tool" disabled title="Coming soon">
+          <Icon name="undo" />
+          <span>Undo</span>
         </button>
-        {repo && (
-          <button onClick={props.onRefresh} disabled={!idle} title="Reload the repository">
-            Refresh
-          </button>
-        )}
+        <button className="tool" disabled title="Coming soon">
+          <Icon name="redo" />
+          <span>Redo</span>
+        </button>
         <span className="divider" />
-        {LATER.map((a) => (
-          <button key={a} disabled title="Coming soon">
-            {a}
-          </button>
-        ))}
         <span className="split">
           <button
+            className="tool"
             onClick={() => props.onPull(props.pullMode)}
             disabled={!idle || !branch || !upstream}
             title={pullTitle}
           >
-            Pull{behind > 0 && <span className="count-badge">↓{behind}</span>}
+            <Icon name="pull" />
+            <span>Pull</span>
+            {behind > 0 && <span className="count-badge">↓{behind}</span>}
           </button>
-          <button className="caret" onClick={openPullMenu} disabled={!idle} title="Fetch, or pull another way">
-            ▾
+          <button
+            className="tool caret"
+            onClick={openPullMenu}
+            disabled={!idle}
+            aria-label="Fetch, or pull another way"
+            title="Fetch, or pull another way"
+          >
+            <Icon name="chevron" size={12} strokeWidth={2} />
           </button>
         </span>
-        <button onClick={props.onPush} disabled={!idle || !branch} title={pushTitle}>
-          Push{ahead > 0 && <span className="count-badge">↑{ahead}</span>}
+        <button className="tool" onClick={props.onPush} disabled={!idle || !branch} title={pushTitle}>
+          <Icon name="push" />
+          <span>Push</span>
+          {ahead > 0 && <span className="count-badge">↑{ahead}</span>}
         </button>
         <button
+          className="tool"
           onClick={props.onBranch}
           disabled={!idle || !repo || repo.commits.length === 0}
           title="Create a branch at the selected commit"
         >
-          Branch
+          <Icon name="branch" />
+          <span>Branch</span>
+        </button>
+        <button className="tool" disabled title="Coming soon">
+          <Icon name="stash" />
+          <span>Stash</span>
+        </button>
+        <span className="divider" />
+        <button
+          className="tool icon-only"
+          onClick={props.onRefresh}
+          disabled={!idle}
+          aria-label="Reload the repository"
+          title="Reload the repository"
+        >
+          <Icon name="refresh" />
         </button>
       </nav>
+
+      {repo && (
+        <label className="search">
+          <Icon name="search" size={14} strokeWidth={2} />
+          <input
+            type="search"
+            placeholder="Search commits"
+            aria-label="Search commits by message, author or id"
+            value={search.query}
+            onChange={(e) => search.onQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                search.onStep(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape" && search.query) {
+                e.stopPropagation();
+                search.onQuery("");
+              }
+            }}
+            spellCheck={false}
+          />
+          {search.query.trim() && (
+            <span className="search-count" aria-live="polite">
+              {search.matches === 0
+                ? "None"
+                : search.current < 0
+                  ? `${search.matches} found`
+                  : `${search.current + 1}/${search.matches}`}
+            </span>
+          )}
+        </label>
+      )}
     </header>
   );
 }

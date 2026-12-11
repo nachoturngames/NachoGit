@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefInfo, RepoSnapshot } from "../types";
 import { laneColor } from "../lib/colors";
-import { fullDate, relativeTime } from "../lib/format";
+import { fullDate, relativeTime, shortId } from "../lib/format";
 import { GRAPH_PAD, GraphIndex, LANE_W, ROW_H, drawGraph } from "../lib/graph";
+import { Icon } from "./Icon";
 
 const OVERSCAN = 10;
 const HEADER_H = 28;
@@ -13,7 +14,7 @@ const MIN_GRAPH_W = 60;
 interface Props {
   repo: RepoSnapshot;
   /** Uncommitted changes, shown as a WIP row above everything else. Null when clean. */
-  wip: { fileCount: number } | null;
+  wip: { added: number; modified: number; deleted: number } | null;
   /**
    * Selected display row. Display rows count the WIP row when there is one,
    * so with a WIP row commit `i` is display row `i + 1`.
@@ -21,7 +22,7 @@ interface Props {
   selected: number;
   onSelect: (displayRow: number) => void;
   /** Bump `nonce` to scroll display row `index` into view. */
-  scrollRequest: { index: number; nonce: number } | null;
+  scrollRequest: { index: number; nonce: number; focus?: boolean } | null;
   /** Double-click on a ref badge: check it out. */
   onCheckoutRef: (ref: RefInfo) => void;
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
@@ -126,7 +127,7 @@ export function CommitGraph(props: Props) {
     if (el && (i * ROW_H < el.scrollTop || (i + 1) * ROW_H > el.scrollTop + viewH)) {
       scrollIntoView(i, true);
     }
-    scrollRef.current?.focus();
+    if (scrollRequest.focus !== false) scrollRef.current?.focus();
     // Only react to new requests: the parent passes a fresh object on every
     // render, and focusing the graph each time would pull focus out of any
     // text field being typed in.
@@ -165,7 +166,7 @@ export function CommitGraph(props: Props) {
     window.addEventListener("pointerup", up);
   }
 
-  const columns = `${REFS_W}px ${graphW}px minmax(140px, 1fr) 120px 96px`;
+  const columns = `${REFS_W}px ${graphW}px minmax(140px, 1fr) 120px 96px 72px`;
 
   const rows = [];
   for (let i = start; i < end; i++) {
@@ -180,14 +181,14 @@ export function CommitGraph(props: Props) {
           <div className="cell refs" />
           <div className="cell" />
           <div className="cell summary">
-            <span className="wip-label">// WIP</span>
-            <span className="muted">
-              {" "}
-              · {wip?.fileCount} {wip?.fileCount === 1 ? "file" : "files"} changed
-            </span>
+            <span className="wip-label">Work in progress</span>
+            {wip && wip.added > 0 && <span className="wip-chip added" title="New files">+{wip.added}</span>}
+            {wip && wip.modified > 0 && <span className="wip-chip modified" title="Changed files">~{wip.modified}</span>}
+            {wip && wip.deleted > 0 && <span className="wip-chip deleted" title="Deleted files">−{wip.deleted}</span>}
           </div>
           <div className="cell author" />
           <div className="cell date" />
+          <div className="cell sha" />
         </div>,
       );
       continue;
@@ -223,6 +224,7 @@ export function CommitGraph(props: Props) {
         <div className="cell date" title={fullDate(c.time)}>
           {relativeTime(c.time)}
         </div>
+        <div className="cell sha">{shortId(c.id)}</div>
       </div>,
     );
   }
@@ -244,6 +246,7 @@ export function CommitGraph(props: Props) {
         <div className="cell">Commit message</div>
         <div className="cell">Author</div>
         <div className="cell">Date</div>
+        <div className="cell">Commit</div>
       </div>
       <div className="graph-body" style={{ height: total * ROW_H }}>
         {rows}
@@ -265,7 +268,15 @@ function RefBadges(props: {
   onMenu: (e: React.MouseEvent, ref: RefInfo) => void;
 }) {
   const { refs, color, head } = props;
-  const [first, ...rest] = refs;
+  // A remote branch at the same commit as a local one of the same name is shown
+  // as a cloud on the local badge, not as a badge of its own.
+  const localNames = new Set(refs.filter((r) => r.kind === "local").map((r) => r.short));
+  const mirrored = (r: RefInfo) => r.kind === "remote" && localNames.has(r.short.slice(r.short.indexOf("/") + 1));
+  const shown = refs.filter((r) => !mirrored(r));
+  const synced = new Set(refs.filter(mirrored).map((r) => r.short.slice(r.short.indexOf("/") + 1)));
+  const [first, ...rest] = shown;
+  const tint = laneColor(color);
+  const isHead = first.kind === "local" && first.short === head;
   const title = [
     ...refs.map((r) => `${r.kind === "tag" ? "tag" : r.kind === "remote" ? "remote" : "branch"}: ${r.short}`),
     "Double-click to check out",
@@ -273,17 +284,22 @@ function RefBadges(props: {
   return (
     <div className="ref-badges" title={title}>
       <span
-        className={`ref-badge ${first.kind}`}
-        style={{ borderLeftColor: laneColor(color) }}
+        className={`ref-badge ${first.kind}${isHead ? " head" : ""}`}
+        style={{ background: `${tint}2e`, boxShadow: isHead ? `inset 0 0 0 1.5px ${tint}` : undefined }}
         onDoubleClick={() => props.onCheckout(first)}
         onContextMenu={(e) => {
           e.stopPropagation();
           props.onMenu(e, first);
         }}
       >
-        {first.kind === "local" && first.short === head && <span className="head-mark">✓</span>}
-        {first.kind === "tag" && <span className="tag-mark">◆</span>}
-        {first.short}
+        {isHead && <Icon name="check" size={11} strokeWidth={3} />}
+        {first.kind === "tag" && <Icon name="tag" size={11} strokeWidth={2.4} />}
+        <span className="ref-name">{first.short}</span>
+        {synced.has(first.short) && first.kind === "local" && (
+          <span className="ref-synced" aria-label="also on the remote" role="img">
+            <Icon name="cloud" size={12} strokeWidth={2.2} />
+          </span>
+        )}
       </span>
       {rest.length > 0 && <span className="ref-more">+{rest.length}</span>}
     </div>

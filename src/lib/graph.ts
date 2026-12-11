@@ -152,7 +152,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = "bold 8px Inter, system-ui, sans-serif";
+  ctx.font = "bold 8px \"Inter Variable\", Inter, system-ui, sans-serif";
   for (let row = start; row < end; row++) {
     const c = commits[row];
     const x = laneX(c.col);
