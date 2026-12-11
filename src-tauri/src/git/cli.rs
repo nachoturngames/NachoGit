@@ -200,12 +200,19 @@ fn drain(
     Some(std::thread::spawn(move || {
         let mut out = Vec::new();
         let mut buf = [0u8; 8192];
-        while let Ok(n) = pipe.read(&mut buf) {
-            if n == 0 {
-                break;
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    out.extend_from_slice(&buf[..n]);
+                    last_output.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    log::warn!("reading git's output failed: {e}");
+                    break;
+                }
             }
-            out.extend_from_slice(&buf[..n]);
-            last_output.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
         }
         out
     }))
@@ -236,6 +243,10 @@ fn wait_or_stop(
     }
 }
 
+/// How long git gets to clean up after being asked to stop.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
 /// Stops git and the processes it started. Those can hold its output pipes
 /// open, so leaving them would also leave the reader threads waiting.
 fn stop_tree(child: &mut Child) {
@@ -243,7 +254,20 @@ fn stop_tree(child: &mut Child) {
     {
         // The child leads its own process group (see `run_with`).
         if let Ok(pid) = i32::try_from(child.id()) {
+            // SIGTERM first: git removes its lock files (index.lock, ref
+            // locks) on SIGTERM, and can't on SIGKILL, which would leave the
+            // repository locked for every later command.
             // SAFETY: kill(2) takes no pointers; a negative pid names the group.
+            unsafe {
+                libc::kill(-pid, libc::SIGTERM);
+            }
+            let deadline = Instant::now() + STOP_GRACE;
+            while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Then SIGKILL whatever is left, git included if it ignored the
+            // request. The group outlives git while any member is alive.
+            // SAFETY: as above.
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }
@@ -398,6 +422,32 @@ mod tests {
             left.stdout.is_empty(),
             "the transport is still running: {}",
             String::from_utf8_lossy(&left.stdout)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stopped command gets to remove its lock files: `git commit -a`
+    /// holds index.lock while a silent pre-commit hook runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_command_leaves_no_lock_behind() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_repo("cli-lock");
+        let hook = dir.join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\nsleep 986\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = network_with_timeout(
+            &dir,
+            Access::Write,
+            &["commit", "-a", "--allow-empty", "-m", "never"],
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("stopped responding"), "{err}");
+        assert!(
+            !dir.join(".git/index.lock").exists(),
+            "index.lock was left behind"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
