@@ -1,0 +1,24 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-11T04:02:32Z" },
+  "title": "NachoGit main window",
+  "launch": { "view": "canvas", "page": "ember" },
+  "pages": [
+    { "id": "ember", "name": "Ember (chosen)" },
+    { "id": "explored", "name": "Other directions" }
+  ],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 800, "title": "Ember: main window", "expand": "fill", "page": "ember" },
+    "Daylight.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 800, "title": "Daylight (light, warm)", "expand": "fill", "page": "explored" },
+    "Midnight.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 800, "title": "Midnight (navy, soft pills)", "expand": "fill", "page": "explored" },
+    "Terminal.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 800, "title": "Terminal (mono, dense)", "expand": "fill", "page": "explored" },
+    "Salsa.dc.html": { "x": 0, "y": 920, "w": 1280, "h": 800, "title": "Salsa (bold, warm)", "expand": "fill", "page": "explored" },
+    "Paper.dc.html": { "x": 1360, "y": 920, "w": 1280, "h": 800, "title": "Paper (minimal, airy)", "expand": "fill", "page": "explored" }
+  },
+  "order": ["Main.dc.html", "Daylight.dc.html", "Midnight.dc.html", "Terminal.dc.html", "Salsa.dc.html", "Paper.dc.html"],
+  "notes": {
+    "heading": { "x": 0, "y": -300, "text": "NachoGit main window: Ember", "kind": "title1", "maxW": 1280, "page": "ember" },
+    "explored-heading": { "x": 0, "y": -300, "text": "Directions we explored and set aside", "kind": "title1", "maxW": 4000, "page": "explored" }
+  },
+  "designSystems": []
+}
