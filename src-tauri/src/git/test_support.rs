@@ -55,8 +55,10 @@ fn fresh_dir(name: &str) -> PathBuf {
 
 /// Code under test runs plain `git` with the user's own config, so pin what
 /// matters per repository: an identity (CI has none), no signing, hooks in
-/// the usual place even if a global core.hooksPath is set, and pulls that
-/// merge rather than following a global pull.rebase.
+/// the usual place even if a global core.hooksPath is set, pulls that merge
+/// rather than following a global pull.rebase, and files checked out as
+/// committed even where the system config sets core.autocrlf (as Windows
+/// runners do).
 fn pin_config(dir: &Path) {
     for (key, value) in [
         ("user.name", "Ana"),
@@ -64,6 +66,7 @@ fn pin_config(dir: &Path) {
         ("commit.gpgsign", "false"),
         ("core.hooksPath", ".git/hooks"),
         ("pull.rebase", "false"),
+        ("core.autocrlf", "false"),
     ] {
         git(dir, &["config", key, value]);
     }
