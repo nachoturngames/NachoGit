@@ -142,10 +142,10 @@ export function StagingPanel(props: Props) {
   return (
     <aside className="details staging">
       <div className="staging-head">
-        <strong>
-          {total} file change{total === 1 ? "" : "s"}
-        </strong>
-        <span className="muted"> on {props.headBranch ?? "detached HEAD"}</span>
+        <h2 className="panel-title">Working changes</h2>
+        <span className="muted">
+          {total} file{total === 1 ? "" : "s"}
+        </span>
       </div>
 
       {status.conflicted.length > 0 && (
@@ -166,7 +166,7 @@ export function StagingPanel(props: Props) {
       )}
 
       <FileSection
-        title="Unstaged files"
+        title="Unstaged"
         count={status.unstaged.length}
         action={status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null}
         disabled={locked}
@@ -186,7 +186,7 @@ export function StagingPanel(props: Props) {
       </FileSection>
 
       <FileSection
-        title="Staged files"
+        title="Staged"
         count={status.staged.length}
         action={
           status.staged.length > 0 ? { label: "Unstage all", onClick: () => run(() => unstageAll(repoPath)) } : null
@@ -208,17 +208,12 @@ export function StagingPanel(props: Props) {
       </FileSection>
 
       <div className="commit-box">
-        <label className="amend">
-          <input
-            type="checkbox"
-            checked={amend}
-            disabled={!props.headId || locked}
-            onChange={(e) => void toggleAmend(e.target.checked)}
-          />
-          Amend previous commit
+        <label className="field-label" htmlFor="commit-summary">
+          Commit message
         </label>
         <div className="summary-field">
           <input
+            id="commit-summary"
             placeholder="Summary"
             value={summary}
             onChange={(e) => update({ summary: e.target.value })}
@@ -232,7 +227,8 @@ export function StagingPanel(props: Props) {
           </span>
         </div>
         <textarea
-          placeholder="Description"
+          aria-label="Description"
+          placeholder="Description (optional)"
           rows={4}
           value={description}
           onChange={(e) => update({ description: e.target.value })}
@@ -240,6 +236,15 @@ export function StagingPanel(props: Props) {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit) doCommit();
           }}
         />
+        <label className="amend">
+          <input
+            type="checkbox"
+            checked={amend}
+            disabled={!props.headId || locked}
+            onChange={(e) => void toggleAmend(e.target.checked)}
+          />
+          Amend previous commit
+        </label>
         {error && <p className="commit-error">{error}</p>}
         {status.conflicted.length > 0 && <p className="muted">Resolve conflicts before committing.</p>}
         <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title="⌘/Ctrl + Enter">
@@ -247,7 +252,7 @@ export function StagingPanel(props: Props) {
             ? "Working…"
             : amend
               ? "Amend previous commit"
-              : `Commit changes to ${status.staged.length} file${status.staged.length === 1 ? "" : "s"}`}
+              : `Commit ${status.staged.length} file${status.staged.length === 1 ? "" : "s"}${props.headBranch ? ` to ${props.headBranch}` : ""}`}
         </button>
       </div>
     </aside>
@@ -265,7 +270,7 @@ function FileSection(props: {
     <section className="file-section">
       <div className="file-section-head">
         <h2>
-          {props.title} <span className="count">{props.count}</span>
+          {props.title} ({props.count})
         </h2>
         {props.action && (
           <button className="link" onClick={props.action.onClick} disabled={props.disabled}>

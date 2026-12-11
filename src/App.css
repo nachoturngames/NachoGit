@@ -11,7 +11,9 @@
   --danger: #e57373;
   --ok: #aed581;
 
-  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 13px;
   color: var(--text);
   background: var(--bg);
@@ -36,7 +38,7 @@ button {
 
 code,
 .mono {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--mono);
 }
 
 .muted {
@@ -65,11 +67,12 @@ code,
 .shell {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr) 320px;
-  grid-template-rows: 44px auto minmax(0, 1fr);
+  grid-template-rows: 52px auto minmax(0, 1fr) 26px;
   grid-template-areas:
     "toolbar toolbar toolbar"
     "banner banner banner"
-    "sidebar graph details";
+    "sidebar graph details"
+    "status status status";
   height: 100vh;
 }
 
@@ -87,52 +90,171 @@ code,
   grid-area: toolbar;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: var(--toolbar);
 }
 
-.repo-label {
+.brand-mark {
   display: flex;
-  flex-direction: column;
-  line-height: 1.2;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--brand);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.pickers {
+  display: flex;
+  gap: 6px;
   min-width: 0;
 }
 
-.repo-name {
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
   font-weight: 600;
+  cursor: pointer;
+}
+
+.picker:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.picker-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.picker-value {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   margin-left: auto;
 }
 
-.actions button {
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
   background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 10px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.actions button:hover:not(:disabled) {
+.tool:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.actions button:disabled {
+.tool:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
+.tool.icon-only {
+  padding: 0 8px;
+}
+
 .divider {
   width: 1px;
-  height: 20px;
+  height: 24px;
   margin: 0 6px;
   background: var(--border);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 200px;
+  min-width: 120px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.search:focus-within {
+  border-color: var(--brand);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-count {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+/* ---------- Status bar ---------- */
+
+.status-bar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  padding: 0 14px;
+  border-top: 1px solid var(--border);
+  background: var(--toolbar);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.status-spacer {
+  flex: 1;
 }
 
 .error-banner {
@@ -241,19 +363,32 @@ code,
 }
 
 .item.active {
+  border-radius: 6px;
+  background: var(--selected);
   font-weight: 600;
-  color: var(--brand);
 }
 
 .item-icon {
-  width: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
   flex-shrink: 0;
   color: var(--muted);
-  text-align: center;
 }
 
-.item.active .item-icon {
-  color: var(--brand);
+.item-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.item-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .item-label {
@@ -382,29 +517,30 @@ code,
   gap: 4px;
   min-width: 0;
   max-width: 100%;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
-  border-radius: 3px;
-  background: #2a2e35;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
   font-size: 12px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
+}
+
+.ref-badge.head {
+  font-weight: 700;
 }
 
 .ref-badge.remote {
   font-style: italic;
 }
 
-.head-mark {
-  color: var(--ok);
-  font-weight: 700;
+.ref-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.tag-mark {
-  color: var(--brand);
-  font-size: 9px;
+.ref-synced {
+  display: inline-flex;
+  color: var(--muted);
 }
 
 .ref-more {
@@ -540,9 +676,39 @@ code,
 /* ---------- WIP row ---------- */
 
 .commit-row.wip .wip-label {
+  margin-right: 6px;
   font-style: italic;
-  font-weight: 600;
-  color: var(--brand);
+  color: var(--muted);
+}
+
+.wip-chip {
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+}
+
+.wip-chip.added {
+  background: rgb(174 213 129 / 0.14);
+  color: var(--ok);
+}
+
+.wip-chip.modified {
+  background: rgb(255 183 77 / 0.14);
+  color: #ffb74d;
+}
+
+.wip-chip.deleted {
+  background: rgb(229 115 115 / 0.14);
+  color: var(--danger);
+}
+
+.sha {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
 }
 
 /* ---------- Shared file rows ---------- */
@@ -610,8 +776,27 @@ code,
 }
 
 .staging-head {
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+
+.details .panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.field-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .file-section {
@@ -822,7 +1007,7 @@ code,
 .hunk-lines {
   width: 100%;
   border-collapse: collapse;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1001,20 +1186,18 @@ code,
   display: inline-flex;
 }
 
-.actions .split button:first-child {
+.split .tool:first-child {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
 
-.actions .split button.caret {
-  padding: 4px 6px;
-  border-left: none;
+.split .tool.caret {
+  padding: 0 6px;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
 
 .count-badge {
-  margin-left: 6px;
   padding: 0 5px;
   border-radius: 8px;
   background: var(--brand);
@@ -1057,7 +1240,7 @@ code,
   margin: 0;
   max-height: 40vh;
   overflow: auto;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1142,7 +1325,7 @@ code,
   border-radius: 4px;
   background: #3a2326;
   color: #ffcdd2;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1193,6 +1376,8 @@ button.danger {
   position: fixed;
   z-index: 30;
   min-width: 200px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 6px;

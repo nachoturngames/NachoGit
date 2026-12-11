@@ -10,7 +10,10 @@ export interface MenuSpec {
   items: MenuItem[];
 }
 
-/** A right-click menu at a screen position. Closes on outside click, Escape, scroll or blur. */
+/**
+ * A right-click menu at a screen position. Closes on outside click, Escape,
+ * scrolling elsewhere, or blur. A menu taller than the window scrolls.
+ */
 export function ContextMenu({ spec, onClose }: { spec: MenuSpec; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: spec.x, top: spec.y });
@@ -28,7 +31,7 @@ export function ContextMenu({ spec, onClose }: { spec: MenuSpec; onClose: () => 
   }, [spec]);
 
   useEffect(() => {
-    const down = (e: MouseEvent) => {
+    const outside = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const key = (e: KeyboardEvent) => {
@@ -37,15 +40,15 @@ export function ContextMenu({ spec, onClose }: { spec: MenuSpec; onClose: () => 
       e.stopPropagation();
       onClose();
     };
-    window.addEventListener("mousedown", down, true);
+    window.addEventListener("mousedown", outside, true);
     window.addEventListener("keydown", key, true);
     window.addEventListener("blur", onClose);
-    window.addEventListener("wheel", onClose, { passive: true });
+    window.addEventListener("wheel", outside, { passive: true });
     return () => {
-      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("mousedown", outside, true);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("blur", onClose);
-      window.removeEventListener("wheel", onClose);
+      window.removeEventListener("wheel", outside);
     };
   }, [onClose]);
 

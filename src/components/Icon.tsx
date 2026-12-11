@@ -1,0 +1,100 @@
+/** Stroke icons drawn in the text color. Decorative: pair each with a visible label or an aria-label. */
+const PATHS = {
+  undo: (
+    <>
+      <path d="M9 14L4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </>
+  ),
+  redo: (
+    <>
+      <path d="M15 14l5-5-5-5" />
+      <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+    </>
+  ),
+  pull: (
+    <>
+      <path d="M12 4v11" />
+      <path d="M7 10l5 5 5-5" />
+      <path d="M4 20h16" />
+    </>
+  ),
+  push: (
+    <>
+      <path d="M12 20V9" />
+      <path d="M7 14l5-5 5 5" />
+      <path d="M4 4h16" />
+    </>
+  ),
+  branch: (
+    <>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="8" r="2" />
+      <path d="M6 7v10" />
+      <path d="M18 10c0 4-6 3-11.5 7.5" />
+    </>
+  ),
+  stash: (
+    <>
+      <path d="M4 8h16v11H4z" />
+      <path d="M7 4h10l3 4H4z" />
+      <path d="M10 12h4" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 4v7h-7" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4" />
+    </>
+  ),
+  chevron: <path d="M6 9l6 6 6-6" />,
+  check: <path d="M5 12l5 5 9-10" />,
+  tag: (
+    <>
+      <path d="M3 12V4h8l10 10-8 8z" />
+      <circle cx="7.5" cy="8" r="1" />
+    </>
+  ),
+  cloud: <path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z" />,
+  folder: <path d="M3 6h6l2 2h10v11H3z" />,
+};
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 16, strokeWidth = 1.8 }: { name: IconName; size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+/** NachoGit's mark: a chip with three commits. */
+export function Logo({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="logo">
+      <path d="M12 3 L21 19.5 L3 19.5 Z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+      <circle cx="12" cy="9.5" r="1.6" fill="currentColor" />
+      <circle cx="8.5" cy="16" r="1.6" fill="currentColor" />
+      <circle cx="15.5" cy="16" r="1.6" fill="currentColor" />
+    </svg>
+  );
+}

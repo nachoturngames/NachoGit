@@ -20,11 +20,12 @@ import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
 import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
 import { Toolbar } from "./components/Toolbar";
 import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
-import { changeCount } from "./lib/status";
+import { changeCount, changeKinds } from "./lib/status";
 import type {
   CheckoutTarget,
   CommitDetails,
@@ -79,6 +80,10 @@ function App() {
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
   const operation = useRef<symbol | null>(null);
+  // When this session last fetched or pulled, for the status bar.
+  const [lastFetch, setLastFetch] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [matchPos, setMatchPos] = useState(-1);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
@@ -88,7 +93,10 @@ function App() {
   const [selected, setSelected] = useState(-1);
   const [wipSelected, setWipSelected] = useState(false);
   // Commit index to scroll to; -1 means the WIP row.
-  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number } | null>(null);
+  // `focus: false` scrolls without moving keyboard focus to the graph (commit search keeps it).
+  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(
+    null,
+  );
   const [status, setStatus] = useState<WorkingStatus | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
@@ -244,16 +252,44 @@ function App() {
   }, [repo, selectedId]);
 
   const jumpTo = useCallback(
-    (commitId: string) => {
+    (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
       if (row === undefined) return;
       setSelected(row);
       setWipSelected(false);
       setDiffTarget(null);
-      setScrollRequest({ index: row, nonce: Date.now() });
+      setScrollRequest({ index: row, nonce: Date.now(), focus });
     },
     [rowById],
   );
+
+  // Commit search: matches a message or author, or the start of an id.
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || !repo) return [];
+    const found: number[] = [];
+    repo.commits.forEach((c, i) => {
+      if (c.summary.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.id.startsWith(q)) {
+        found.push(i);
+      }
+    });
+    return found;
+  }, [repo, query]);
+
+  function searchFor(q: string) {
+    setQuery(q);
+    setMatchPos(-1);
+  }
+
+  function stepMatch(direction: 1 | -1) {
+    if (!repo || matches.length === 0) return;
+    const n = matches.length;
+    const next = matchPos < 0 ? (direction > 0 ? 0 : n - 1) : (matchPos + direction + n) % n;
+    setMatchPos(next);
+    jumpTo(repo.commits[matches[next]].id, false);
+  }
+
+  useEffect(() => searchFor(""), [repoPath]);
 
   const offset = dirty ? 1 : 0;
   const displaySelected = wipSelected ? 0 : selected >= 0 ? selected + offset : -1;
@@ -282,7 +318,11 @@ function App() {
   async function runGit(
     label: string,
     op: (path: string) => Promise<void>,
-    opts: { selectHead?: boolean; followUp?: (message: string) => AppError["action"] } = {},
+    opts: {
+      selectHead?: boolean;
+      followUp?: (message: string) => AppError["action"];
+      onSuccess?: () => void;
+    } = {},
   ) {
     const path = repo?.path;
     if (!path || operation.current) return;
@@ -292,6 +332,7 @@ function App() {
     setError(null);
     try {
       await op(path);
+      opts.onSuccess?.();
     } catch (e) {
       if (path === activePath.current) setError(e, opts.followUp?.(String(e)));
     } finally {
@@ -440,11 +481,11 @@ function App() {
   }
 
   function doFetch() {
-    void runGit("Fetching…", fetchAll);
+    void runGit("Fetching…", fetchAll, { onSuccess: () => setLastFetch(Date.now()) });
   }
 
   function doPull(mode: PullMode) {
-    void runGit("Pulling…", (path) => pull(path, mode));
+    void runGit("Pulling…", (path) => pull(path, mode), { onSuccess: () => setLastFetch(Date.now()) });
   }
 
   function changePullMode(mode: PullMode) {
@@ -552,7 +593,14 @@ function App() {
         busy={busy}
         opening={opening !== null}
         pullMode={pullMode}
+        recent={recent}
+        search={{ query, onQuery: searchFor, onStep: stepMatch, matches: matches.length, current: matchPos }}
         onOpen={chooseRepo}
+        onOpenPath={(p) => void load(p)}
+        onCheckoutBranch={(name) => {
+          const ref = repo?.refs.find((r) => r.kind === "local" && r.short === name);
+          if (ref) checkoutRef(ref);
+        }}
         onRefresh={() => repo && void load(repo.path, true)}
         onPull={doPull}
         onPullModeChange={changePullMode}
@@ -591,6 +639,7 @@ function App() {
           <Sidebar
             repo={repo}
             headBranch={status?.headBranch ?? repo.headBranch}
+            ahead={status?.ahead ?? 0}
             onJump={jumpTo}
             onCheckout={checkoutRef}
             onRefMenu={refMenu}
@@ -610,10 +659,10 @@ function App() {
             ) : (
               <CommitGraph
                 repo={repo}
-                wip={dirty ? { fileCount: changeCount(status) } : null}
+                wip={dirty && status ? changeKinds(status) : null}
                 selected={displaySelected}
                 onSelect={selectDisplayRow}
-                scrollRequest={scrollRequest && { index: scrollRequest.index + offset, nonce: scrollRequest.nonce }}
+                scrollRequest={scrollRequest && { ...scrollRequest, index: scrollRequest.index + offset }}
                 onCheckoutRef={checkoutRef}
                 onRefMenu={refMenu}
                 onCommitMenu={commitMenu}
@@ -647,6 +696,7 @@ function App() {
               }
             />
           )}
+          <StatusBar repo={repo} status={status} lastFetch={lastFetch} />
         </>
       ) : (
         <main className="welcome">
