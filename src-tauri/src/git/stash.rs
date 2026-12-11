@@ -97,7 +97,7 @@ pub fn apply(dir: &Path, name: &str, id: &str, pop: bool) -> Result<()> {
                  dropped. Drop it yourself once you've checked the list."
             );
         }
-        cli::write(dir, &["stash", "drop", "-q", name], None)?;
+        drop_checked(dir, name, id)?;
     }
     Ok(())
 }
@@ -106,8 +106,42 @@ pub fn apply(dir: &Path, name: &str, id: &str, pop: bool) -> Result<()> {
 /// checked to still hold `id` right before.
 pub fn drop(dir: &Path, name: &str, id: &str) -> Result<()> {
     verify(dir, name, id)?;
-    cli::write(dir, &["stash", "drop", "-q", name], None)?;
-    Ok(())
+    drop_checked(dir, name, id)
+}
+
+/// Drops the entry at `name`, which should hold `id`. Git has no way to
+/// drop only if the entry still holds a given stash, so if another program
+/// changed the list since it was checked, the wrong stash goes. Git says
+/// which one it dropped; if it isn't `id`, it is stored back, unchanged but
+/// at the top of the list, and the drop is reported as failed.
+fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
+    let out = cli::write(dir, &["stash", "drop", name], None)?;
+    // "Dropped stash@{0} (<id>)"
+    let out = String::from_utf8_lossy(&out);
+    let Some(dropped) = out
+        .trim()
+        .rsplit_once('(')
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .filter(|d| d.len() >= 40 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+    else {
+        log::warn!("couldn't tell which stash git dropped from {out:?}");
+        return Ok(());
+    };
+    if dropped == id {
+        return Ok(());
+    }
+    // A stash commit's subject is the message its entry was listed with.
+    let message = cli::read(dir, &["log", "-1", "--format=%s", dropped])?;
+    let message = String::from_utf8_lossy(&message).trim().to_owned();
+    cli::write(
+        dir,
+        &["stash", "store", "-q", "-m", &message, dropped],
+        None,
+    )?;
+    bail!(
+        "The stash list changed while dropping, so git dropped a different stash. It has \
+         been put back; refresh and try again."
+    );
 }
 
 #[cfg(test)]
@@ -160,6 +194,44 @@ mod tests {
         let (name, id, _) = stashes(&dir)[0].clone();
         drop(&dir, &name, &id).unwrap();
         assert!(stashes(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// If the entry was replaced between the check and the drop, the stash
+    /// git dropped by mistake comes back.
+    #[test]
+    fn a_wrong_drop_is_put_back() {
+        let dir = temp_repo("stash-wrong-drop");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "older\n").unwrap();
+        push(&dir, "older", false).unwrap();
+        fs::write(dir.join("a.txt"), "newer\n").unwrap();
+        push(&dir, "newer", false).unwrap();
+        let shown = stashes(&dir);
+        let (newer, older) = (&shown[0], &shown[1]);
+
+        // As if "older" had been at stash@{0} when it was checked.
+        let err = drop_checked(&dir, "stash@{0}", &older.1)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("has been put back"), "{err}");
+        let mut after = stashes(&dir);
+        assert_eq!(after.len(), 2);
+        after.sort_by(|a, b| a.1.cmp(&b.1));
+        let mut before = shown.clone();
+        before.sort_by(|a, b| a.1.cmp(&b.1));
+        // Same stashes, same messages; only the order may change.
+        let strip = |v: &[(String, String, String)]| {
+            v.iter()
+                .map(|(_, id, m)| (id.clone(), m.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&after), strip(&before));
+
+        // The right one drops quietly.
+        let at = stashes(&dir).into_iter().find(|s| s.1 == newer.1).unwrap();
+        drop_checked(&dir, &at.0, &at.1).unwrap();
+        assert_eq!(stashes(&dir).len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
