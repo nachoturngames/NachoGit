@@ -221,9 +221,15 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
             }
             // A submodule (mode 160000) changes as a whole: its two
             // `Subproject commit` lines aren't lines of a file.
-            if line.starts_with("index ") && line.ends_with(" 160000")
-                || line.ends_with(" mode 160000")
-            {
+            let mode = [
+                "old mode ",
+                "new mode ",
+                "new file mode ",
+                "deleted file mode ",
+            ]
+            .iter()
+            .find_map(|p| line.strip_prefix(p));
+            if line.starts_with("index ") && line.ends_with(" 160000") || mode == Some("160000") {
                 diff.line_ops = false;
             }
             if line.starts_with("new file mode")
@@ -555,6 +561,18 @@ index 1111111..2222222 100644
         let new =
             "diff --git a/n b/n\nnew file mode 100644\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+x\n";
         assert!(!parse("n", new.as_bytes()).line_ops);
+    }
+
+    #[test]
+    fn a_file_named_like_a_mode_line_keeps_line_staging() {
+        let raw = "diff --git a/notes mode 160000 b/notes mode 160000\n\
+             index 1..2 100644\n--- a/notes mode 160000\n+++ b/notes mode 160000\n\
+             @@ -1 +1 @@\n-a\n+b\n";
+        assert!(parse("notes mode 160000", raw.as_bytes()).line_ops);
+
+        let submodule = "diff --git a/lib b/lib\nnew file mode 160000\nindex 0000000..1234567\n\
+             --- /dev/null\n+++ b/lib\n@@ -0,0 +1 @@\n+Subproject commit 1234567\n";
+        assert!(!parse("lib", submodule.as_bytes()).line_ops);
     }
 
     #[test]
