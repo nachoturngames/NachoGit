@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { commit, commitDetails, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { changeCount } from "../lib/status";
@@ -131,10 +131,11 @@ export function StagingPanel(props: Props) {
       </div>
 
       {status.conflicted.length > 0 && (
-        <FileSection title="Conflicts" count={status.conflicted.length}>
-          {status.conflicted.map((e) => (
+        <FileSection
+          title="Conflicts"
+          items={status.conflicted}
+          row={(e) => (
             <FileRow
-              key={e.path}
               entry={e}
               active={isOpen(e, "unstaged")}
               onOpen={() => open(e, "unstaged")}
@@ -143,21 +144,19 @@ export function StagingPanel(props: Props) {
               onAction={() => run(() => stageFiles(repoPath, [e.path]))}
               disabled={locked}
             />
-          ))}
-        </FileSection>
+          )}
+        />
       )}
 
       <FileSection
         title="Unstaged"
-        count={status.unstaged.length}
+        items={status.unstaged}
         action={
           status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null
         }
         disabled={locked}
-      >
-        {status.unstaged.map((e) => (
+        row={(e) => (
           <FileRow
-            key={e.path}
             entry={e}
             active={isOpen(e, "unstaged")}
             onOpen={() => open(e, "unstaged")}
@@ -166,20 +165,18 @@ export function StagingPanel(props: Props) {
             onAction={() => run(() => stageFiles(repoPath, filesOf(e)))}
             disabled={locked}
           />
-        ))}
-      </FileSection>
+        )}
+      />
 
       <FileSection
         title="Staged"
-        count={status.staged.length}
+        items={status.staged}
         action={
           status.staged.length > 0 ? { label: "Unstage all", onClick: () => run(() => unstageAll(repoPath)) } : null
         }
         disabled={locked}
-      >
-        {status.staged.map((e) => (
+        row={(e) => (
           <FileRow
-            key={e.path}
             entry={e}
             active={isOpen(e, "staged")}
             onOpen={() => open(e, "staged")}
@@ -188,8 +185,8 @@ export function StagingPanel(props: Props) {
             onAction={() => run(() => unstageFiles(repoPath, filesOf(e)))}
             disabled={locked}
           />
-        ))}
-      </FileSection>
+        )}
+      />
 
       <div className="commit-box">
         <label className="field-label" htmlFor="commit-summary">
@@ -243,18 +240,24 @@ export function StagingPanel(props: Props) {
   );
 }
 
+/** Rows a file list shows before asking; more makes every keystroke in the commit message slow. */
+export const ROWS_PER_PAGE = 500;
+
 function FileSection(props: {
   title: string;
-  count: number;
+  items: StatusEntry[];
+  row: (entry: StatusEntry) => React.ReactNode;
   action?: { label: string; onClick: () => void } | null;
   disabled?: boolean;
-  children: React.ReactNode;
 }) {
+  const [shown, setShown] = useState(ROWS_PER_PAGE);
+  const count = props.items.length;
+  const hidden = count - shown;
   return (
     <section className="file-section">
       <div className="file-section-head">
         <h2>
-          {props.title} ({props.count})
+          {props.title} ({count})
         </h2>
         {props.action && (
           <button className="link" onClick={props.action.onClick} disabled={props.disabled}>
@@ -262,7 +265,22 @@ function FileSection(props: {
           </button>
         )}
       </div>
-      {props.count === 0 ? <p className="muted empty-list">None</p> : <ul className="file-list">{props.children}</ul>}
+      {count === 0 ? (
+        <p className="muted empty-list">None</p>
+      ) : (
+        <ul className="file-list">
+          {props.items.slice(0, shown).map((e) => (
+            <Fragment key={e.path}>{props.row(e)}</Fragment>
+          ))}
+          {hidden > 0 && (
+            <li className="file-list-more">
+              <button className="link" onClick={() => setShown((n) => n + ROWS_PER_PAGE)}>
+                Show {Math.min(hidden, ROWS_PER_PAGE)} more of {hidden}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
     </section>
   );
 }
