@@ -627,7 +627,9 @@ function App() {
               openFile={diffTarget}
               onOpenFile={setDiffTarget}
               onChanged={refreshStatus}
-              onCommitted={() => void load(repo.path)}
+              onCommitted={() => load(repo.path)}
+              gitBusy={busy !== null}
+              withLock={withLock}
               draft={draft}
               onDraftChange={setDraft}
             />

@@ -68,8 +68,8 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
 /// `expected_branch`, when given, is the branch the user confirmed; if
 /// another branch is checked out by now, nothing is pushed.
 ///
-/// The refspec always names the branch (`refs/heads/<branch>:<dest>`), never
-/// HEAD, so a branch switch while git runs can't change what's pushed, and
+/// Each refspec names the branch (`refs/heads/<branch>:<dest>`), never HEAD,
+/// so a branch switch while git runs can't change what's pushed, and
 /// `push.default=matching` can't push other branches along with it.
 pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()> {
     let branch = current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?;
@@ -84,30 +84,37 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
         },
         None => push_remote(dir, &branch)?,
     };
-    let dest = match mapped_destination(dir, &remote, &branch)? {
-        Some(dest) => dest,
-        None => match &upstream {
-            Some(upstream) => push_destination(dir, &branch, &remote, upstream)?,
-            None => format!("refs/heads/{branch}"),
-        },
-    };
-    let mut args = vec!["push"];
+    let mapped = mapped_destinations(dir, &remote, &branch)?;
+    let mut args = vec!["push".to_owned()];
     if force {
-        args.push("--force-with-lease");
+        args.push("--force-with-lease".to_owned());
     }
-    if upstream.is_none() && dest.starts_with("refs/heads/") {
-        args.push("--set-upstream");
-    }
-    let spec = format!("refs/heads/{branch}:{dest}");
-    args.extend([remote.as_str(), spec.as_str()]);
+    let dests = match (mapped, &upstream) {
+        (Some(dests), _) => dests,
+        (None, Some(upstream)) => vec![push_destination(dir, &branch, &remote, upstream)?],
+        (None, None) => {
+            args.push("--set-upstream".to_owned());
+            vec![format!("refs/heads/{branch}")]
+        }
+    };
+    args.push(remote);
+    args.extend(
+        dests
+            .iter()
+            .map(|dest| format!("refs/heads/{branch}:{dest}")),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     cli::write(dir, &args, None)?;
     Ok(())
 }
 
-/// Where `remote.<remote>.push` sends `branch`, most specific mapping first.
-/// None when the remote has no push mappings; an error when it has some but
-/// none covers this branch, since git would then push nothing.
-fn mapped_destination(dir: &Path, remote: &str, branch: &str) -> Result<Option<String>> {
+/// Every destination `remote.<remote>.push` gives `branch`, as git would
+/// push it. Destinations are passed on as written, so git resolves an
+/// abbreviated one (`review`) against the remote's refs as it always does.
+/// A matching mapping (`:`) pushes the branch under its own name only if the
+/// remote already has it. None when the remote has no push mappings; an
+/// error when none of them covers the branch, since git would push nothing.
+fn mapped_destinations(dir: &Path, remote: &str, branch: &str) -> Result<Option<Vec<String>>> {
     let specs = config_get_all(dir, &format!("remote.{remote}.push"))?;
     if specs.is_empty() {
         return Ok(None);
@@ -118,18 +125,32 @@ fn mapped_destination(dir: &Path, remote: &str, branch: &str) -> Result<Option<S
         s if s.starts_with("refs/") => s.to_owned(),
         s => format!("refs/heads/{s}"),
     };
-    specs
-        .iter()
-        .filter_map(|spec| refspec::sides(spec))
-        .filter_map(|(src, dst)| refspec::map(&qualify(src), &qualify(dst), &full))
-        .max_by_key(|(specificity, _)| *specificity)
-        .map(|(_, dest)| Some(dest))
-        .with_context(|| {
-            format!(
-                "remote.{remote}.push doesn't include '{branch}', so git wouldn't push it. \
-                 Nothing was pushed."
-            )
-        })
+    let mut dests: Vec<String> = Vec::new();
+    for spec in &specs {
+        let dest = if spec.trim().trim_start_matches('+') == ":" {
+            remote_has(dir, remote, &full)?.then(|| full.clone())
+        } else {
+            refspec::sides(spec)
+                .filter(|(src, dst)| !src.is_empty() && !dst.is_empty())
+                .and_then(|(src, dst)| refspec::map(&qualify(src), dst, &full))
+                .map(|(_, dest)| dest)
+        };
+        if let Some(dest) = dest.filter(|d| !dests.contains(d)) {
+            dests.push(dest);
+        }
+    }
+    if dests.is_empty() {
+        bail!(
+            "remote.{remote}.push doesn't include '{branch}', so git wouldn't push it. Nothing was pushed."
+        );
+    }
+    Ok(Some(dests))
+}
+
+/// Whether `remote` has the ref `full`, asked of the remote itself.
+fn remote_has(dir: &Path, remote: &str, full: &str) -> Result<bool> {
+    let out = cli::read(dir, &["ls-remote", "--", remote, full])?;
+    Ok(!out.is_empty())
 }
 
 /// Where `push.default` sends a tracked branch, as git would, including
@@ -486,6 +507,36 @@ mod tests {
         let err = push(&s.ana, false, None).unwrap_err().to_string();
         assert!(err.contains("remote.origin.push"), "{err}");
         assert!(git(&s.server, &["branch", "--list", "other"]).is_empty());
+    }
+
+    #[test]
+    fn push_sends_the_branch_to_every_mapped_destination() {
+        let s = Setup::new("push-maps");
+        for spec in [
+            "refs/heads/*:refs/heads/archive/*",
+            "refs/heads/main:review",
+        ] {
+            git(&s.ana, &["config", "--add", "remote.origin.push", spec]);
+        }
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        push(&s.ana, false, None).unwrap();
+        let local = head(&s.ana, "HEAD");
+        assert_eq!(head(&s.server, "archive/main"), local);
+        assert_eq!(head(&s.server, "review"), local);
+    }
+
+    #[test]
+    fn a_matching_push_mapping_pushes_only_existing_branches() {
+        let s = Setup::new("push-colon");
+        git(&s.ana, &["config", "remote.origin.push", ":"]);
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+
+        // Not on the remote: `:` pushes nothing for it, as git would.
+        git(&s.ana, &["switch", "-q", "-c", "local-only"]);
+        assert!(push(&s.ana, false, None).is_err());
+        assert!(git(&s.server, &["branch", "--list", "local-only"]).is_empty());
     }
 
     #[test]

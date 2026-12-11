@@ -107,13 +107,14 @@ pub fn delete(dir: &Path, name: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// The branch name on its remote for a remote-tracking branch's short name
-/// (`origin/topic` → `topic`), found by mapping `refs/remotes/<short>` back
-/// through the remotes' fetch refspecs, so remotes with slashes in their
-/// names, remotes that fetch into another folder (`upstream` into
-/// `refs/remotes/review/*`) and exact or mid-pattern mappings all work. The
-/// most specific mapping wins. None when no fetch refspec maps to it.
-fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
+/// The remote and branch name there for a remote-tracking branch's short
+/// name (`origin/topic` → `origin`, `topic`), found by mapping
+/// `refs/remotes/<short>` back through the remotes' fetch refspecs, so
+/// remotes with slashes in their names, remotes that fetch into another
+/// folder (`upstream` into `refs/remotes/review/*`) and exact or mid-pattern
+/// mappings all work. The most specific mapping wins. None when no fetch
+/// refspec maps to it.
+fn remote_branch_source(dir: &Path, short: &str) -> Result<Option<(String, String)>> {
     let out = cli::run(
         dir,
         Access::Read,
@@ -125,15 +126,16 @@ fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
     let text = String::from_utf8_lossy(&out);
     Ok(text
         .lines()
-        .filter_map(|line| line.split_once(' ').map(|(_, spec)| spec))
-        .filter_map(refspec::sides)
-        .filter_map(|(src, dst)| {
+        .filter_map(|line| {
+            let (key, spec) = line.split_once(' ')?;
+            let remote = key.strip_prefix("remote.")?.strip_suffix(".fetch")?;
+            let (src, dst) = refspec::sides(spec)?;
             let (specificity, source) = refspec::map(dst, src, &full)?;
             let branch = source.strip_prefix("refs/heads/")?;
-            (!branch.is_empty()).then(|| (specificity, branch.to_owned()))
+            (!branch.is_empty()).then(|| (specificity, remote.to_owned(), branch.to_owned()))
         })
-        .max_by_key(|(specificity, _)| *specificity)
-        .map(|(_, branch)| branch))
+        .max_by_key(|(specificity, ..)| *specificity)
+        .map(|(_, remote, branch)| (remote, branch)))
 }
 
 /// Switches to a branch or commit. Local changes are carried over when they
@@ -147,7 +149,7 @@ pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
             cli::write(dir, &["switch", "--no-guess", name], None)?;
         }
         CheckoutTarget::Remote { name } => {
-            let Some(branch) = remote_branch_name(dir, name)? else {
+            let Some((remote, branch)) = remote_branch_source(dir, name)? else {
                 bail!("'{name}' isn't a remote branch");
             };
             let branch = branch.as_str();
@@ -159,10 +161,24 @@ pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
                 // than failing or creating a second one.
                 cli::write(dir, &["switch", "--no-guess", branch], None)?;
             } else {
+                // Track the remote and branch found above. --track would make
+                // git work them out again from the tracking ref, and with
+                // overlapping fetch mappings it can pick a different one.
                 let full = format!("refs/remotes/{name}");
                 cli::write(
                     dir,
-                    &["switch", "--no-guess", "-c", branch, "--track", &full],
+                    &["switch", "--no-guess", "--no-track", "-c", branch, &full],
+                    None,
+                )?;
+                cli::write(
+                    dir,
+                    &["config", &format!("branch.{branch}.remote"), &remote],
+                    None,
+                )?;
+                let merge = format!("refs/heads/{branch}");
+                cli::write(
+                    dir,
+                    &["config", &format!("branch.{branch}.merge"), &merge],
                     None,
                 )?;
             }
@@ -387,6 +403,40 @@ mod tests {
                 format!("refs/heads/{branch}")
             );
         }
+
+        // Overlapping mappings: the upstream is the branch the chosen
+        // mapping names, not whichever mapping git would try first.
+        git(&ana, &["switch", "-q", "-c", "b", "main"]);
+        git(&ana, &["push", "-q", "origin", "b"]);
+        git(&bo, &["remote", "add", "overlap", server.to_str().unwrap()]);
+        git(
+            &bo,
+            &[
+                "config",
+                "remote.overlap.fetch",
+                "+refs/heads/qa*release:refs/remotes/ov/*",
+            ],
+        );
+        git(
+            &bo,
+            &[
+                "config",
+                "--add",
+                "remote.overlap.fetch",
+                "+refs/heads/b:refs/remotes/ov/x",
+            ],
+        );
+        git(&bo, &["fetch", "-q", "overlap"]);
+        checkout(
+            &bo,
+            &CheckoutTarget::Remote {
+                name: "ov/x".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(current(&bo), "b");
+        assert_eq!(git(&bo, &["config", "branch.b.remote"]), "overlap");
+        assert_eq!(git(&bo, &["config", "branch.b.merge"]), "refs/heads/b");
 
         for dir in [server, ana, bo] {
             let _ = fs::remove_dir_all(dir);
