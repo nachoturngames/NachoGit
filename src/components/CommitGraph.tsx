@@ -127,8 +127,10 @@ export function CommitGraph(props: Props) {
       scrollIntoView(i, true);
     }
     scrollRef.current?.focus();
-    // Only react to new requests, not to viewport changes.
-  }, [scrollRequest]);
+    // Only react to new requests: the parent passes a fresh object on every
+    // render, and focusing the graph each time would pull focus out of any
+    // text field being typed in.
+  }, [scrollRequest?.nonce]);
 
   function onKeyDown(e: React.KeyboardEvent) {
     const page = Math.max(1, Math.floor(viewH / ROW_H) - 1);
