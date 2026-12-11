@@ -59,8 +59,14 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
 /// tracking it. With `force`,
 /// pushes with `--force-with-lease`, which still refuses to overwrite
 /// commits on the remote that this repository hasn't fetched.
-pub fn push(dir: &Path, force: bool) -> Result<()> {
+///
+/// `expected_branch`, when given, is the branch the user confirmed; if
+/// another branch is checked out by now, nothing is pushed.
+pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()> {
     let branch = current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?;
+    if let Some(expected) = expected_branch.filter(|e| *e != branch) {
+        bail!("'{branch}' is checked out now, not '{expected}'. Nothing was pushed.");
+    }
     let mut args = vec!["push"];
     if force {
         args.push("--force-with-lease");
@@ -79,15 +85,17 @@ pub fn push(dir: &Path, force: bool) -> Result<()> {
 
 /// Short name of the checked-out branch; None when HEAD is detached.
 fn current_branch(dir: &Path) -> Result<Option<String>> {
+    // The full ref, not --short: with a tag of the same name, --short gives
+    // "heads/<name>".
     let out = cli::run(
         dir,
         Access::Read,
-        &["symbolic-ref", "--short", "-q", "HEAD"],
+        &["symbolic-ref", "-q", "HEAD"],
         None,
         &[1],
     )?;
-    let name = String::from_utf8_lossy(&out).trim().to_owned();
-    Ok((!name.is_empty()).then_some(name))
+    let full = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok(full.strip_prefix("refs/heads/").map(str::to_owned))
 }
 
 fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
@@ -152,7 +160,7 @@ mod tests {
             let server = bare_remote(&format!("{name}-server"));
             let ana = clone_of(&server, &format!("{name}-ana"));
             commit(&ana, "a.txt", "1\n", "base", 1_000);
-            push(&ana, false).unwrap();
+            push(&ana, false, None).unwrap();
             let bo = clone_of(&server, &format!("{name}-bo"));
             Setup { server, ana, bo }
         }
@@ -185,7 +193,7 @@ mod tests {
 
         commit(&s.ana, "a.txt", "2\n", "second", 2_000);
         assert_eq!(ahead_behind(&s.ana), (1, 0));
-        push(&s.ana, false).unwrap();
+        push(&s.ana, false, None).unwrap();
         assert_eq!(ahead_behind(&s.ana), (0, 0));
         assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
     }
@@ -196,7 +204,7 @@ mod tests {
         git(&s.ana, &["switch", "-q", "-c", "feature/x"]);
         commit(&s.ana, "b.txt", "1\n", "feature", 2_000);
         assert_eq!(status::read(&s.ana).unwrap().upstream, None);
-        push(&s.ana, false).unwrap();
+        push(&s.ana, false, None).unwrap();
         let st = status::read(&s.ana).unwrap();
         assert_eq!(st.upstream.as_deref(), Some("origin/feature/x"));
         assert_eq!(head(&s.server, "feature/x"), head(&s.ana, "HEAD"));
@@ -206,7 +214,7 @@ mod tests {
     fn fetch_counts_behind_and_pull_catches_up() {
         let s = Setup::new("fetch-pull");
         commit(&s.bo, "b.txt", "from bo\n", "bo's work", 2_000);
-        push(&s.bo, false).unwrap();
+        push(&s.bo, false, None).unwrap();
 
         // Nothing is known until a fetch.
         assert_eq!(ahead_behind(&s.ana), (0, 0));
@@ -225,10 +233,10 @@ mod tests {
     fn diverged_branches() {
         let s = Setup::new("diverged");
         commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
-        push(&s.bo, false).unwrap();
+        push(&s.bo, false, None).unwrap();
         commit(&s.ana, "c.txt", "ana\n", "ana's work", 3_000);
 
-        let err = push(&s.ana, false).unwrap_err().to_string();
+        let err = push(&s.ana, false, None).unwrap_err().to_string();
         assert!(err.contains("rejected"), "{err}");
         fetch(&s.ana).unwrap();
         assert_eq!(ahead_behind(&s.ana), (1, 1));
@@ -242,7 +250,7 @@ mod tests {
             git(&s.ana, &["rev-list", "--count", "--merges", "HEAD"]),
             "0"
         );
-        push(&s.ana, false).unwrap();
+        push(&s.ana, false, None).unwrap();
         assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
     }
 
@@ -250,7 +258,7 @@ mod tests {
     fn pull_merge_creates_a_merge_commit() {
         let s = Setup::new("pull-merge");
         commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
-        push(&s.bo, false).unwrap();
+        push(&s.bo, false, None).unwrap();
         commit(&s.ana, "c.txt", "ana\n", "ana's work", 3_000);
         pull(&s.ana, PullMode::Merge).unwrap();
         assert_eq!(
@@ -264,7 +272,7 @@ mod tests {
     fn pull_merge_fast_forwards_even_when_config_says_not_to() {
         let s = Setup::new("pull-merge-ff");
         commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
-        push(&s.bo, false).unwrap();
+        push(&s.bo, false, None).unwrap();
         git(&s.ana, &["config", "pull.ff", "false"]);
         pull(&s.ana, PullMode::Merge).unwrap();
         assert_eq!(
@@ -284,7 +292,7 @@ mod tests {
         git(&s.ana, &["config", "branch.topic.pushRemote", "fork"]);
         commit(&s.ana, "t.txt", "1\n", "topic", 2_000);
 
-        push(&s.ana, false).unwrap();
+        push(&s.ana, false, None).unwrap();
         assert_eq!(head(&fork, "topic"), head(&s.ana, "HEAD"));
         assert_eq!(
             status::read(&s.ana).unwrap().upstream.as_deref(),
@@ -297,16 +305,36 @@ mod tests {
     fn force_push_with_lease_replaces_a_rewritten_commit() {
         let s = Setup::new("force");
         commit(&s.ana, "a.txt", "2\n", "second", 2_000);
-        push(&s.ana, false).unwrap();
+        push(&s.ana, false, None).unwrap();
         git(
             &s.ana,
             &["commit", "-q", "--amend", "-m", "second, reworded"],
         );
         assert_eq!(ahead_behind(&s.ana), (1, 1));
 
-        assert!(push(&s.ana, false).is_err());
-        push(&s.ana, true).unwrap();
+        assert!(push(&s.ana, false, None).is_err());
+        push(&s.ana, true, None).unwrap();
         assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+    }
+
+    #[test]
+    fn a_confirmed_push_refuses_another_branch() {
+        let s = Setup::new("confirmed");
+        git(&s.ana, &["switch", "-q", "-c", "other"]);
+        let err = push(&s.ana, true, Some("main")).unwrap_err().to_string();
+        assert!(err.contains("Nothing was pushed"), "{err}");
+        assert!(git(&s.server, &["branch", "--list", "other"]).is_empty());
+        push(&s.ana, false, Some("other")).unwrap();
+    }
+
+    #[test]
+    fn a_tag_named_like_the_branch_doesnt_confuse_push_or_pull() {
+        let s = Setup::new("tag-clash");
+        git(&s.ana, &["tag", "main"]);
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+        push(&s.ana, false, None).unwrap();
+        pull(&s.ana, PullMode::Default).unwrap();
+        assert_eq!(head(&s.server, "refs/heads/main"), head(&s.ana, "HEAD"));
     }
 
     #[test]
@@ -314,11 +342,11 @@ mod tests {
         let s = Setup::new("lease");
         // Bo pushes work Ana hasn't fetched; Ana's forced push must not erase it.
         commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
-        push(&s.bo, false).unwrap();
+        push(&s.bo, false, None).unwrap();
         let bo_head = head(&s.bo, "HEAD");
         git(&s.ana, &["commit", "-q", "--amend", "-m", "base, reworded"]);
 
-        let err = push(&s.ana, true).unwrap_err().to_string();
+        let err = push(&s.ana, true, None).unwrap_err().to_string();
         assert!(
             err.contains("stale info") || err.contains("rejected"),
             "{err}"
@@ -334,12 +362,12 @@ mod tests {
         assert!(err.contains("no upstream"), "{err}");
 
         git(&s.ana, &["switch", "-q", "--detach"]);
-        let err = push(&s.ana, false).unwrap_err().to_string();
+        let err = push(&s.ana, false, None).unwrap_err().to_string();
         assert!(err.contains("detached"), "{err}");
 
         let lonely = temp_repo("no-remote");
         commit(&lonely, "a.txt", "1\n", "base", 1_000);
-        let err = push(&lonely, false).unwrap_err().to_string();
+        let err = push(&lonely, false, None).unwrap_err().to_string();
         assert!(err.contains("no remote"), "{err}");
         let _ = fs::remove_dir_all(&lonely);
     }

@@ -66,6 +66,7 @@ fn pin_config(dir: &Path) {
         ("commit.gpgsign", "false"),
         ("core.hooksPath", ".git/hooks"),
         ("pull.rebase", "false"),
+        ("push.default", "simple"),
         ("core.autocrlf", "false"),
     ] {
         git(dir, &["config", key, value]);

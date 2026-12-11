@@ -134,8 +134,8 @@ async fn pull(path: PathBuf, mode: PullMode) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn push(path: PathBuf, force: bool) -> Result<(), String> {
-    blocking(move || git::remote::push(&path, force)).await
+async fn push(path: PathBuf, force: bool, branch: Option<String>) -> Result<(), String> {
+    blocking(move || git::remote::push(&path, force, branch.as_deref())).await
 }
 
 /// The repository path given on the command line (`nachogit ~/code/project`),

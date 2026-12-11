@@ -106,6 +106,20 @@ pub fn delete(dir: &Path, name: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// The branch part of a remote branch's short name, such as `feature/x` in
+/// `origin/feature/x`. Remote names can hold slashes too, so this strips the
+/// longest configured remote name rather than the first path component.
+fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
+    let out = cli::read(dir, &["remote"])?;
+    let remotes = String::from_utf8_lossy(&out);
+    Ok(remotes
+        .lines()
+        .filter_map(|r| short.strip_prefix(r)?.strip_prefix('/'))
+        .min_by_key(|b| b.len())
+        .filter(|b| !b.is_empty())
+        .map(str::to_owned))
+}
+
 /// Switches to a branch or commit. Local changes are carried over when they
 /// don't conflict; otherwise git refuses and its message is the error.
 pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
@@ -117,9 +131,10 @@ pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
             cli::write(dir, &["switch", "--no-guess", name], None)?;
         }
         CheckoutTarget::Remote { name } => {
-            let Some((_, branch)) = name.split_once('/') else {
+            let Some(branch) = remote_branch_name(dir, name)? else {
                 bail!("'{name}' isn't a remote branch");
             };
+            let branch = branch.as_str();
             if branch == "HEAD" {
                 bail!("'{name}' isn't a branch");
             }
@@ -288,6 +303,21 @@ mod tests {
         checkout(&bo, &target).unwrap();
         assert_eq!(current(&bo), "feature");
         assert_eq!(branches(&bo), ["feature", "main"]);
+
+        // A remote whose name has a slash: the branch keeps its own slashes.
+        git(&bo, &["remote", "add", "team/up", server.to_str().unwrap()]);
+        git(&ana, &["switch", "-q", "-c", "topic/sub"]);
+        git(&ana, &["push", "-q", "origin", "topic/sub"]);
+        git(&bo, &["fetch", "-q", "team/up"]);
+        let nested = CheckoutTarget::Remote {
+            name: "team/up/topic/sub".into(),
+        };
+        checkout(&bo, &nested).unwrap();
+        assert_eq!(current(&bo), "topic/sub");
+        assert_eq!(
+            git(&bo, &["rev-parse", "--abbrev-ref", "@{u}"]),
+            "team/up/topic/sub"
+        );
 
         for dir in [server, ana, bo] {
             let _ = fs::remove_dir_all(dir);

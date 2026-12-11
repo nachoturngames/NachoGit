@@ -100,7 +100,10 @@ export function pull(path: string, mode: PullMode): Promise<void> {
   return invoke("pull", { path, mode });
 }
 
-/** Pushes the current branch, setting its upstream if it has none. `force` uses --force-with-lease. */
-export function push(path: string, force: boolean): Promise<void> {
-  return invoke("push", { path, force });
+/**
+ * Pushes the current branch, setting its upstream if it has none. `force` uses
+ * --force-with-lease. With `branch`, pushes only if that branch is still checked out.
+ */
+export function push(path: string, force: boolean, branch: string | null): Promise<void> {
+  return invoke("push", { path, force, branch });
 }

@@ -138,6 +138,9 @@ function App() {
         // An amend draft was made for the old HEAD and may hold its message.
         setDraft((d) => (d.amend ? withoutAmend(d) : d));
       }
+      // The backend resolves subfolders and symlinks to the repository root,
+      // which is the path operations will report under.
+      if (!quiet) activePath.current = snap.path;
       setRecent(rememberRepo(snap.path));
       setRepo(snap);
       setStatus(snapStatus);
@@ -146,7 +149,11 @@ function App() {
       setDiffTarget(null);
       if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
     } catch (e) {
-      if (seq === loadSeq.current) setError(e);
+      if (seq === loadSeq.current) {
+        setError(e);
+        // The open failed, so the repository on screen is still the active one.
+        if (!quiet) activePath.current = repoRef.current?.path ?? null;
+      }
     } finally {
       if (seq === loadSeq.current) setOpening(null);
     }
@@ -281,8 +288,12 @@ function App() {
     } catch (e) {
       if (path === activePath.current) setError(e, opts.followUp?.(String(e)));
     } finally {
-      setBusy(null);
-      await load(path, !opts.selectHead, true);
+      // Stay busy through the reload, so nothing acts on the old state.
+      try {
+        await load(path, !opts.selectHead, true);
+      } finally {
+        setBusy(null);
+      }
     }
   }
 
@@ -411,28 +422,29 @@ function App() {
   }
 
   function doPush() {
-    void runGit("Pushing…", (path) => push(path, false), {
+    void runGit("Pushing…", (path) => push(path, false, null), {
       followUp: (message) =>
         looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined,
     });
   }
 
   function confirmForcePush() {
-    const branch = status?.headBranch ?? repo?.headBranch ?? "this branch";
-    const upstream = status?.upstream;
+    const branch = status?.headBranch ?? repo?.headBranch;
+    if (!branch) return;
     openDialog({
       title: `Force push ${branch}?`,
       message: (
         <>
-          Replaces {upstream ? <code>{upstream}</code> : "the remote branch"} with your local {branch}, dropping
-          commits there that aren't in yours. It uses <code>--force-with-lease</code>, so it still refuses if the
-          remote has commits you haven't fetched.
+          Replaces the branch that <code>{branch}</code> pushes to with your local one, dropping commits there that
+          aren't in yours. It uses <code>--force-with-lease</code>, so it still refuses if the remote has commits you
+          haven't fetched.
         </>
       ),
       confirmLabel: "Force push",
       danger: true,
       onConfirm: () => {
-        void runGit("Force pushing…", (path) => push(path, true));
+        // Pushes only if this is still the checked-out branch.
+        void runGit("Force pushing…", (path) => push(path, true, branch));
       },
     });
   }

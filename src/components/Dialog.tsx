@@ -26,6 +26,8 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   // Escape closes the dialog only. Listening in the capture phase keeps it
   // from also reaching window listeners such as the diff view's.
@@ -33,6 +35,10 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
   busyRef.current = busy;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab") {
+        trapTab(e, formRef.current);
+        return;
+      }
       if (e.key !== "Escape") return;
       e.stopPropagation();
       if (!busyRef.current) onClose();
@@ -40,6 +46,21 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+
+  // While open, everything beside the dialog is inert: no focus, no clicks,
+  // hidden from screen readers. Focus goes back where it was on close.
+  useEffect(() => {
+    const backdrop = backdropRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const others = [...(backdrop?.parentElement?.children ?? [])].filter(
+      (el): el is HTMLElement => el !== backdrop && el instanceof HTMLElement && !el.inert,
+    );
+    for (const el of others) el.inert = true;
+    return () => {
+      for (const el of others) el.inert = false;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
 
   useEffect(() => {
     if (inputRef.current) {
@@ -67,14 +88,17 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
 
   return (
     <div
+      ref={backdropRef}
       className="dialog-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <form
+        ref={formRef}
         className="dialog"
         role="dialog"
+        aria-modal="true"
         aria-label={spec.title}
         onSubmit={(e) => {
           e.preventDefault();
@@ -122,4 +146,23 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
       </form>
     </div>
   );
+}
+
+/** Keeps Tab and Shift+Tab cycling through the dialog's own controls. */
+function trapTab(e: KeyboardEvent, root: HTMLElement | null) {
+  if (!root) return;
+  const items = [...root.querySelectorAll<HTMLElement>("input, button, textarea, select, [tabindex]")].filter(
+    (el) => !el.hasAttribute("disabled") && el.tabIndex >= 0,
+  );
+  if (items.length === 0) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const inside = root.contains(document.activeElement);
+  if (e.shiftKey && (document.activeElement === first || !inside)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+    e.preventDefault();
+    first.focus();
+  }
 }
