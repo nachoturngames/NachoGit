@@ -2,7 +2,9 @@ mod git;
 
 use std::path::PathBuf;
 
+use git::diff::{DiffSource, FileDiff, HunkPick};
 use git::repo::{CommitDetails, RepoSnapshot};
+use git::status::WorkingStatus;
 
 /// Runs blocking git work off the async runtime and turns errors into
 /// messages the frontend can show.
@@ -27,6 +29,68 @@ async fn commit_details(path: PathBuf, id: String) -> Result<CommitDetails, Stri
     blocking(move || git::repo::commit_details(&path, &id)).await
 }
 
+#[tauri::command]
+async fn working_status(path: PathBuf) -> Result<WorkingStatus, String> {
+    blocking(move || git::status::read(&path)).await
+}
+
+#[tauri::command]
+async fn working_file_diff(
+    path: PathBuf,
+    file: String,
+    old_file: Option<String>,
+    source: DiffSource,
+) -> Result<FileDiff, String> {
+    blocking(move || git::diff::working_file(&path, &file, old_file.as_deref(), source)).await
+}
+
+#[tauri::command]
+async fn commit_file_diff(
+    path: PathBuf,
+    id: String,
+    file: String,
+    old_file: Option<String>,
+) -> Result<FileDiff, String> {
+    blocking(move || git::diff::commit_file(&path, &id, &file, old_file.as_deref())).await
+}
+
+#[tauri::command]
+async fn stage_files(path: PathBuf, files: Vec<String>) -> Result<(), String> {
+    blocking(move || git::index::stage_paths(&path, &files)).await
+}
+
+#[tauri::command]
+async fn unstage_files(path: PathBuf, files: Vec<String>) -> Result<(), String> {
+    blocking(move || git::index::unstage_paths(&path, &files)).await
+}
+
+#[tauri::command]
+async fn stage_all(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::index::stage_all(&path)).await
+}
+
+#[tauri::command]
+async fn unstage_all(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::index::unstage_all(&path)).await
+}
+
+/// Stages hunks or lines from the unstaged diff, or unstages them from the
+/// staged diff, depending on `from`.
+#[tauri::command]
+async fn apply_hunks(
+    path: PathBuf,
+    file: String,
+    from: DiffSource,
+    picks: Vec<HunkPick>,
+) -> Result<(), String> {
+    blocking(move || git::diff::apply_picks(&path, &file, from, &picks)).await
+}
+
+#[tauri::command]
+async fn commit(path: PathBuf, message: String, amend: bool) -> Result<(), String> {
+    blocking(move || git::index::commit(&path, &message, amend)).await
+}
+
 /// The repository path given on the command line (`nachogit ~/code/project`),
 /// made absolute. Flags such as macOS's `-psn_…` are skipped.
 #[tauri::command]
@@ -46,7 +110,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_repo,
             commit_details,
-            launch_path
+            launch_path,
+            working_status,
+            working_file_diff,
+            commit_file_diff,
+            stage_files,
+            unstage_files,
+            stage_all,
+            unstage_all,
+            apply_hunks,
+            commit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

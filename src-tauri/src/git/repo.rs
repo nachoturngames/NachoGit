@@ -2,13 +2,13 @@
 
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result};
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use serde::Serialize;
 
+use super::cli;
 use super::graph::{self, GraphData};
 
 #[derive(Debug, Serialize)]
@@ -324,18 +324,11 @@ fn read_history(repo: &gix::Repository, tips: Vec<ObjectId>) -> Result<History> 
 }
 
 fn read_stashes(root: &Path) -> Vec<StashInfo> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["stash", "list", "--format=%gd%x1f%H%x1f%gs"])
-        .output();
-    let Ok(output) = output else {
+    // A failure here (say, git missing) shouldn't stop the repository from opening.
+    let Ok(out) = cli::read(root, &["stash", "list", "--format=%gd%x1f%H%x1f%gs"]) else {
         return Vec::new();
     };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&output.stdout)
+    String::from_utf8_lossy(&out)
         .lines()
         .filter_map(|line| {
             let mut parts = line.splitn(3, '\x1f');
@@ -475,58 +468,8 @@ fn changed_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::test_support::{commit, git, git_at, temp_repo};
     use std::fs;
-
-    /// Runs git in `dir` with a fixed identity, ignoring the user's config so
-    /// tests are repeatable. `when` pins author and committer dates.
-    fn git_at(dir: &Path, args: &[&str], when: Option<u32>) -> String {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C")
-            .arg(dir)
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "Ana")
-            .env("GIT_AUTHOR_EMAIL", "ana@example.com")
-            .env("GIT_COMMITTER_NAME", "Ana")
-            .env("GIT_COMMITTER_EMAIL", "ana@example.com")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
-        if let Some(when) = when {
-            let date = format!("@{when} +0000");
-            cmd.env("GIT_AUTHOR_DATE", &date)
-                .env("GIT_COMMITTER_DATE", &date);
-        }
-        let out = cmd.output().expect("git runs");
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    }
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        git_at(dir, args, None)
-    }
-
-    fn commit(dir: &Path, file: &str, contents: &str, msg: &str, when: u32) {
-        fs::write(dir.join(file), contents).unwrap();
-        git(dir, &["add", "-A"]);
-        git_at(dir, &["commit", "-q", "-m", msg], Some(when));
-    }
-
-    fn temp_repo(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nachogit-test-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        git(&dir, &["init", "-q"]);
-        dir
-    }
 
     #[test]
     fn loads_branches_merge_and_tags() {

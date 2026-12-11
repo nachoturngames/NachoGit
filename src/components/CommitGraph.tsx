@@ -12,15 +12,21 @@ const MIN_GRAPH_W = 60;
 
 interface Props {
   repo: RepoSnapshot;
+  /** Uncommitted changes, shown as a WIP row above everything else. Null when clean. */
+  wip: { fileCount: number } | null;
+  /**
+   * Selected display row. Display rows count the WIP row when there is one,
+   * so with a WIP row commit `i` is display row `i + 1`.
+   */
   selected: number;
-  onSelect: (index: number) => void;
-  /** Bump `nonce` to scroll row `index` into view. */
+  onSelect: (displayRow: number) => void;
+  /** Bump `nonce` to scroll display row `index` into view. */
   scrollRequest: { index: number; nonce: number } | null;
 }
 
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
 
-export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) {
+export function CommitGraph({ repo, wip, selected, onSelect, scrollRequest }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -28,6 +34,12 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
   const [graphW, setGraphW] = useState(() => defaultGraphWidth(repo.graph.width));
 
   const commits = repo.commits;
+  const offset = wip ? 1 : 0;
+  const total = commits.length + offset;
+  const headRow = useMemo(
+    () => (repo.headId ? commits.findIndex((c) => c.id === repo.headId) : -1),
+    [commits, repo.headId],
+  );
   const index = useMemo(() => new GraphIndex(repo.graph, commits.length), [repo.graph, commits.length]);
 
   const refsByCommit = useMemo(() => {
@@ -57,7 +69,7 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
   }, []);
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
-  const end = Math.min(commits.length, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN);
+  const end = Math.min(total, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -72,8 +84,18 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, graphW, height);
-    drawGraph(ctx, { index, commits, start, end, headId: repo.headId, selected });
-  }, [index, commits, start, end, graphW, repo.headId, selected]);
+    const head = headRow >= 0 ? commits[headRow] : null;
+    drawGraph(ctx, {
+      index,
+      commits,
+      displayStart: start,
+      displayEnd: end,
+      offset,
+      headId: repo.headId,
+      selected: selected >= offset ? selected - offset : -1,
+      wip: offset ? { col: head?.col ?? 0, color: head?.color ?? 0, headRow } : null,
+    });
+  }, [index, commits, start, end, graphW, repo.headId, selected, offset, headRow]);
 
   const scrollIntoView = useCallback(
     (i: number, center: boolean) => {
@@ -112,10 +134,10 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
       Home: -Infinity,
       End: Infinity,
     };
-    if (!(e.key in moves) || commits.length === 0) return;
+    if (!(e.key in moves) || total === 0) return;
     e.preventDefault();
     const from = selected < 0 ? 0 : selected;
-    const next = Math.min(commits.length - 1, Math.max(0, from + moves[e.key]));
+    const next = Math.min(total - 1, Math.max(0, from + moves[e.key]));
     onSelect(next);
     scrollIntoView(next, false);
   }
@@ -139,7 +161,30 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
 
   const rows = [];
   for (let i = start; i < end; i++) {
-    const c = commits[i];
+    if (offset && i === 0) {
+      rows.push(
+        <div
+          key="wip"
+          className={`commit-row wip${i === selected ? " selected" : ""}`}
+          style={{ top: 0, gridTemplateColumns: columns }}
+          onMouseDown={() => onSelect(0)}
+        >
+          <div className="cell refs" />
+          <div className="cell" />
+          <div className="cell summary">
+            <span className="wip-label">// WIP</span>
+            <span className="muted">
+              {" "}
+              · {wip?.fileCount} {wip?.fileCount === 1 ? "file" : "files"} changed
+            </span>
+          </div>
+          <div className="cell author" />
+          <div className="cell date" />
+        </div>,
+      );
+      continue;
+    }
+    const c = commits[i - offset];
     const refs = refsByCommit.get(c.id);
     rows.push(
       <div
@@ -181,7 +226,7 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
         <div className="cell">Author</div>
         <div className="cell">Date</div>
       </div>
-      <div className="graph-body" style={{ height: commits.length * ROW_H }}>
+      <div className="graph-body" style={{ height: total * ROW_H }}>
         {rows}
         <canvas ref={canvasRef} className="graph-canvas" style={{ top: start * ROW_H, left: REFS_W }} />
       </div>

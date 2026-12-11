@@ -1,4 +1,11 @@
-//! Git engine. Reads go through gitoxide; writes will go through the `git` CLI.
+//! Git engine. Reads mostly go through gitoxide; changes go through the `git` CLI.
 
+pub mod cli;
+pub mod diff;
 pub mod graph;
+pub mod index;
 pub mod repo;
+pub mod status;
+
+#[cfg(test)]
+pub mod test_support;

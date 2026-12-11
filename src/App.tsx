@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import { commitDetails, launchPath, openRepo, pickRepoFolder } from "./api";
+import { commitDetails, launchPath, openRepo, pickRepoFolder, workingStatus } from "./api";
 import { CommitGraph } from "./components/CommitGraph";
 import { DetailsPanel } from "./components/DetailsPanel";
+import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
+import { EMPTY_DRAFT, StagingPanel, type CommitDraft } from "./components/StagingPanel";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
-import type { CommitDetails, RepoSnapshot } from "./types";
+import { changeCount } from "./lib/status";
+import type { CommitDetails, DiffTarget, RepoSnapshot, WorkingStatus } from "./types";
 
 const COMING_SOON = ["Undo", "Redo", "Pull", "Push", "Branch", "Stash"];
+
+
 
 function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
@@ -15,8 +20,14 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>(recentRepos);
 
+  // Selected commit index (-1 for none), or the WIP row when `wipSelected`.
   const [selected, setSelected] = useState(-1);
+  const [wipSelected, setWipSelected] = useState(false);
+  // Commit index to scroll to; -1 means the WIP row.
   const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number } | null>(null);
+  const [status, setStatus] = useState<WorkingStatus | null>(null);
+  const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
+  const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -50,9 +61,18 @@ function App() {
       const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
       const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
 
+      const snapStatus = await workingStatus(snap.path).catch(() => null);
+      if (seq !== loadSeq.current) return;
+
+      if (prev?.path !== snap.path) {
+        setDraft(EMPTY_DRAFT);
+      }
       setRecent(rememberRepo(snap.path));
       setRepo(snap);
+      setStatus(snapStatus);
       setSelected(next);
+      setWipSelected(false);
+      setDiffTarget(null);
       if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
     } catch (e) {
       if (seq === loadSeq.current) setError(String(e));
@@ -79,9 +99,37 @@ function App() {
   const repoPath = repo?.path;
   useEffect(() => setDetails(null), [repoPath]);
 
+  // Re-read working tree status. Cheap, so it runs after every staging
+  // action and whenever the window regains focus.
+  const refreshStatus = useCallback(async () => {
+    const path = repoRef.current?.path;
+    if (!path) return;
+    try {
+      const s = await workingStatus(path);
+      if (repoRef.current?.path === path) setStatus(s);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFocus = () => void refreshStatus();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshStatus]);
+
+  const dirty = changeCount(status) > 0;
+  // Once everything is committed or discarded, the WIP row goes away.
+  useEffect(() => {
+    if (!dirty && wipSelected) {
+      setWipSelected(false);
+      setDiffTarget((t) => (t?.kind === "working" ? null : t));
+    }
+  }, [dirty, wipSelected]);
+
   // Fetch details for the selected commit, ignoring responses that arrive
   // after the selection has moved on.
-  const selectedId = repo && selected >= 0 ? repo.commits[selected]?.id : undefined;
+  const selectedId = repo && !wipSelected && selected >= 0 ? repo.commits[selected]?.id : undefined;
   useEffect(() => {
     if (!repo || !selectedId) {
       setDetails(null);
@@ -109,10 +157,24 @@ function App() {
       const row = rowById.get(commitId);
       if (row === undefined) return;
       setSelected(row);
+      setWipSelected(false);
+      setDiffTarget(null);
       setScrollRequest({ index: row, nonce: Date.now() });
     },
     [rowById],
   );
+
+  const offset = dirty ? 1 : 0;
+  const displaySelected = wipSelected ? 0 : selected >= 0 ? selected + offset : -1;
+
+  function selectDisplayRow(row: number) {
+    const toWip = offset === 1 && row === 0;
+    const commitIndex = row - offset;
+    if (toWip === wipSelected && (toWip || commitIndex === selected)) return;
+    setWipSelected(toWip);
+    if (!toWip) setSelected(commitIndex);
+    setDiffTarget(null);
+  }
 
   async function chooseRepo() {
     const path = await pickRepoFolder();
@@ -160,13 +222,50 @@ function App() {
         <>
           <Sidebar repo={repo} onJump={jumpTo} />
           <main className="graph">
-            {repo.commits.length === 0 ? (
+            {diffTarget ? (
+              <DiffView
+                repoPath={repo.path}
+                target={diffTarget}
+                onClose={() => setDiffTarget(null)}
+                onChanged={refreshStatus}
+              />
+            ) : repo.commits.length === 0 && !dirty ? (
               <p className="empty muted">This repository has no commits yet.</p>
             ) : (
-              <CommitGraph repo={repo} selected={selected} onSelect={setSelected} scrollRequest={scrollRequest} />
+              <CommitGraph
+                repo={repo}
+                wip={dirty ? { fileCount: changeCount(status) } : null}
+                selected={displaySelected}
+                onSelect={selectDisplayRow}
+                scrollRequest={scrollRequest && { index: scrollRequest.index + offset, nonce: scrollRequest.nonce }}
+              />
             )}
           </main>
-          <DetailsPanel details={details} loading={detailsLoading} error={detailsError} onJump={jumpTo} />
+          {wipSelected && status ? (
+            <StagingPanel
+              repoPath={repo.path}
+              headId={repo.headId}
+              headBranch={repo.headBranch}
+              status={status}
+              openFile={diffTarget}
+              onOpenFile={setDiffTarget}
+              onChanged={refreshStatus}
+              onCommitted={() => void load(repo.path)}
+              draft={draft}
+              onDraftChange={setDraft}
+            />
+          ) : (
+            <DetailsPanel
+              details={details}
+              loading={detailsLoading}
+              error={detailsError}
+              onJump={jumpTo}
+              openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
+              onOpenFile={(f) =>
+                selectedId && setDiffTarget({ kind: "commit", id: selectedId, file: f.path, oldFile: f.oldPath })
+              }
+            />
+          )}
         </>
       ) : (
         <main className="welcome">

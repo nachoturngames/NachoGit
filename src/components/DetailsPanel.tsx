@@ -1,4 +1,4 @@
-import type { CommitDetails, FileStatus } from "../types";
+import type { CommitDetails, FileChange, FileStatus } from "../types";
 import { fullDate, shortId } from "../lib/format";
 
 interface Props {
@@ -6,6 +6,9 @@ interface Props {
   loading: boolean;
   error: string | null;
   onJump: (commitId: string) => void;
+  onOpenFile: (file: FileChange) => void;
+  /** Path of the file open in the diff view, to highlight it. */
+  openPath: string | null;
 }
 
 const STATUS_LETTER: Record<FileStatus, string> = {
@@ -16,7 +19,7 @@ const STATUS_LETTER: Record<FileStatus, string> = {
   copied: "C",
 };
 
-export function DetailsPanel({ details, loading, error, onJump }: Props) {
+export function DetailsPanel({ details, loading, error, onJump, onOpenFile, openPath }: Props) {
   if (error) {
     return (
       <aside className="details">
@@ -86,7 +89,12 @@ export function DetailsPanel({ details, loading, error, onJump }: Props) {
           </h2>
           <ul className="file-list">
             {details.files.map((f) => (
-              <li key={f.path} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+              <li
+                key={f.path}
+                className={`file-row${f.path === openPath ? " active" : ""}`}
+                onClick={() => onOpenFile(f)}
+                title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
+              >
                 <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
                 <span className="file-path">
                   <span className="file-dir">{dirname(f.path)}</span>

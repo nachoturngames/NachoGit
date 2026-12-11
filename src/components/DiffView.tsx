@@ -1,0 +1,204 @@
+import { useCallback, useEffect, useState } from "react";
+import { applyHunks, commitFileDiff, stageFiles, unstageFiles, workingFileDiff } from "../api";
+import { shortId } from "../lib/format";
+import type { DiffTarget, FileDiff, Hunk, HunkPick } from "../types";
+
+interface Props {
+  repoPath: string;
+  target: DiffTarget;
+  onClose: () => void;
+  /** Called after anything is staged or unstaged, so status can refresh. */
+  onChanged: () => void;
+}
+
+/** Selected line indices per hunk header. */
+type Selection = Map<string, Set<number>>;
+
+export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [selection, setSelection] = useState<Selection>(new Map());
+  // Last clicked line, the anchor for shift-click ranges.
+  const [anchor, setAnchor] = useState<{ hunk: string; line: number } | null>(null);
+
+  const fetchDiff = useCallback(
+    () =>
+      target.kind === "working"
+        ? workingFileDiff(repoPath, target.file, target.oldFile, target.source)
+        : commitFileDiff(repoPath, target.id, target.file, target.oldFile),
+    [repoPath, target],
+  );
+
+  const reload = useCallback(async () => {
+    try {
+      setDiff(await fetchDiff());
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+    setSelection(new Map());
+    setAnchor(null);
+  }, [fetchDiff]);
+
+  useEffect(() => {
+    let current = true;
+    setDiff(null);
+    setError(null);
+    setSelection(new Map());
+    setAnchor(null);
+    fetchDiff()
+      .then((d) => current && setDiff(d))
+      .catch((e) => current && setError(String(e)));
+    return () => {
+      current = false;
+    };
+  }, [fetchDiff]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const working = target.kind === "working" ? target : null;
+  const staging = working !== null && working.source !== "staged";
+  const canPickLines = working !== null && diff !== null && diff.lineOps;
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await action();
+      onChanged();
+      await reload();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function applyHunk(hunk: Hunk) {
+    if (!working) return;
+    const picked = selection.get(hunk.header);
+    const pick: HunkPick = { header: hunk.header, lines: picked && picked.size > 0 ? [...picked] : null };
+    void run(() => applyHunks(repoPath, working.file, working.source, [pick]));
+  }
+
+  function wholeFile() {
+    if (!working) return;
+    const files = working.oldFile ? [working.oldFile, working.file] : [working.file];
+    void run(() => (staging ? stageFiles(repoPath, files) : unstageFiles(repoPath, files)));
+  }
+
+  function toggleLine(hunk: Hunk, line: number, shift: boolean) {
+    if (!canPickLines || hunk.lines[line].kind === "context") return;
+    const next = new Map(selection);
+    const set = new Set(next.get(hunk.header));
+    if (shift && anchor?.hunk === hunk.header) {
+      const [a, b] = anchor.line < line ? [anchor.line, line] : [line, anchor.line];
+      for (let i = a; i <= b; i++) if (hunk.lines[i].kind !== "context") set.add(i);
+    } else if (set.has(line)) {
+      set.delete(line);
+    } else {
+      set.add(line);
+    }
+    next.set(hunk.header, set);
+    setSelection(next);
+    setAnchor({ hunk: hunk.header, line });
+  }
+
+  const sourceLabel =
+    target.kind === "commit"
+      ? `commit ${shortId(target.id)}`
+      : target.source === "staged"
+        ? "Staged changes"
+        : target.source === "untracked"
+          ? "New file"
+          : "Unstaged changes";
+  const verb = staging ? "Stage" : "Unstage";
+
+  return (
+    <div className="diff-view">
+      <header className="diff-header">
+        <div className="diff-title">
+          <span className="diff-path" title={target.file}>
+            {target.oldFile && <span className="muted">{target.oldFile} → </span>}
+            {target.file}
+          </span>
+          <span className="muted">{sourceLabel}</span>
+        </div>
+        {working && (
+          <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy}>
+            {verb} file
+          </button>
+        )}
+        <button className="icon-btn" onClick={onClose} title="Close (Esc)">
+          ✕
+        </button>
+      </header>
+
+      <div className="diff-body">
+        {error && <p className="diff-message error">{error}</p>}
+        {!diff && !error && <p className="diff-message muted">Loading…</p>}
+        {diff && diff.binary && <p className="diff-message muted">Binary file; no text diff to show.</p>}
+        {diff && !diff.binary && diff.hunks.length === 0 && (
+          <p className="diff-message muted">No changes left here.</p>
+        )}
+        {diff && working && !diff.lineOps && diff.hunks.length > 0 && (
+          <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
+        )}
+        {diff?.hunks.map((hunk) => {
+          const picked = selection.get(hunk.header);
+          const count = picked?.size ?? 0;
+          return (
+            <section key={hunk.header} className="hunk">
+              <div className="hunk-header">
+                <code>{hunk.header}</code>
+                {canPickLines && (
+                  <button
+                    className={staging ? "stage-btn" : "unstage-btn"}
+                    onClick={() => applyHunk(hunk)}
+                    disabled={busy}
+                  >
+                    {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
+                  </button>
+                )}
+              </div>
+              <table className="hunk-lines">
+                <tbody>
+                  {hunk.lines.map((line, i) => (
+                    <tr
+                      key={i}
+                      className={`line ${line.kind}${picked?.has(i) ? " picked" : ""}${
+                        canPickLines && line.kind !== "context" ? " pickable" : ""
+                      }`}
+                      onMouseDown={(e) => {
+                        if (e.shiftKey) e.preventDefault();
+                        toggleLine(hunk, i, e.shiftKey);
+                      }}
+                    >
+                      <td className="ln">{line.oldNo ?? ""}</td>
+                      <td className="ln">{line.newNo ?? ""}</td>
+                      <td className="sign">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</td>
+                      <td className="text">
+                        {line.text}
+                        {line.noNewline && <span className="no-newline"> ⏎ no newline at end of file</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          );
+        })}
+        {diff?.truncated && <p className="diff-message muted">Diff cut short: it's too long to show in full.</p>}
+        {canPickLines && diff && diff.hunks.length > 0 && (
+          <p className="diff-hint muted">Click changed lines to pick them; shift-click picks a range.</p>
+        )}
+      </div>
+    </div>
+  );
+}
