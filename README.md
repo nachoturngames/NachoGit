@@ -2,7 +2,31 @@
 
 **Nacho average Git client.** A fast, free, open source Git GUI for macOS, Windows and Linux.
 
-> Status: early development. Nothing works yet. Watch the repo to follow along.
+> Status: early development. Expect rough edges, and keep a backup of work you care about.
+
+## Installing
+
+Download the installer for your system from the [latest release](https://github.com/nachoturngames/NachoGit/releases/latest). NachoGit checks for new releases when it starts and offers to install them.
+
+| System | Download |
+|---|---|
+| macOS (Apple Silicon and Intel) | `NachoGit_<version>_universal.dmg` |
+| Windows | `NachoGit_<version>_x64-setup.exe` (or the `.msi`) |
+| Linux | `NachoGit_<version>_amd64.AppImage`, `.deb` or `.rpm` |
+
+The builds aren't code-signed yet, so macOS and Windows warn you the first time you open them.
+
+**macOS.** Open the `.dmg` and drag NachoGit to Applications. The first time you open it, macOS says it can't verify the app. Click **Done**, then open **System Settings → Privacy & Security**, scroll to the message about NachoGit and click **Open Anyway**, then confirm. Or remove the quarantine flag in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/NachoGit.app
+```
+
+**Windows.** When SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**. Use either the `setup.exe` or the `.msi`, not both, and stick with the one you chose: they install to different places.
+
+**Linux.** Make the AppImage executable and run it (`chmod +x NachoGit_*.AppImage`), or install the package with `sudo apt install ./NachoGit_*_amd64.deb` or `sudo dnf install ./NachoGit-*.x86_64.rpm`. The AppImage updates itself; for the `.deb` and `.rpm`, install the new package from the release page.
+
+NachoGit uses the `git` on your PATH for every change it makes, so install [Git](https://git-scm.com/downloads) first.
 
 ## Goals
 
@@ -45,6 +69,8 @@ To time history loading on a big repository:
 cd src-tauri
 NACHOGIT_BENCH_REPO=~/code/big-repo cargo test --release bench -- --ignored --nocapture
 ```
+
+To cut a release, see [RELEASING.md](RELEASING.md).
 
 ## Contributing
 
