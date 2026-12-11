@@ -8,7 +8,7 @@ NachoGit's UI is designed on the Claude canvas, and each canvas's source lives h
 
 ## Style: Ember
 
-Ember is NachoGit's style, chosen on 2026-12-11: graphite panels, an amber accent, Inter for text and JetBrains Mono for ids and diffs. Its colors are the `ember` entry in `LOOKS` in `main-window/project/Main.dc.html`, and they match the variables at the top of `src/App.css`.
+Ember is NachoGit's style, chosen on 2026-12-11: graphite panels, an amber accent, Inter for text and JetBrains Mono for ids and diffs. Its colors are the `ember` entry in `LOOKS` in `main-window/project/Main.dc.html`, and they match the CSS custom properties in the `:root` block at the top of `src/App.css` (`--bg`, `--panel`, `--brand` and the rest).
 
 The canvas's first page shows Ember. The second page keeps the other directions (Daylight, Midnight, Terminal, Salsa and Paper) for reference. Daylight is the starting point if a light theme is wanted later.
 
@@ -35,6 +35,7 @@ The Design type comes with the Claude account. The files here don't depend on an
 People can edit a canvas by hand: retyping text, moving artboards, changing colors. To keep the repo as the source of truth, after a design session:
 
 1. `list_files` on the canvas, then `read_file` each file under `project/`.
-2. Write them over the files here and commit.
+2. Delete any file in this folder's `project/` that the canvas no longer lists, so a removed or renamed artboard isn't published again on the next rebuild.
+3. Write the canvas's files over the ones here and commit.
 
 Leave out files under `artifact-type/`. Those belong to the Design type, not to the canvas.
