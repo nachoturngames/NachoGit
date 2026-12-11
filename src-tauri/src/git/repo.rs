@@ -247,9 +247,10 @@ fn read_history(repo: &gix::Repository, tips: Vec<ObjectId>) -> Result<History> 
         if index.contains_key(&id) {
             continue;
         }
-        // Missing objects happen in shallow clones and for tags that point at
-        // something other than a commit; those just end the walk there.
-        let Ok(commit) = repo.find_commit(id) else {
+        // A missing object (the boundary of a shallow clone) or one that isn't
+        // a commit (a tag pointing at a tree or blob) ends the walk there.
+        // Anything else, such as a corrupt object, fails the load.
+        let Some(commit) = find_commit_if_present(repo, id)? else {
             continue;
         };
         let decoded = commit.decode()?;
@@ -343,6 +344,14 @@ fn read_stashes(root: &Path) -> Vec<StashInfo> {
         .collect()
 }
 
+/// Looks up a commit, returning None when the object isn't in the repository
+/// or isn't a commit. Read errors are passed on.
+fn find_commit_if_present(repo: &gix::Repository, id: ObjectId) -> Result<Option<gix::Commit<'_>>> {
+    Ok(repo
+        .try_find_object(id)?
+        .and_then(|object| object.try_into_commit().ok()))
+}
+
 /// Full message, people and changed files for one commit.
 pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     let repo = open(path)?;
@@ -370,10 +379,10 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     let new_tree = commit.tree()?;
     let files = match parents.first() {
         None => Some(changed_files(&repo, None, &new_tree)?),
-        Some(&p) => match repo.find_commit(p) {
-            Ok(parent) => Some(changed_files(&repo, Some(&parent.tree()?), &new_tree)?),
-            // Shallow boundary: the parent is recorded but its objects aren't here.
-            Err(_) => None,
+        // At a shallow boundary the parent is recorded but its objects aren't here.
+        Some(&p) => match find_commit_if_present(&repo, p)? {
+            Some(parent) => Some(changed_files(&repo, Some(&parent.tree()?), &new_tree)?),
+            None => None,
         },
     };
 
@@ -395,7 +404,14 @@ fn changed_files(
 ) -> Result<Vec<FileChange>> {
     use gix::object::tree::diff::ChangeDetached as Change;
 
-    let changes = repo.diff_tree_to_tree(old_tree, Some(new_tree), None)?;
+    // Renames at 50% similarity, like git's default, plus copies whose source
+    // was modified in the same commit, like `git show -C`.
+    let mut options = gix::diff::Options::default();
+    options.track_rewrites(Some(gix::diff::Rewrites {
+        copies: Some(gix::diff::rewrites::Copies::default()),
+        ..Default::default()
+    }));
+    let changes = repo.diff_tree_to_tree(old_tree, Some(new_tree), options)?;
 
     let mut files: Vec<FileChange> = changes
         .into_iter()
@@ -611,6 +627,51 @@ mod tests {
         let root_files = root.files.unwrap();
         assert_eq!(root_files.len(), 1);
         assert_eq!(root_files[0].status, FileStatus::Added);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn details_detect_renames_and_copies() {
+        let dir = temp_repo("rewrites");
+        let body: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        fs::write(dir.join("a.txt"), &body).unwrap();
+        commit(&dir, "old.txt", &body.replace("line", "row"), "base", 1_000);
+        // Rename old.txt, and copy a.txt to b.txt while editing a.txt.
+        fs::rename(dir.join("old.txt"), dir.join("new.txt")).unwrap();
+        fs::write(dir.join("b.txt"), &body).unwrap();
+        commit(&dir, "a.txt", &format!("{body}extra\n"), "rewrite", 2_000);
+
+        let snap = load(&dir).unwrap();
+        let files = commit_details(&dir, &snap.commits[0].id)
+            .unwrap()
+            .files
+            .unwrap();
+        let find = |p: &str| files.iter().find(|f| f.path == p).unwrap();
+        assert_eq!(find("a.txt").status, FileStatus::Modified);
+        assert_eq!(find("b.txt").status, FileStatus::Copied);
+        assert_eq!(find("b.txt").old_path.as_deref(), Some("a.txt"));
+        assert_eq!(find("new.txt").status, FileStatus::Renamed);
+        assert_eq!(find("new.txt").old_path.as_deref(), Some("old.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_parent_is_an_error_not_a_boundary() {
+        let dir = temp_repo("corrupt");
+        commit(&dir, "a.txt", "1", "first", 1_000);
+        let first = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "a.txt", "2", "second", 2_000);
+        // Overwrite the first commit's loose object with garbage.
+        let object = dir.join(".git/objects").join(&first[..2]).join(&first[2..]);
+        let mut perms = fs::metadata(&object).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&object, perms).unwrap();
+        fs::write(&object, b"not a zlib stream").unwrap();
+
+        assert!(load(&dir).is_err());
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        assert!(commit_details(&dir, &head).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
