@@ -1,0 +1,34 @@
+# Designs
+
+NachoGit's UI is designed on the Claude canvas, and each canvas's source lives here so any Claude session can rebuild or update it.
+
+| Folder | Canvas | What's on it |
+|---|---|---|
+| `main-window/` | [NachoGit main window](https://claude.ai/artifact/KhWdBnjQgKps5g93er6qc3) | Six style directions for the main window |
+
+## Layout
+
+Each folder is a canvas made from the Design type. Everything under its `project/` folder is the canvas's own content:
+
+- `project/canvas.json` is the index: the artboards, their positions on the canvas, and notes.
+- `project/*.dc.html` are the artboards. Each is plain HTML with a small template syntax.
+
+In `main-window/`, `Main.dc.html` is the whole window. It takes a `look` setting (ember, daylight, midnight, terminal, salsa or paper). The other artboards import `Main` with one look each, so a change to the layout shows up in all six.
+
+## Rebuild a canvas in a new session
+
+Ask Claude to recreate the canvas from this folder. Under the hood that is:
+
+1. `create_from_type` with the Design type, and the title in `project/canvas.json`.
+2. `publish_files` into the new canvas, mode `patch`, with every file under `project/`, each at its path (for example `project/Main.dc.html`).
+
+The Design type comes with the Claude account. The files here don't depend on any particular account or canvas.
+
+## Bring canvas edits back
+
+People can edit a canvas by hand: retyping text, moving artboards, changing colors. To keep the repo as the source of truth, after a design session:
+
+1. `list_files` on the canvas, then `read_file` each file under `project/`.
+2. Write them over the files here and commit.
+
+Leave out files under `artifact-type/`. Those belong to the Design type, not to the canvas.

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NachoGit main window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="{{s.root}}">
+
+<header style="{{s.bar}}">
+  <div style="display: flex; align-items: center; gap: 10px; flex: 0 0 auto">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L21 19.5 L3 19.5 Z" fill="none" stroke="{{t.accent}}" stroke-width="2" stroke-linejoin="round"></path><circle cx="12" cy="9.5" r="1.6" fill="{{t.accent}}"></circle><circle cx="8.5" cy="16" r="1.6" fill="{{t.accent}}"></circle><circle cx="15.5" cy="16" r="1.6" fill="{{t.accent}}"></circle></svg>
+    <span style="{{s.wordmark}}">NachoGit</span>
+  </div>
+  <div style="display: flex; align-items: center; gap: 6px; flex: 0 0 auto">
+    <button type="button" style="{{s.picker}}"><span style="{{s.pickerLabel}}">Repository</span><span>NachoGit</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+    <button type="button" style="{{s.picker}}"><span style="{{s.pickerLabel}}">Branch</span><span>feat/branches</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+  </div>
+  <div style="flex: 1 1 24px"></div>
+  <div style="display: flex; align-items: center; gap: 2px; flex-wrap: wrap">
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg><span>Undo</span></button>
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg><span>Redo</span></button>
+    <span style="{{s.divider}}"></span>
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg><span>Pull</span></button>
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V9"></path><path d="M7 14l5-5 5 5"></path><path d="M4 4h16"></path></svg><span>Push</span><span style="{{s.count}}">↑2</span></button>
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10"></path><path d="M18 10c0 4-6 3-11.5 7.5"></path></svg><span>Branch</span></button>
+    <button type="button" style="{{s.tool}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v11H4z"></path><path d="M7 4h10l3 4H4z"></path><path d="M10 12h4"></path></svg><span>Stash</span></button>
+  </div>
+  <div style="flex: 1 1 24px"></div>
+  <label style="{{s.search}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><input type="search" placeholder="Search commits" aria-label="Search commits" style="{{s.searchInput}}"></label>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1 1 0; min-height: 0">
+
+  <nav aria-label="Branches and tags" style="{{s.sidebar}}">
+    <sc-for list="{{sections}}" as="sec" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 1px">
+        <div style="{{s.sectionHead}}"><span>{{sec.title}}</span><span>{{sec.count}}</span></div>
+        <sc-for list="{{sec.items}}" as="it" hint-placeholder-count="3">
+          <button type="button" style="{{it.style}}"><span style="{{it.dotStyle}}"></span><span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left">{{it.label}}</span><span style="{{s.meta}}">{{it.meta}}</span></button>
+        </sc-for>
+      </div>
+    </sc-for>
+  </nav>
+
+  <main style="{{s.center}}">
+    <div style="{{s.colHead}}">
+      <span style="{{s.cRefs}}">Branch / tag</span>
+      <span style="{{s.cGraph}}">Graph</span>
+      <span style="flex: 1 1 auto; min-width: 0">Commit message</span>
+      <span style="{{s.cAuthor}}">Author</span>
+      <span style="{{s.cWhen}}">Date</span>
+      <span style="{{s.cSha}}">Commit</span>
+    </div>
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="16">
+      <div style="{{r.rowStyle}}">
+        <span style="{{s.cRefs}}">
+          <sc-for list="{{r.refs}}" as="b" hint-placeholder-count="1">
+            <span style="{{b.style}}">
+              <sc-if value="{{b.head}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></sc-if>
+              <sc-if value="{{b.tag}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"></path><circle cx="7.5" cy="8" r="1"></circle></svg></sc-if>
+              <span style="overflow: hidden; text-overflow: ellipsis">{{b.label}}</span>
+              <sc-if value="{{b.remote}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-label="also on origin" role="img"><path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z"></path></svg></sc-if>
+            </span>
+          </sc-for>
+        </span>
+        <span style="{{s.graphCell}}" aria-hidden="true">
+          <sc-for list="{{r.segs}}" as="g" hint-placeholder-count="2"><span style="{{g.style}}"></span></sc-for>
+          <span style="{{r.dotStyle}}"></span>
+        </span>
+        <span style="{{r.msgStyle}}">{{r.msg}}</span>
+        <sc-if value="{{r.wip}}" hint-placeholder-val="{{ false }}">
+          <span style="{{s.wipChips}}"><span style="{{s.chipAdd}}">+1</span><span style="{{s.chipMod}}">~4</span></span>
+        </sc-if>
+        <span style="{{s.cAuthor}}"><span style="{{r.avatar}}">{{r.initials}}</span><span>{{r.author}}</span></span>
+        <span style="{{s.cWhen}}">{{r.when}}</span>
+        <span style="{{s.cSha}}">{{r.sha}}</span>
+      </div>
+    </sc-for>
+  </main>
+
+  <aside aria-label="Working changes" style="{{s.right}}">
+    <div style="display: flex; align-items: baseline; justify-content: space-between">
+      <h2 style="{{s.h2}}">Working changes</h2>
+      <span style="{{s.meta}}">5 files</span>
+    </div>
+    <section style="display: flex; flex-direction: column; gap: 4px">
+      <div style="{{s.groupHead}}"><span>Unstaged (3)</span><button type="button" style="{{s.linkBtn}}">Stage all</button></div>
+      <sc-for list="{{unstaged}}" as="f" hint-placeholder-count="3">
+        <div style="{{s.file}}"><span style="{{f.badge}}">{{f.st}}</span><span style="{{s.fileName}}">{{f.name}}</span><span style="{{s.fileDir}}">{{f.dir}}</span></div>
+      </sc-for>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 4px">
+      <div style="{{s.groupHead}}"><span>Staged (2)</span><button type="button" style="{{s.linkBtn}}">Unstage all</button></div>
+      <sc-for list="{{staged}}" as="f" hint-placeholder-count="2">
+        <div style="{{s.file}}"><span style="{{f.badge}}">{{f.st}}</span><span style="{{s.fileName}}">{{f.name}}</span><span style="{{s.fileDir}}">{{f.dir}}</span></div>
+      </sc-for>
+    </section>
+    <div style="flex: 1 1 8px"></div>
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <label for="summary" style="{{s.fieldLabel}}">Commit message</label>
+      <input id="summary" type="text" placeholder="Summary" style="{{s.input}}">
+      <textarea aria-label="Description" placeholder="Description (optional)" rows="4" style="{{s.textarea}}"></textarea>
+      <div style="display: flex; align-items: center; gap: 8px">
+        <input id="amend" type="checkbox" style="{{s.checkbox}}">
+        <label for="amend" style="{{s.meta}}">Amend previous commit</label>
+      </div>
+      <button type="button" style="{{s.primary}}">Commit 2 files to feat/branches</button>
+    </section>
+  </aside>
+</div>
+
+<footer style="{{s.status}}">
+  <span style="display: flex; align-items: center; gap: 6px"><span style="{{s.statusDot}}"></span>feat/branches</span>
+  <span>↑2 ahead of origin/feat/branches</span>
+  <span>3 unstaged · 2 staged</span>
+  <span style="flex: 1 1 auto"></span>
+  <span>Fetched 4 minutes ago</span>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"look":{"editor":"enum","options":["ember","daylight","midnight","terminal","salsa","paper"],"default":"ember"},"$preview":{"width":1280,"height":800}}'>
+const LOOKS = {
+  ember:    { bg: '#1b1d21', panel: '#1f2125', bar: '#22252a', border: '#2c2f36', sel: '#2d3440', text: '#e6e6e6', muted: '#8b909a', accent: '#f5b82e', fill: '#f5b82e', on: '#1b1d21', add: '#aed581', mod: '#ffb74d', del: '#e57373', font: "Inter, system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace", fs: 13, rowH: 28, gap: 16, r: 6, pill: 4, dot: '50%', badge: 'tint', stacked: false, lanes: ['#4fc3f7', '#f06292', '#aed581'] },
+  daylight: { bg: '#fbfaf7', panel: '#f3f1ec', bar: '#ffffff', border: '#e3dfd6', sel: '#fbe8c0', text: '#1f1d1a', muted: '#6b665d', accent: '#94570a', fill: '#e8a317', on: '#1f1d1a', add: '#3b7a1e', mod: '#9a5b00', del: '#c0392b', font: "Inter, system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace", fs: 13, rowH: 28, gap: 16, r: 8, pill: 5, dot: '50%', badge: 'tint', stacked: false, lanes: ['#0277bd', '#c2185b', '#558b2f'] },
+  midnight: { bg: '#0e1320', panel: '#121a2b', bar: '#141d30', border: '#223049', sel: '#1c2b48', text: '#e4ecfa', muted: '#8796b0', accent: '#5cc8ff', fill: '#5cc8ff', on: '#0e1320', add: '#7fe0a8', mod: '#ffcb6b', del: '#ff7b8a', font: "'IBM Plex Sans', system-ui, sans-serif", mono: "'IBM Plex Mono', ui-monospace, monospace", fs: 13, rowH: 30, gap: 18, r: 12, pill: 999, dot: '50%', badge: 'tint', stacked: true, lanes: ['#5cc8ff', '#c792ea', '#ffcb6b'] },
+  terminal: { bg: '#0a0a0a', panel: '#0f0f0f', bar: '#0f0f0f', border: '#262626', sel: '#13261a', text: '#d4d4d4', muted: '#8a8a8a', accent: '#7ee787', fill: '#7ee787', on: '#0a0a0a', add: '#7ee787', mod: '#e3b341', del: '#ff7b72', font: "'JetBrains Mono', ui-monospace, monospace", mono: "'JetBrains Mono', ui-monospace, monospace", fs: 12, rowH: 24, gap: 14, r: 0, pill: 0, dot: '0', badge: 'bracket', stacked: false, lanes: ['#7ee787', '#79c0ff', '#ffa657'] },
+  salsa:    { bg: '#1a1412', panel: '#211915', bar: '#261c17', border: '#3a2b24', sel: '#3d241b', text: '#f4e9e1', muted: '#b09c8f', accent: '#ff8a6a', fill: '#ff6b4a', on: '#1a1412', add: '#c6e04a', mod: '#ffc145', del: '#ff6b4a', font: "'Space Grotesk', system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace", fs: 13, rowH: 30, gap: 18, r: 14, pill: 999, dot: '50%', badge: 'solid', stacked: true, lanes: ['#ff6b4a', '#c6e04a', '#ffc145'] },
+  paper:    { bg: '#ffffff', panel: '#f7f7f8', bar: '#ffffff', border: '#e6e6e9', sel: '#eaf1fe', text: '#111114', muted: '#626270', accent: '#2f6fed', fill: '#2f6fed', on: '#ffffff', add: '#2b8a3e', mod: '#b35c00', del: '#c92a2a', font: "Inter, system-ui, sans-serif", mono: "'JetBrains Mono', ui-monospace, monospace", fs: 13, rowH: 32, gap: 16, r: 4, pill: 3, dot: '50%', badge: 'outline', stacked: false, lanes: ['#2f6fed', '#d9480f', '#2b8a3e'] }
+};
+
+// [dot lane, lanes passing through, line up, line down, curve from lane, message, author, when, sha, refs]
+// refs: [label, lane, kind] where kind is head | local | remote | tag; a trailing "+" means origin has it too.
+const ROWS = [
+  [0, [], false, true, null, 'Work in progress', '', '', '', []],
+  [0, [], true, true, null, 'Show ahead/behind counts in the toolbar', 'Ana Ruiz', '12 min', 'a41c9e2', [['feat/branches', 0, 'head']]],
+  [1, [0], false, true, null, 'Keep CRLF endings when staging hunks', 'Bo Lindqvist', '2 h', '7d03b18', [['fix/crlf', 1, 'local+']]],
+  [0, [1], true, true, null, 'Add branch dialogs and context menus', 'Ana Ruiz', '5 h', '3be0f4d', []],
+  [2, [0, 1], false, true, null, 'Try drawing the graph on a canvas', 'Bo Lindqvist', '1 d', '9e21a07', [['spike/canvas-graph', 2, 'local']]],
+  [0, [2], true, true, 1, 'Harden staging against stale diffs', 'Ana Ruiz', '1 d', '66bd37b', [['origin/feat/branches', 0, 'remote']]],
+  [0, [], true, true, 2, 'Add working changes, staging and commit', 'Ana Ruiz', '2 d', 'a5c7980', [['main', 0, 'local+']]],
+  [0, [], true, true, null, 'Show commit details beside the graph', 'Ana Ruiz', '3 d', '684f882', []],
+  [0, [], true, true, null, 'Draw lanes for merges and branch points', 'Bo Lindqvist', '3 d', '1efb380', []],
+  [0, [], true, true, null, 'Virtualize the commit list', 'Bo Lindqvist', '3 d', 'b0f688b', []],
+  [0, [], true, true, null, 'Read commit history with gitoxide', 'Ana Ruiz', '4 d', 'a095c38', []],
+  [0, [], true, true, null, 'Remember recently opened repositories', 'Bo Lindqvist', '4 d', '5e36570', []],
+  [0, [], true, true, null, 'Load large repositories in the background', 'Ana Ruiz', '5 d', '17cf5af', []],
+  [0, [], true, true, null, 'Add the sidebar with branches and tags', 'Ana Ruiz', '5 d', '70069b1', []],
+  [0, [], true, true, null, 'Add a filter box to the sidebar', 'Bo Lindqvist', '5 d', 'c1ca119', []],
+  [0, [], true, true, null, 'Open a repository from the command line', 'Ana Ruiz', '6 d', '3cbe0bd', []],
+  [0, [], true, true, null, 'Pick lane colors that read on dark backgrounds', 'Bo Lindqvist', '6 d', '1d082ea', []],
+  [0, [], true, true, null, 'Set up CI for macOS, Windows and Linux', 'Ana Ruiz', '1 w', 'ae303be', []],
+  [0, [], true, true, null, 'Scaffold the Tauri 2 app', 'Ana Ruiz', '1 w', '9bb9f54', []],
+  [0, [], true, true, null, 'Add a README with build steps', 'Bo Lindqvist', '1 w', '2e97a56', []],
+  [0, [], true, true, null, 'Choose MIT for the license', 'Ana Ruiz', '1 w', '0c4d8e1', []],
+  [0, [], true, true, null, 'Pin the Rust toolchain', 'Bo Lindqvist', '1 w', '8f2a6b0', []],
+  [0, [], true, true, null, 'Add the app icon', 'Ana Ruiz', '1 w', 'd71e3c4', []],
+  [0, [], true, true, null, 'Set up Vite with React and TypeScript', 'Ana Ruiz', '1 w', '41b9a7f', []],
+  [0, [], true, true, null, 'Add rustfmt and clippy settings', 'Bo Lindqvist', '1 w', 'e05f9d2', []],
+  [0, [], true, false, null, 'Initial commit', 'Ana Ruiz', '1 w', '4ed4fe7', [['v0.0.1', 0, 'tag']]]
+];
+
+const SECTIONS = [
+  { title: 'Local', items: [['feat/branches', 0, '↑2', true], ['fix/crlf', 1, ''], ['main', 0, ''], ['spike/canvas-graph', 2, '']] },
+  { title: 'Remote · origin', items: [['feat/branches', 0, ''], ['fix/crlf', 1, ''], ['main', 0, '']] },
+  { title: 'Tags', items: [['v0.0.1', 0, '']] },
+  { title: 'Stashes', items: [['Try a denser toolbar', null, 'main']] }
+];
+
+const UNSTAGED = [['M', 'Toolbar.tsx', 'src/components'], ['M', 'App.css', 'src'], ['A', 'pullModes.ts', 'src/lib']];
+const STAGED = [['M', 'remote.rs', 'src-tauri/src/git'], ['M', 'status.rs', 'src-tauri/src/git']];
+
+class Component extends DCLogic {
+  renderVals() {
+    const t = LOOKS[this.props.look] || LOOKS.ember;
+    const h = t.rowH, half = h / 2;
+    const X = (l) => 12 + l * t.gap;
+    const lane = (l) => t.lanes[l];
+    const line = (l, top, height) => ({ style: `position:absolute;left:${X(l) - 1}px;top:${top}px;width:2px;height:${height}px;background:${lane(l)}` });
+    const ellipsis = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+
+    const badge = (label, l, kind) => {
+      const c = lane(l);
+      const head = kind === 'head';
+      let look;
+      if (t.badge === 'solid') look = `background:${c};color:${t.on};font-weight:600`;
+      else if (t.badge === 'outline') look = `background:${t.bg};color:${t.text};box-shadow:inset 0 0 0 1px ${c}`;
+      else if (t.badge === 'bracket') look = `background:transparent;color:${c};padding:0`;
+      else look = `background:${c}2e;color:${t.text}`;
+      if (head && t.badge !== 'bracket') look += `;box-shadow:inset 0 0 0 1.5px ${c}`;
+      const text = t.badge === 'bracket' ? `[${label}]` : label;
+      return {
+        label: text, head, tag: kind === 'tag', remote: kind.endsWith('+'),
+        style: `display:inline-flex;align-items:center;gap:4px;max-width:100%;height:${Math.min(20, h - 8)}px;padding:0 7px;border-radius:${t.pill}px;font-size:${t.fs - 1}px;${head ? 'font-weight:700;' : ''}${look}`
+      };
+    };
+
+    const rows = ROWS.map((r, i) => {
+      const [dl, pass, up, down, curve, msg, author, when, sha, refs] = r;
+      const wip = i === 0;
+      const segs = pass.map((l) => line(l, 0, h));
+      if (up) segs.push(line(dl, 0, half));
+      if (down) segs.push(line(dl, half, half));
+      if (curve !== null) segs.push({ style: `position:absolute;left:${X(dl)}px;top:0;width:${X(curve) - X(dl) + 1}px;height:${half + 1}px;box-sizing:border-box;border-right:2px solid ${lane(curve)};border-bottom:2px solid ${lane(curve)};border-bottom-right-radius:${Math.min(10, half)}px` });
+      const d = 10;
+      const ring = i === 1 ? `,0 0 0 3.5px ${t.text}` : '';
+      const dotStyle = wip
+        ? `position:absolute;left:${X(dl) - 6}px;top:${half - 6}px;width:12px;height:12px;box-sizing:border-box;border-radius:${t.dot};border:2px dashed ${t.muted};background:${t.bg}`
+        : `position:absolute;left:${X(dl) - d / 2}px;top:${half - d / 2}px;width:${d}px;height:${d}px;border-radius:${t.dot};background:${lane(dl)};box-shadow:0 0 0 2px ${t.bg}${ring}`;
+      const initials = author.split(' ').map((w) => w[0]).join('');
+      return {
+        wip, msg, author, when, sha, initials, segs, dotStyle,
+        refs: refs.map(([label, l, kind]) => badge(label, l, kind)),
+        rowStyle: `display:flex;align-items:center;gap:10px;height:${h}px;padding:0 12px;border-bottom:1px solid ${t.border}66;${wip || i === 1 ? '' : ''}${wip ? `background:${t.sel}` : ''}`,
+        msgStyle: `flex:1 1 auto;min-width:0;${ellipsis};${wip ? `color:${t.muted};font-style:italic` : i === 1 ? 'font-weight:600' : ''}`,
+        avatar: author ? `display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:${t.dot};background:${lane(author.startsWith('Bo') ? 1 : 0)}33;color:${t.text};font-size:9px;font-weight:700;flex:0 0 auto` : 'display:none'
+      };
+    });
+
+    const sections = SECTIONS.map((sec) => ({
+      title: sec.title, count: sec.items.length,
+      items: sec.items.map(([label, l, meta, current]) => ({
+        label, meta,
+        style: `display:flex;align-items:center;gap:8px;width:100%;height:${Math.max(26, h - 2)}px;padding:0 10px;border:0;border-radius:${Math.min(t.r, 8)}px;font:inherit;font-size:${t.fs}px;cursor:pointer;${current ? `background:${t.sel};color:${t.text};font-weight:600` : `background:transparent;color:${t.text}`}`,
+        dotStyle: l === null ? `width:8px;height:8px;flex:0 0 auto;border-radius:2px;box-shadow:inset 0 0 0 1.5px ${t.muted}` : `width:8px;height:8px;flex:0 0 auto;border-radius:${t.dot};background:${lane(l)}`
+      }))
+    }));
+
+    const st = (code) => `display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:0 0 auto;border-radius:${Math.min(t.r, 4)}px;font-family:${t.mono};font-size:11px;font-weight:700;color:${code === 'A' ? t.add : code === 'D' ? t.del : t.mod};background:${code === 'A' ? t.add : code === 'D' ? t.del : t.mod}22`;
+    const files = (list) => list.map(([c, name, dir]) => ({ st: c, name, dir, badge: st(c) }));
+
+    const field = `width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid ${t.border};border-radius:${Math.min(t.r, 8)}px;background:${t.bg};color:${t.text};font:inherit;font-size:${t.fs}px`;
+    const s = {
+      root: `width:100%;height:800px;display:flex;flex-direction:column;overflow:hidden;background:${t.bg};color:${t.text};font-family:${t.font};font-size:${t.fs}px;line-height:1.35`,
+      bar: `display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:${t.stacked ? 60 : 52}px;padding:6px 14px;box-sizing:border-box;background:${t.bar};border-bottom:1px solid ${t.border}`,
+      wordmark: `font-weight:700;font-size:15px;letter-spacing:${t.badge === 'bracket' ? '0' : '-0.01em'};color:${t.accent}`,
+      picker: `display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid ${t.border};border-radius:${Math.min(t.r, 8)}px;background:${t.bg};color:${t.text};font:inherit;font-weight:600;cursor:pointer`,
+      pickerLabel: `color:${t.muted};font-weight:400;font-size:${t.fs - 1}px`,
+      tool: `display:flex;flex-direction:${t.stacked ? 'column' : 'row'};align-items:center;gap:${t.stacked ? 2 : 6}px;min-width:${t.stacked ? 52 : 0}px;height:${t.stacked ? 48 : 34}px;justify-content:center;padding:0 10px;border:0;border-radius:${Math.min(t.r, 8)}px;background:transparent;color:${t.text};font:inherit;font-size:${t.stacked ? t.fs - 1 : t.fs}px;cursor:pointer;position:relative`,
+      count: `display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:${t.pill}px;background:${t.fill};color:${t.on};font-size:10px;font-weight:700;${t.stacked ? 'position:absolute;top:2px;right:2px' : ''}`,
+      divider: `width:1px;height:24px;margin:0 6px;background:${t.border}`,
+      search: `display:flex;align-items:center;gap:6px;width:180px;height:32px;padding:0 10px;box-sizing:border-box;border:1px solid ${t.border};border-radius:${t.pill === 999 ? 999 : Math.min(t.r, 8)}px;background:${t.bg};color:${t.muted}`,
+      searchInput: `flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:${t.text};font:inherit`,
+      sidebar: `flex:0 0 220px;display:flex;flex-direction:column;gap:16px;padding:12px 8px;box-sizing:border-box;background:${t.panel};border-right:1px solid ${t.border};overflow:hidden`,
+      sectionHead: `display:flex;justify-content:space-between;padding:0 10px 4px;color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase`,
+      meta: `color:${t.muted};font-size:${t.fs - 1}px;flex:0 0 auto`,
+      center: `flex:999 1 560px;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:${t.bg}`,
+      colHead: `display:flex;align-items:center;gap:10px;height:30px;flex:0 0 auto;padding:0 12px;border-bottom:1px solid ${t.border};color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase`,
+      cRefs: `flex:0 0 150px;display:flex;gap:4px;overflow:hidden`,
+      cGraph: `flex:0 0 64px`,
+      graphCell: `flex:0 0 64px;position:relative;align-self:stretch`,
+      cAuthor: `flex:0 0 104px;display:flex;align-items:center;gap:6px;color:${t.muted};${ellipsis}`,
+      cWhen: `flex:0 0 44px;color:${t.muted};text-align:right`,
+      cSha: `flex:0 0 64px;color:${t.muted};font-family:${t.mono};font-size:${t.fs - 1}px`,
+      wipChips: `display:flex;gap:4px;flex:0 0 auto`,
+      chipAdd: `padding:1px 6px;border-radius:${t.pill}px;background:${t.add}22;color:${t.add};font-size:11px;font-weight:700`,
+      chipMod: `padding:1px 6px;border-radius:${t.pill}px;background:${t.mod}22;color:${t.mod};font-size:11px;font-weight:700`,
+      right: `flex:1 0 300px;max-width:320px;display:flex;flex-direction:column;gap:16px;padding:16px;box-sizing:border-box;background:${t.panel};border-left:1px solid ${t.border};overflow:hidden`,
+      h2: `margin:0;font-size:15px;font-weight:700`,
+      groupHead: `display:flex;align-items:center;justify-content:space-between;color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase`,
+      linkBtn: `border:0;background:transparent;padding:4px 0;color:${t.accent};font:inherit;font-size:12px;font-weight:600;text-transform:none;letter-spacing:0;cursor:pointer`,
+      file: `display:flex;align-items:center;gap:8px;height:28px;padding:0 6px;border-radius:${Math.min(t.r, 6)}px;background:${t.bg}`,
+      fileName: `font-weight:600;flex:0 0 auto`,
+      fileDir: `color:${t.muted};font-size:${t.fs - 1}px;min-width:0;${ellipsis}`,
+      fieldLabel: `color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase`,
+      input: field,
+      textarea: `${field};resize:none`,
+      checkbox: `width:16px;height:16px;margin:0;accent-color:${t.fill}`,
+      primary: `height:40px;border:0;border-radius:${t.pill === 999 ? 999 : Math.min(t.r, 8)}px;background:${t.fill};color:${t.on};font:inherit;font-weight:700;cursor:pointer`,
+      status: `display:flex;align-items:center;gap:18px;height:26px;flex:0 0 auto;padding:0 14px;background:${t.bar};border-top:1px solid ${t.border};color:${t.muted};font-size:11px`,
+      statusDot: `width:7px;height:7px;border-radius:${t.dot};background:${t.add}`
+    };
+
+    return { t, s, rows, sections, unstaged: files(UNSTAGED), staged: files(STAGED) };
+  }
+}
+</script>
+</body>
+</html>

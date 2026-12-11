@@ -1,0 +1,20 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-11T04:02:32Z" },
+  "title": "NachoGit main window",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 800, "title": "1 · Ember (today's look, refined)", "expand": "fill" },
+    "Daylight.dc.html": { "x": 1360, "y": 0, "w": 1280, "h": 800, "title": "2 · Daylight (light, warm)", "expand": "fill" },
+    "Midnight.dc.html": { "x": 2720, "y": 0, "w": 1280, "h": 800, "title": "3 · Midnight (navy, soft pills)", "expand": "fill" },
+    "Terminal.dc.html": { "x": 0, "y": 920, "w": 1280, "h": 800, "title": "4 · Terminal (mono, dense)", "expand": "fill" },
+    "Salsa.dc.html": { "x": 1360, "y": 920, "w": 1280, "h": 800, "title": "5 · Salsa (bold, warm)", "expand": "fill" },
+    "Paper.dc.html": { "x": 2720, "y": 920, "w": 1280, "h": 800, "title": "6 · Paper (minimal, airy)", "expand": "fill" }
+  },
+  "order": ["Main.dc.html", "Daylight.dc.html", "Midnight.dc.html", "Terminal.dc.html", "Salsa.dc.html", "Paper.dc.html"],
+  "notes": {
+    "heading": { "x": 0, "y": -300, "text": "NachoGit main window: six directions", "kind": "title1", "maxW": 4000 }
+  },
+  "designSystems": []
+}
