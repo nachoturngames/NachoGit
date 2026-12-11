@@ -1376,6 +1376,8 @@ button.danger {
   position: fixed;
   z-index: 30;
   min-width: 200px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 6px;
