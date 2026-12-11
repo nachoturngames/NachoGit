@@ -102,15 +102,12 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
                  Run `git submodule update -- {path}` to go back to its recorded commit"
             );
         }
-        for path in &restore {
-            if let Some(blocker) = obstruction(dir, path) {
-                bail!(
-                    "{path} can't be put back because {blocker} is in its place, and git would \
-                     delete what's there; move or delete {blocker} first"
-                );
-            }
-        }
+        // Checked for all first, so a refusal leaves nothing half done, then
+        // again just before each batch, since `git restore` replaces whatever
+        // is in the way and something may have appeared meanwhile.
+        refuse_obstructions(dir, &restore)?;
         for batch in cli::path_batches(&restore) {
+            refuse_obstructions(dir, batch)?;
             let mut args = vec!["restore", "--worktree", "--"];
             args.extend(batch);
             cli::write(dir, &args, None)?;
@@ -118,10 +115,17 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
     }
 
     if !remove.is_empty() {
-        for batch in cli::path_batches(&remove) {
-            let mut args = vec!["clean", "-f", "-q", "--"];
-            args.extend(batch);
-            cli::write(dir, &args, None)?;
+        // Deleted one file at a time rather than with `git clean`, which
+        // skips files ignored by a `.gitignore` just put back above, and
+        // empties a folder that has taken a selected file's place.
+        let tracked = tracked_paths(dir)?;
+        if let Some(path) = remove.iter().find(|p| tracked.contains(**p)) {
+            bail!(
+                "{path} was added to Git meanwhile, so NachoGit didn't delete it; refresh and try again"
+            );
+        }
+        for path in &remove {
+            delete_untracked(dir, path)?;
         }
         // Folders left empty were only there for the deleted files.
         for path in remove {
@@ -134,6 +138,47 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn refuse_obstructions(dir: &Path, paths: &[&str]) -> Result<()> {
+    for path in paths {
+        if let Some(blocker) = obstruction(dir, path) {
+            bail!(
+                "{path} can't be put back because {blocker} is in its place, and git would \
+                 delete what's there; move or delete {blocker} first"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Every path in the index. Read whole, for the same reason as `gitlinks`.
+fn tracked_paths(dir: &Path) -> Result<std::collections::HashSet<String>> {
+    let out = cli::read(dir, &["ls-files", "-z"])?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Deletes one untracked file, or the link if it's a symlink. Never a
+/// folder: if one has taken the file's place, it's left alone.
+fn delete_untracked(dir: &Path, path: &str) -> Result<()> {
+    let full = dir.join(path);
+    match std::fs::symlink_metadata(&full) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if meta.is_dir() => {
+            bail!("{path} is now a folder, so NachoGit didn't delete it; refresh and try again")
+        }
+        _ => {}
+    }
+    // Removing a file can't remove a folder, even one that appeared since.
+    match std::fs::remove_file(&full) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => bail!("couldn't delete {path}: {e}"),
+    }
 }
 
 /// Paths of the submodules (gitlinks) in the index. Reads the whole index
@@ -575,6 +620,40 @@ mod tests {
         assert_eq!(s.staged.len(), 1);
         let left: Vec<_> = s.unstaged.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(left, ["new/keep.txt"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file the restored `.gitignore` ignores is still deleted when picked.
+    #[test]
+    fn discard_deletes_files_a_restored_gitignore_ignores() {
+        let dir = temp_repo("discard-gitignore");
+        fs::write(dir.join(".gitignore"), "scratch.txt\n").unwrap();
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        stage_all(&dir).unwrap();
+        commit(&dir, "base", false, None).unwrap();
+        fs::write(dir.join(".gitignore"), "").unwrap();
+        fs::write(dir.join("scratch.txt"), "x\n").unwrap();
+
+        discard_paths(&dir, &[".gitignore".into(), "scratch.txt".into()]).unwrap();
+        assert!(!dir.join("scratch.txt").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join(".gitignore")).unwrap(),
+            "scratch.txt\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A folder that took a picked file's place is never emptied.
+    #[test]
+    fn deleting_an_untracked_file_leaves_a_folder_in_its_place() {
+        let dir = temp_repo("discard-folder-swap");
+        fs::create_dir_all(dir.join("new.txt")).unwrap();
+        fs::write(dir.join("new.txt/keep.txt"), "keep\n").unwrap();
+        let err = delete_untracked(&dir, "new.txt").unwrap_err().to_string();
+        assert!(err.contains("now a folder"), "{err}");
+        assert!(dir.join("new.txt/keep.txt").exists());
+        // Already gone is fine.
+        delete_untracked(&dir, "missing.txt").unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 
