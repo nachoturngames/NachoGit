@@ -1097,6 +1097,10 @@ code,
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
 }
 
+.dialog:focus {
+  outline: none;
+}
+
 .dialog h2 {
   margin: 0;
   font-size: 15px;

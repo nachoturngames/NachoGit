@@ -71,8 +71,16 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
     }
   }, []);
 
+  // While busy every control is disabled, so the dialog itself holds focus;
+  // when the work ends with an error, focus goes back to a control.
+  useEffect(() => {
+    if (busy || document.activeElement !== formRef.current) return;
+    (inputRef.current ?? confirmRef.current)?.focus();
+  }, [busy]);
+
   async function confirm() {
     if (busy || (spec.input && value.trim() === "")) return;
+    formRef.current?.focus();
     setBusy(true);
     setError(null);
     try {
@@ -100,6 +108,8 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
         role="dialog"
         aria-modal="true"
         aria-label={spec.title}
+        aria-busy={busy}
+        tabIndex={-1}
         onSubmit={(e) => {
           e.preventDefault();
           void confirm();
@@ -148,13 +158,20 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
   );
 }
 
-/** Keeps Tab and Shift+Tab cycling through the dialog's own controls. */
+/**
+ * Keeps Tab and Shift+Tab cycling through the dialog's own controls. With
+ * none enabled, as while it's busy, focus stays on the dialog itself.
+ */
 function trapTab(e: KeyboardEvent, root: HTMLElement | null) {
   if (!root) return;
   const items = [...root.querySelectorAll<HTMLElement>("input, button, textarea, select, [tabindex]")].filter(
     (el) => !el.hasAttribute("disabled") && el.tabIndex >= 0,
   );
-  if (items.length === 0) return;
+  if (items.length === 0) {
+    e.preventDefault();
+    root.focus();
+    return;
+  }
   const first = items[0];
   const last = items[items.length - 1];
   const inside = root.contains(document.activeElement);
