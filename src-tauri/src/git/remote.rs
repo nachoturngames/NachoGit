@@ -89,15 +89,23 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     if force {
         args.push("--force-with-lease".to_owned());
     }
+    // A first push through push mappings tracks the first branch they send
+    // it to, in config order; a push to tags only, or to names git resolves
+    // itself, sets no upstream.
+    let mut track = None;
     let dests = match (mapped, &upstream) {
-        (Some(dests), _) => dests,
+        (Some(dests), None) => {
+            track = dests.iter().find(|d| d.starts_with("refs/heads/")).cloned();
+            dests
+        }
+        (Some(dests), Some(_)) => dests,
         (None, Some(upstream)) => vec![push_destination(dir, &branch, &remote, upstream)?],
         (None, None) => {
             args.push("--set-upstream".to_owned());
             vec![format!("refs/heads/{branch}")]
         }
     };
-    args.push(remote);
+    args.push(remote.clone());
     args.extend(
         dests
             .iter()
@@ -105,6 +113,18 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     );
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     cli::write(dir, &args, None)?;
+    if let Some(merge) = track {
+        cli::write(
+            dir,
+            &["config", &format!("branch.{branch}.remote"), &remote],
+            None,
+        )?;
+        cli::write(
+            dir,
+            &["config", &format!("branch.{branch}.merge"), &merge],
+            None,
+        )?;
+    }
     Ok(())
 }
 
@@ -147,9 +167,16 @@ fn mapped_destinations(dir: &Path, remote: &str, branch: &str) -> Result<Option<
     Ok(Some(dests))
 }
 
-/// Whether `remote` has the ref `full`, asked of the remote itself.
+/// Whether the place `remote` pushes to has the ref `full`. Asks its push
+/// URL, which can differ from the one it fetches from (`remote.<name>.pushurl`).
 fn remote_has(dir: &Path, remote: &str, full: &str) -> Result<bool> {
-    let out = cli::read(dir, &["ls-remote", "--", remote, full])?;
+    let out = cli::read(dir, &["remote", "get-url", "--push", "--", remote])?;
+    let url = String::from_utf8_lossy(&out)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let out = cli::read(dir, &["ls-remote", "--", &url, full])?;
     Ok(!out.is_empty())
 }
 
@@ -537,6 +564,44 @@ mod tests {
         git(&s.ana, &["switch", "-q", "-c", "local-only"]);
         assert!(push(&s.ana, false, None).is_err());
         assert!(git(&s.server, &["branch", "--list", "local-only"]).is_empty());
+    }
+
+    #[test]
+    fn a_mapped_first_push_tracks_the_branch_it_went_to() {
+        let s = Setup::new("map-track");
+        git(
+            &s.ana,
+            &["config", "remote.origin.push", "refs/heads/*:refs/heads/*"],
+        );
+        git(&s.ana, &["switch", "-q", "-c", "topic"]);
+        commit(&s.ana, "t.txt", "1\n", "topic", 2_000);
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "topic"), head(&s.ana, "HEAD"));
+        assert_eq!(
+            status::read(&s.ana).unwrap().upstream.as_deref(),
+            Some("origin/topic")
+        );
+    }
+
+    #[test]
+    fn a_matching_mapping_asks_the_push_url() {
+        let s = Setup::new("pushurl");
+        let push_server = bare_remote("pushurl-push");
+        git(
+            &s.ana,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                push_server.to_str().unwrap(),
+            ],
+        );
+        git(&s.ana, &["config", "remote.origin.push", ":"]);
+        // main is on the fetch server but not the push server: nothing to push.
+        assert!(push(&s.ana, false, None).is_err());
+        assert!(git(&push_server, &["branch", "--list", "main"]).is_empty());
+        let _ = fs::remove_dir_all(&push_server);
     }
 
     #[test]

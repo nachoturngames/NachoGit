@@ -181,6 +181,22 @@ pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
                     &["config", &format!("branch.{branch}.merge"), &merge],
                     None,
                 )?;
+                // --no-track skips branch.autoSetupRebase too; apply it as
+                // --track would for a remote branch.
+                let out = cli::run(
+                    dir,
+                    Access::Read,
+                    &["config", "--get", "branch.autoSetupRebase"],
+                    None,
+                    &[1],
+                )?;
+                if matches!(String::from_utf8_lossy(&out).trim(), "always" | "remote") {
+                    cli::write(
+                        dir,
+                        &["config", &format!("branch.{branch}.rebase"), "true"],
+                        None,
+                    )?;
+                }
             }
         }
         CheckoutTarget::Detached { target } => {
@@ -437,6 +453,20 @@ mod tests {
         assert_eq!(current(&bo), "b");
         assert_eq!(git(&bo, &["config", "branch.b.remote"]), "overlap");
         assert_eq!(git(&bo, &["config", "branch.b.merge"]), "refs/heads/b");
+
+        // branch.autoSetupRebase still applies.
+        git(&bo, &["config", "branch.autoSetupRebase", "remote"]);
+        git(&ana, &["switch", "-q", "-c", "rebased", "main"]);
+        git(&ana, &["push", "-q", "origin", "rebased"]);
+        git(&bo, &["fetch", "-q", "origin"]);
+        checkout(
+            &bo,
+            &CheckoutTarget::Remote {
+                name: "origin/rebased".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(git(&bo, &["config", "branch.rebased.rebase"]), "true");
 
         for dir in [server, ana, bo] {
             let _ = fs::remove_dir_all(dir);

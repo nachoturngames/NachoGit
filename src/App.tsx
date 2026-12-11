@@ -602,6 +602,8 @@ function App() {
                 target={diffTarget}
                 onClose={() => setDiffTarget(null)}
                 onChanged={refreshStatus}
+                gitBusy={busy !== null}
+                withLock={withLock}
               />
             ) : repo.commits.length === 0 && !dirty ? (
               <p className="empty muted">This repository has no commits yet.</p>

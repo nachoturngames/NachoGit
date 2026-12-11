@@ -8,13 +8,17 @@ interface Props {
   target: DiffTarget;
   onClose: () => void;
   /** Called after anything is staged or unstaged, so status can refresh. */
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
+  /** Another git operation is running; staging buttons are disabled. */
+  gitBusy: boolean;
+  /** Runs a change under the app's git operation lock, held through the refresh after it. */
+  withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
 }
 
 /** Selected line indices per hunk id. */
 type Selection = Map<string, Set<number>>;
 
-export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
+export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLock }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,11 +74,16 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
   async function run(action: () => Promise<void>) {
     setBusy(true);
     try {
-      await action();
-      onChanged();
-      await reload();
-    } catch (e) {
-      setError(String(e));
+      const problem = await withLock("Updating changes…", async () => {
+        try {
+          await action();
+        } catch (e) {
+          return String(e);
+        }
+        await onChanged();
+        await reload();
+      });
+      if (problem) setError(problem);
     } finally {
       setBusy(false);
     }
@@ -131,7 +140,7 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
           <span className="muted">{sourceLabel}</span>
         </div>
         {working && (
-          <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy}>
+          <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy || gitBusy}>
             {verb} file
           </button>
         )}
@@ -174,7 +183,7 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
                   <button
                     className={staging ? "stage-btn" : "unstage-btn"}
                     onClick={() => applyHunk(hunk)}
-                    disabled={busy}
+                    disabled={busy || gitBusy}
                   >
                     {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
                   </button>
