@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { applyHunks, commitFileDiff, stageFiles, unstageFiles, workingFileDiff } from "../api";
+import {
+  applyHunks,
+  commitFileDiff,
+  discardFiles,
+  discardHunks,
+  stageFiles,
+  unstageFiles,
+  workingFileDiff,
+} from "../api";
+import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
 import type { DiffTarget, FileDiff, Hunk, HunkPick } from "../types";
+import type { DialogSpec } from "./Dialog";
 
 interface Props {
   repoPath: string;
@@ -13,12 +23,14 @@ interface Props {
   gitBusy: boolean;
   /** Runs a change under the app's git operation lock, held through the refresh after it. */
   withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
+  /** Opens a confirmation dialog. */
+  onConfirm: (spec: DialogSpec) => void;
 }
 
 /** Selected line indices per hunk id. */
 type Selection = Map<string, Set<number>>;
 
-export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLock }: Props) {
+export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLock, onConfirm }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,6 +114,46 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
     void run(() => (staging ? stageFiles(repoPath, files) : unstageFiles(repoPath, files)));
   }
 
+  /** Asks, then throws away the whole file's unstaged changes, or with `hunk` just its picked lines. */
+  function confirmDiscard(hunk?: Hunk) {
+    if (!working) return;
+    const file = working.file;
+    let picks: HunkPick[] | null = null;
+    let prompt = discardPrompt([
+      { path: file, oldPath: null, status: working.source === "untracked" ? "untracked" : "modified" },
+    ]);
+    if (hunk) {
+      const picked = selection.get(hunk.id);
+      const count = picked?.size ?? 0;
+      picks = [{ id: hunk.id, lines: count > 0 ? [...(picked ?? [])] : null }];
+      prompt = {
+        title: count > 0 ? `Discard ${count} line${count === 1 ? "" : "s"}?` : "Discard this hunk?",
+        message: `${count > 0 ? "The picked lines" : "This hunk"} will go back to how ${file} is staged. This can't be undone.`,
+        confirmLabel: "Discard",
+      };
+    }
+    onConfirm({
+      ...prompt,
+      danger: true,
+      onConfirm: () =>
+        withLock("Discarding changes…", async () => {
+          try {
+            if (picks) await discardHunks(repoPath, file, picks);
+            else await discardFiles(repoPath, [file]);
+          } catch (e) {
+            // Git may have changed the file before it failed.
+            await onChanged();
+            await reload();
+            return String(e);
+          }
+          await onChanged();
+          // A deleted file has no diff left to show.
+          if (picks) await reload();
+          else onClose();
+        }),
+    });
+  }
+
   function toggleLine(hunk: Hunk, line: number, shift: boolean) {
     if (!canPickLines || hunk.lines[line].kind === "context") return;
     const next = new Map(selection);
@@ -139,6 +191,11 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
           </span>
           <span className="muted">{sourceLabel}</span>
         </div>
+        {staging && (
+          <button className="discard-btn" onClick={() => confirmDiscard()} disabled={busy || gitBusy}>
+            {working?.source === "untracked" ? "Delete file" : "Discard file"}
+          </button>
+        )}
         {working && (
           <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy || gitBusy}>
             {verb} file
@@ -180,13 +237,20 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
               <div className="hunk-header">
                 <code>{hunk.header}</code>
                 {canPickLines && (
-                  <button
-                    className={staging ? "stage-btn" : "unstage-btn"}
-                    onClick={() => applyHunk(hunk)}
-                    disabled={busy || gitBusy}
-                  >
-                    {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
-                  </button>
+                  <span className="hunk-actions">
+                    {staging && (
+                      <button className="discard-btn" onClick={() => confirmDiscard(hunk)} disabled={busy || gitBusy}>
+                        {count > 0 ? `Discard ${count} line${count === 1 ? "" : "s"}` : "Discard hunk"}
+                      </button>
+                    )}
+                    <button
+                      className={staging ? "stage-btn" : "unstage-btn"}
+                      onClick={() => applyHunk(hunk)}
+                      disabled={busy || gitBusy}
+                    >
+                      {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
+                    </button>
+                  </span>
                 )}
               </div>
               <table className="hunk-lines">

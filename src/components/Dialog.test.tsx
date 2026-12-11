@@ -178,4 +178,16 @@ describe("Dialog", () => {
     await act(async () => work.resolve("nope"));
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
+
+  it("requires the text field unless it's optional", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const { unmount } = render(<Dialog spec={spec({ input: { value: "" }, onConfirm })} onClose={() => {}} />);
+    expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
+    unmount();
+
+    render(<Dialog spec={spec({ input: { value: "", optional: true }, onConfirm })} onClose={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    expect(onConfirm).toHaveBeenCalledWith("", false);
+  });
 });

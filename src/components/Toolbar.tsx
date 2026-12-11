@@ -1,4 +1,5 @@
-import type { PullMode, RepoSnapshot, WorkingStatus } from "../types";
+import { changeCount } from "../lib/status";
+import type { PullMode, RepoSnapshot, StashInfo, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
 
@@ -37,6 +38,9 @@ interface Props {
   onFetch: () => void;
   onPush: () => void;
   onBranch: () => void;
+  /** Asks for a message and stashes the working changes. */
+  onStash: () => void;
+  onApplyStash: (stash: StashInfo, pop: boolean) => void;
   onMenu: (menu: MenuSpec) => void;
 }
 
@@ -56,6 +60,12 @@ export function Toolbar(props: Props) {
     : !upstream
       ? `${branch} has no upstream branch to pull from`
       : `${PULL_MODES.find((m) => m.mode === props.pullMode)?.label} from ${upstream}`;
+  const canStash = idle && changeCount(status) > 0 && repo?.headId != null;
+  const stashTitle = !repo?.headId
+    ? "Make a first commit before stashing"
+    : changeCount(status) === 0
+      ? "No changes to stash"
+      : "Stash all changes";
   const pushTitle = !branch
     ? "Check out a branch to push"
     : upstream
@@ -79,6 +89,26 @@ export function Toolbar(props: Props) {
           props.onPull(mode);
         },
       })),
+    ]);
+  }
+
+  function openStashMenu(e: React.MouseEvent) {
+    const latest = repo?.stashes[0];
+    menuBelow(e, [
+      { label: "Stash changes…", disabled: !canStash, onSelect: props.onStash },
+      "separator",
+      {
+        label: "Pop latest stash",
+        disabled: !latest,
+        title: latest?.message,
+        onSelect: () => latest && props.onApplyStash(latest, true),
+      },
+      {
+        label: "Apply latest stash",
+        disabled: !latest,
+        title: latest?.message,
+        onSelect: () => latest && props.onApplyStash(latest, false),
+      },
     ]);
   }
 
@@ -187,10 +217,21 @@ export function Toolbar(props: Props) {
           <Icon name="branch" />
           <span>Branch</span>
         </button>
-        <button className="tool" disabled title="Coming soon">
-          <Icon name="stash" />
-          <span>Stash</span>
-        </button>
+        <span className="split">
+          <button className="tool" onClick={props.onStash} disabled={!canStash} title={stashTitle}>
+            <Icon name="stash" />
+            <span>Stash</span>
+          </button>
+          <button
+            className="tool caret"
+            onClick={openStashMenu}
+            disabled={!idle}
+            aria-label="Stash, or bring a stash back"
+            title="Stash, or bring a stash back"
+          >
+            <Icon name="chevron" size={12} strokeWidth={2} />
+          </button>
+        </span>
         <span className="divider" />
         <button
           className="tool icon-only"

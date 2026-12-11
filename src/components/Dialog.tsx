@@ -4,8 +4,8 @@ export interface DialogSpec {
   title: string;
   /** Text under the title. */
   message?: React.ReactNode;
-  /** Shows a text field, prefilled with this value. */
-  input?: { value: string; placeholder?: string };
+  /** Shows a text field, prefilled with this value. It must be filled in unless `optional`. */
+  input?: { value: string; placeholder?: string; optional?: boolean };
   /** Shows a checkbox. */
   checkbox?: { label: string; checked: boolean };
   confirmLabel: string;
@@ -78,8 +78,10 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
     (inputRef.current ?? confirmRef.current)?.focus();
   }, [busy]);
 
+  const needsValue = spec.input !== undefined && !spec.input.optional && value.trim() === "";
+
   async function confirm() {
-    if (busy || (spec.input && value.trim() === "")) return;
+    if (busy || needsValue) return;
     formRef.current?.focus();
     setBusy(true);
     setError(null);
@@ -148,7 +150,7 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
             ref={confirmRef}
             type="submit"
             className={spec.danger ? "danger" : "primary"}
-            disabled={busy || (spec.input !== undefined && value.trim() === "")}
+            disabled={busy || needsValue}
           >
             {busy ? "Working…" : spec.confirmLabel}
           </button>

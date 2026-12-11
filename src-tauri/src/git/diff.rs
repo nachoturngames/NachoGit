@@ -466,7 +466,7 @@ pub fn build_patch(diff: &FileDiff, picks: &[HunkPick], reverse: bool) -> Result
     }
 
     if out.is_empty() {
-        bail!("nothing selected to stage");
+        bail!("nothing is selected");
     }
     // Patches carry content only. Leaving out the mode lines keeps the
     // index's current mode, so a picked line doesn't also stage (or unstage)
@@ -498,6 +498,31 @@ pub fn apply_picks(dir: &Path, path: &str, from: DiffSource, picks: &[HunkPick])
     }
     args.push("-");
     cli::write(dir, &args, Some(patch.as_bytes()))?;
+    Ok(())
+}
+
+/// Throws away the picked hunks and lines of one file's unstaged changes,
+/// putting those lines in the working tree back as they are in the index.
+pub fn discard_picks(dir: &Path, path: &str, picks: &[HunkPick]) -> Result<()> {
+    super::index::refuse_lossy_name(path)?;
+    let diff = working_file(dir, path, None, DiffSource::Unstaged)?;
+    if !diff.line_ops {
+        bail!("{path} can only be discarded as a whole file");
+    }
+    // The patch is built against the working tree, the side it is reversed on:
+    // the same shape as unstaging from the index.
+    let patch = build_patch(&diff, picks, true)?;
+    cli::write(
+        dir,
+        &[
+            "apply",
+            "--recount",
+            "--whitespace=nowarn",
+            "--reverse",
+            "-",
+        ],
+        Some(patch.as_bytes()),
+    )?;
     Ok(())
 }
 

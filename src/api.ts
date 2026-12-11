@@ -69,6 +69,31 @@ export function applyHunks(path: string, file: string, from: DiffSource, picks: 
   return invoke("apply_hunks", { path, file, from, picks });
 }
 
+/** Throws away unstaged changes to whole files. Untracked files are deleted; staged changes stay. */
+export function discardFiles(path: string, files: string[]): Promise<void> {
+  return invoke("discard_files", { path, files });
+}
+
+/** Throws away picked hunks or lines of a file's unstaged changes. */
+export function discardHunks(path: string, file: string, picks: HunkPick[]): Promise<void> {
+  return invoke("discard_hunks", { path, file, picks });
+}
+
+/** Stashes all changes, and untracked files if asked. An empty message lets git write one. */
+export function stashPush(path: string, message: string, includeUntracked: boolean): Promise<void> {
+  return invoke("stash_push", { path, message, includeUntracked });
+}
+
+/** Applies a stash, and with `pop` drops it too. Fails if `name` no longer holds `id`. */
+export function stashApply(path: string, name: string, id: string, pop: boolean): Promise<void> {
+  return invoke("stash_apply", { path, name, id, pop });
+}
+
+/** Deletes a stash. Fails if `name` no longer holds `id`. */
+export function stashDrop(path: string, name: string, id: string): Promise<void> {
+  return invoke("stash_drop", { path, name, id });
+}
+
 /** Commits what's staged. An amend fails unless HEAD is still `expectedHead`. */
 export function commit(path: string, message: string, amend: boolean, expectedHead: string | null): Promise<void> {
   return invoke("commit", { path, message, amend, expectedHead });

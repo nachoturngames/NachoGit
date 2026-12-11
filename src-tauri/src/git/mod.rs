@@ -8,6 +8,7 @@ pub mod index;
 pub mod refspec;
 pub mod remote;
 pub mod repo;
+pub mod stash;
 pub mod status;
 
 #[cfg(test)]

@@ -1,8 +1,10 @@
 import { Fragment, useState } from "react";
-import { commit, commitDetails, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
+import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
+import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { changeCount } from "../lib/status";
 import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, WorkingStatus } from "../types";
+import type { DialogSpec } from "./Dialog";
 
 interface Props {
   repoPath: string;
@@ -23,6 +25,10 @@ interface Props {
    * refresh after it. Resolves with an error message, if any.
    */
   withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
+  /** Opens a confirmation dialog. */
+  onConfirm: (spec: DialogSpec) => void;
+  /** Called with the paths whose unstaged changes were just discarded. */
+  onDiscarded: (files: string[]) => void;
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
@@ -76,6 +82,27 @@ export function StagingPanel(props: Props) {
   }
 
   const filesOf = (e: StatusEntry) => (e.oldPath ? [e.oldPath, e.path] : [e.path]);
+
+  function confirmDiscard(entries: StatusEntry[]) {
+    const files = entries.map((e) => e.path);
+    props.onConfirm({
+      ...discardPrompt(entries),
+      danger: true,
+      onConfirm: () =>
+        props.withLock("Discarding changes…", async () => {
+          try {
+            await discardFiles(repoPath, files);
+          } catch (e) {
+            // Some files may have been put back before git failed on another.
+            props.onDiscarded(files);
+            await props.onChanged();
+            return String(e);
+          }
+          props.onDiscarded(files);
+          await props.onChanged();
+        }),
+    });
+  }
 
   function open(entry: StatusEntry, source: DiffSource) {
     props.onOpenFile({
@@ -151,8 +178,13 @@ export function StagingPanel(props: Props) {
       <FileSection
         title="Unstaged"
         items={status.unstaged}
-        action={
-          status.unstaged.length > 0 ? { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) } : null
+        actions={
+          status.unstaged.length > 0
+            ? [
+                { label: "Discard all", onClick: () => confirmDiscard(status.unstaged) },
+                { label: "Stage all", onClick: () => run(() => stageAll(repoPath)) },
+              ]
+            : []
         }
         disabled={locked}
         row={(e) => (
@@ -163,6 +195,7 @@ export function StagingPanel(props: Props) {
             action="Stage"
             actionClass="stage-btn"
             onAction={() => run(() => stageFiles(repoPath, filesOf(e)))}
+            onDiscard={() => confirmDiscard([e])}
             disabled={locked}
           />
         )}
@@ -171,8 +204,8 @@ export function StagingPanel(props: Props) {
       <FileSection
         title="Staged"
         items={status.staged}
-        action={
-          status.staged.length > 0 ? { label: "Unstage all", onClick: () => run(() => unstageAll(repoPath)) } : null
+        actions={
+          status.staged.length > 0 ? [{ label: "Unstage all", onClick: () => run(() => unstageAll(repoPath)) }] : []
         }
         disabled={locked}
         row={(e) => (
@@ -247,7 +280,7 @@ function FileSection(props: {
   title: string;
   items: StatusEntry[];
   row: (entry: StatusEntry) => React.ReactNode;
-  action?: { label: string; onClick: () => void } | null;
+  actions?: { label: string; onClick: () => void }[];
   disabled?: boolean;
 }) {
   const [shown, setShown] = useState(ROWS_PER_PAGE);
@@ -259,10 +292,14 @@ function FileSection(props: {
         <h2>
           {props.title} ({count})
         </h2>
-        {props.action && (
-          <button className="link" onClick={props.action.onClick} disabled={props.disabled}>
-            {props.action.label}
-          </button>
+        {props.actions && props.actions.length > 0 && (
+          <span className="file-section-actions">
+            {props.actions.map((a) => (
+              <button key={a.label} className="link" onClick={a.onClick} disabled={props.disabled}>
+                {a.label}
+              </button>
+            ))}
+          </span>
         )}
       </div>
       {count === 0 ? (
@@ -292,6 +329,8 @@ function FileRow(props: {
   action: string;
   actionClass: string;
   onAction: () => void;
+  /** Offers to throw the file's unstaged changes away. */
+  onDiscard?: () => void;
   disabled: boolean;
 }) {
   const { entry } = props;
@@ -307,6 +346,20 @@ function FileRow(props: {
         <span className="file-dir">{slash < 0 ? "" : entry.path.slice(0, slash + 1)}</span>
         {entry.path.slice(slash + 1)}
       </span>
+      {props.onDiscard && (
+        <button
+          className="row-action discard-btn"
+          disabled={props.disabled}
+          aria-label={`Discard ${entry.path}`}
+          title={entry.status === "untracked" ? "Delete this new file" : "Discard unstaged changes"}
+          onClick={(e) => {
+            e.stopPropagation();
+            props.onDiscard?.();
+          }}
+        >
+          Discard
+        </button>
+      )}
       <button
         className={`row-action ${props.actionClass}`}
         disabled={props.disabled}

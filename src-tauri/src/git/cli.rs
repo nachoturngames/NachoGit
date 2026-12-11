@@ -28,6 +28,19 @@ pub enum Access {
 /// credential helper's sign-in window.
 pub const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Environment variables that make git use a repository, work tree or
+/// index other than the one found from the directory it runs in.
+const REPOSITORY_OVERRIDES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
 fn command(dir: &Path, access: Access) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
@@ -42,6 +55,13 @@ fn command(dir: &Path, access: Access) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Variables that point git at another repository win over `-C`. NachoGit
+    // may be started by something that set them (a git hook, an editor's
+    // terminal); left in place, an action meant for `dir` would change that
+    // repository instead.
+    for var in REPOSITORY_OVERRIDES {
+        cmd.env_remove(var);
+    }
     if access == Access::Read {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
@@ -63,7 +83,7 @@ pub fn run(
     stdin: Option<&[u8]>,
     ok_codes: &[i32],
 ) -> Result<Vec<u8>> {
-    run_with(dir, access, args, stdin, ok_codes, None)
+    run_with(dir, access, args, stdin, ok_codes, None, false)
 }
 
 /// Runs a read-only git command that must succeed.
@@ -74,6 +94,35 @@ pub fn read(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
 /// Runs a git command that changes the repository.
 pub fn write(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
     run(dir, Access::Write, args, stdin, &[])
+}
+
+/// Characters of paths to give one git command. Windows caps a whole
+/// command line at 32,767 characters; this leaves room for the rest.
+const PATHS_PER_COMMAND: usize = 16_000;
+
+/// Splits `paths` into runs short enough to pass on one command line.
+pub fn path_batches<'a>(paths: &'a [&'a str]) -> Vec<&'a [&'a str]> {
+    let mut batches = Vec::new();
+    let (mut start, mut len) = (0, 0);
+    for (i, path) in paths.iter().enumerate() {
+        // Each argument also costs a separator and possibly quotes.
+        let cost = path.len() + 3;
+        if i > start && len + cost > PATHS_PER_COMMAND {
+            batches.push(&paths[start..i]);
+            (start, len) = (i, 0);
+        }
+        len += cost;
+    }
+    if start < paths.len() {
+        batches.push(&paths[start..]);
+    }
+    batches
+}
+
+/// Runs a git command that changes the repository, with its messages in
+/// English whatever the user's language, for output that is parsed.
+pub fn write_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_with(dir, Access::Write, args, None, &[], None, true)
 }
 
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
@@ -93,7 +142,7 @@ pub fn network_with_timeout(
     if matches!(args.first(), Some(&("fetch" | "pull" | "push"))) {
         args.insert(1, "--progress");
     }
-    run_with(dir, access, &args, None, &[], Some(idle))
+    run_with(dir, access, &args, None, &[], Some(idle), false)
 }
 
 fn run_with(
@@ -103,10 +152,22 @@ fn run_with(
     stdin: Option<&[u8]>,
     ok_codes: &[i32],
     idle: Option<Duration>,
+    untranslated: bool,
 ) -> Result<Vec<u8>> {
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
+    if untranslated {
+        // The C locale turns off git's translations.
+        cmd.env("LC_ALL", "C");
+    }
+    // `git stash` runs git with pathspecs of its own, such as `:/` to remove
+    // untracked files once they're stashed. Literal pathspecs break those:
+    // the files would be stashed and also left in place. NachoGit never
+    // passes it a user's path.
+    if args.first() == Some(&"stash") {
+        cmd.env("GIT_LITERAL_PATHSPECS", "0");
+    }
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
@@ -441,6 +502,37 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
         let _ = Command::new("pkill").args(["-f", "sleep 985"]).status();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repository_overrides_are_not_passed_on() {
+        let dir = std::env::temp_dir();
+        let cmd = command(&dir, Access::Write);
+        let removed: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            assert!(removed.iter().any(|r| r == var), "{var} is passed on");
+        }
+    }
+
+    #[test]
+    fn long_path_lists_are_split() {
+        let long = "d/".repeat(50);
+        let paths: Vec<String> = (0..1_000).map(|i| format!("{long}{i}.txt")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let batches = path_batches(&paths);
+        assert!(batches.len() > 1);
+        assert_eq!(batches.concat(), paths);
+        for batch in batches {
+            assert!(batch.iter().map(|p| p.len() + 3).sum::<usize>() <= PATHS_PER_COMMAND);
+        }
+        assert!(path_batches(&[]).is_empty());
+        // One path longer than the budget still goes, on its own.
+        let huge = "x".repeat(PATHS_PER_COMMAND + 1);
+        assert_eq!(path_batches(&[&huge, "a"]).len(), 2);
     }
 
     #[test]
