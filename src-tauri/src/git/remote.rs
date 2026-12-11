@@ -54,14 +54,19 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
     Ok(())
 }
 
-/// Pushes the current branch. A branch without an upstream is pushed under
-/// the same name to its push remote (see [`push_remote`]) and starts
-/// tracking it. With `force`,
-/// pushes with `--force-with-lease`, which still refuses to overwrite
-/// commits on the remote that this repository hasn't fetched.
+/// Pushes the current branch, and only it. A branch without an upstream is
+/// pushed under the same name to its push remote (see [`push_remote`]) and
+/// starts tracking it. A tracked branch goes where git would send it (see
+/// [`push_destination`]). With `force`, pushes with `--force-with-lease`,
+/// which still refuses to overwrite commits on the remote that this
+/// repository hasn't fetched.
 ///
 /// `expected_branch`, when given, is the branch the user confirmed; if
 /// another branch is checked out by now, nothing is pushed.
+///
+/// The refspec always names the branch (`refs/heads/<branch>:<dest>`), never
+/// HEAD, so a branch switch while git runs can't change what's pushed, and
+/// `push.default=matching` can't push other branches along with it.
 pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()> {
     let branch = current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?;
     if let Some(expected) = expected_branch.filter(|e| *e != branch) {
@@ -71,16 +76,55 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     if force {
         args.push("--force-with-lease");
     }
-    if upstream_remote(dir, &branch)?.is_some() {
-        // git's own push.default and pushRemote config decide where it goes.
-        cli::write(dir, &args, None)?;
-        return Ok(());
-    }
-    let remote = push_remote(dir, &branch)?;
-    let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    args.extend(["--set-upstream", remote.as_str(), spec.as_str()]);
+    let (remote, dest) = match push_destination(dir, &branch)? {
+        Some(found) => found,
+        None => {
+            args.push("--set-upstream");
+            (push_remote(dir, &branch)?, format!("refs/heads/{branch}"))
+        }
+    };
+    let spec = format!("refs/heads/{branch}:{dest}");
+    args.extend([remote.as_str(), spec.as_str()]);
     cli::write(dir, &args, None)?;
     Ok(())
+}
+
+/// Where git would push a tracked branch, as (remote, destination ref):
+/// the remote is `branch.<name>.pushRemote`, `remote.pushDefault` or the
+/// upstream's remote, and `push.default` picks the destination. None when
+/// the branch has no upstream. Errors where git itself would refuse.
+fn push_destination(dir: &Path, branch: &str) -> Result<Option<(String, String)>> {
+    let Some(upstream) = upstream_remote(dir, branch)? else {
+        return Ok(None);
+    };
+    let merge = config_get(dir, &format!("branch.{branch}.merge"))?
+        .context("the branch's upstream has no merge ref")?;
+    let remote = match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
+        Some(r) => r,
+        None => config_get(dir, "remote.pushDefault")?.unwrap_or_else(|| upstream.clone()),
+    };
+    let same_name = format!("refs/heads/{branch}");
+    let to_upstream = remote == upstream;
+    let mode = config_get(dir, "push.default")?.unwrap_or_else(|| "simple".to_owned());
+    let dest = match mode.as_str() {
+        "nothing" => {
+            bail!("push.default is 'nothing', so git pushes no branch without being told which.")
+        }
+        // Only this branch, even under `matching`: the user asked to push it.
+        "current" | "matching" => same_name,
+        "upstream" | "tracking" if to_upstream => merge,
+        "upstream" | "tracking" => bail!(
+            "'{branch}' pushes to '{remote}', which isn't its upstream's remote, and push.default is \
+             'upstream'."
+        ),
+        _ if !to_upstream => same_name,
+        _ if merge == same_name => merge,
+        _ => bail!(
+            "'{branch}' tracks '{merge}', a branch of another name, and push.default 'simple' only \
+             pushes to a branch of the same name. Set push.default to 'upstream' to push there."
+        ),
+    };
+    Ok(Some((remote, dest)))
 }
 
 /// Short name of the checked-out branch; None when HEAD is detached.
@@ -325,6 +369,48 @@ mod tests {
         assert!(err.contains("Nothing was pushed"), "{err}");
         assert!(git(&s.server, &["branch", "--list", "other"]).is_empty());
         push(&s.ana, false, Some("other")).unwrap();
+    }
+
+    #[test]
+    fn a_force_push_replaces_only_the_checked_out_branch_even_when_matching() {
+        let s = Setup::new("matching");
+        git(&s.ana, &["config", "push.default", "matching"]);
+        git(&s.ana, &["switch", "-q", "-c", "feature"]);
+        push(&s.ana, false, None).unwrap();
+        // Rewrite both branches; a plain `git push --force-with-lease` would
+        // replace both on the server.
+        for b in ["feature", "main"] {
+            git(&s.ana, &["switch", "-q", b]);
+            git(
+                &s.ana,
+                &["commit", "-q", "--amend", "-m", &format!("{b}, reworded")],
+            );
+        }
+        let old_feature = head(&s.server, "feature");
+
+        push(&s.ana, true, Some("main")).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "main"));
+        assert_eq!(head(&s.server, "feature"), old_feature);
+    }
+
+    #[test]
+    fn push_follows_an_upstream_of_another_name() {
+        let s = Setup::new("other-name");
+        git(
+            &s.ana,
+            &["switch", "-q", "-c", "local-name", "--track", "origin/main"],
+        );
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
+
+        // `simple` refuses, as git does.
+        let err = push(&s.ana, false, None).unwrap_err().to_string();
+        assert!(err.contains("push.default"), "{err}");
+        assert!(git(&s.server, &["branch", "--list", "local-name"]).is_empty());
+
+        git(&s.ana, &["config", "push.default", "upstream"]);
+        push(&s.ana, false, None).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "HEAD"));
+        assert_eq!(ahead_behind(&s.ana), (0, 0));
     }
 
     #[test]

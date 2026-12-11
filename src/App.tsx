@@ -74,6 +74,9 @@ function App() {
     [],
   );
   const [busy, setBusy] = useState<string | null>(null);
+  // The running git operation, read live: callbacks kept from an earlier
+  // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
+  const operation = useRef<symbol | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
@@ -280,7 +283,9 @@ function App() {
     opts: { selectHead?: boolean; followUp?: (message: string) => AppError["action"] } = {},
   ) {
     const path = repo?.path;
-    if (!path || busy) return;
+    if (!path || operation.current) return;
+    const token = Symbol(label);
+    operation.current = token;
     setBusy(label);
     setError(null);
     try {
@@ -292,7 +297,10 @@ function App() {
       try {
         await load(path, !opts.selectHead, true);
       } finally {
-        setBusy(null);
+        if (operation.current === token) {
+          operation.current = null;
+          setBusy(null);
+        }
       }
     }
   }
@@ -443,6 +451,7 @@ function App() {
       confirmLabel: "Force push",
       danger: true,
       onConfirm: () => {
+        if (operation.current) return "Another git operation is still running. Try again when it finishes.";
         // Pushes only if this is still the checked-out branch.
         void runGit("Force pushing…", (path) => push(path, true, branch));
       },
@@ -533,6 +542,7 @@ function App() {
             {error.action && (
               <button
                 className="link"
+                disabled={busy !== null}
                 onClick={() => {
                   const run = error.action?.run;
                   setError(null);

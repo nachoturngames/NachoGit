@@ -106,18 +106,33 @@ pub fn delete(dir: &Path, name: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// The branch part of a remote branch's short name, such as `feature/x` in
-/// `origin/feature/x`. Remote names can hold slashes too, so this strips the
-/// longest configured remote name rather than the first path component.
+/// The branch name on its remote for a remote-tracking branch's short name
+/// (`origin/topic` → `topic`), found through the remotes' fetch refspecs, so
+/// remotes with slashes in their names and remotes that fetch into another
+/// folder (`upstream` into `refs/remotes/review/*`) both work. The most
+/// specific mapping wins. None when no fetch refspec maps to it.
 fn remote_branch_name(dir: &Path, short: &str) -> Result<Option<String>> {
-    let out = cli::read(dir, &["remote"])?;
-    let remotes = String::from_utf8_lossy(&out);
-    Ok(remotes
+    let out = cli::run(
+        dir,
+        Access::Read,
+        &["config", "--get-regexp", r"^remote\..*\.fetch$"],
+        None,
+        &[1],
+    )?;
+    let full = format!("refs/remotes/{short}");
+    let text = String::from_utf8_lossy(&out);
+    Ok(text
         .lines()
-        .filter_map(|r| short.strip_prefix(r)?.strip_prefix('/'))
-        .min_by_key(|b| b.len())
-        .filter(|b| !b.is_empty())
-        .map(str::to_owned))
+        .filter_map(|line| line.split_once(' ').map(|(_, spec)| spec))
+        .filter_map(|spec| {
+            let (src, dst) = spec.trim_start_matches('+').split_once(':')?;
+            let src = src.strip_prefix("refs/heads/")?.strip_suffix('*')?;
+            let (dst_head, dst_tail) = dst.split_once('*')?;
+            let middle = full.strip_prefix(dst_head)?.strip_suffix(dst_tail)?;
+            (!middle.is_empty()).then(|| (dst_head.len(), format!("{src}{middle}")))
+        })
+        .max_by_key(|(specificity, _)| *specificity)
+        .map(|(_, branch)| branch))
 }
 
 /// Switches to a branch or commit. Local changes are carried over when they
@@ -318,6 +333,29 @@ mod tests {
             git(&bo, &["rev-parse", "--abbrev-ref", "@{u}"]),
             "team/up/topic/sub"
         );
+
+        // A remote that fetches into a folder of another name.
+        git(
+            &bo,
+            &["remote", "add", "upstream", server.to_str().unwrap()],
+        );
+        git(
+            &bo,
+            &[
+                "config",
+                "remote.upstream.fetch",
+                "+refs/heads/*:refs/remotes/review/*",
+            ],
+        );
+        git(&ana, &["switch", "-q", "-c", "mapped"]);
+        git(&ana, &["push", "-q", "origin", "mapped"]);
+        git(&bo, &["fetch", "-q", "upstream"]);
+        let mapped = CheckoutTarget::Remote {
+            name: "review/mapped".into(),
+        };
+        checkout(&bo, &mapped).unwrap();
+        assert_eq!(current(&bo), "mapped");
+        assert_eq!(git(&bo, &["config", "branch.mapped.remote"]), "upstream");
 
         for dir in [server, ana, bo] {
             let _ = fs::remove_dir_all(dir);
