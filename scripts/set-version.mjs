@@ -15,18 +15,19 @@ if (!version || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
   process.exit(1);
 }
 
-function edit(path, change) {
+/** Replaces the first match of `pattern` (which captures the text around the version). */
+function edit(path, pattern) {
   const file = root + path;
   const before = readFileSync(file, "utf8");
-  const after = change(before);
-  if (after === before) throw new Error(`Couldn't find the version in ${path}`);
-  writeFileSync(file, after);
+  // A file already at this version is fine: a rerun after a failed cargo step gets here.
+  if (!pattern.test(before)) throw new Error(`Couldn't find the version in ${path}`);
+  writeFileSync(file, before.replace(pattern, `$1${version}$2`));
 }
 
 const jsonVersion = /("version"\s*:\s*")[^"]+(")/;
-edit("package.json", (s) => s.replace(jsonVersion, `$1${version}$2`));
-edit("src-tauri/tauri.conf.json", (s) => s.replace(jsonVersion, `$1${version}$2`));
-edit("src-tauri/Cargo.toml", (s) => s.replace(/^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`));
+edit("package.json", jsonVersion);
+edit("src-tauri/tauri.conf.json", jsonVersion);
+edit("src-tauri/Cargo.toml", /^(version\s*=\s*")[^"]+(")/m);
 // Refresh Cargo.lock's entry for NachoGit without touching its dependencies.
 execFileSync("cargo", ["update", "--workspace", "--offline"], { cwd: root + "src-tauri", stdio: "inherit" });
 
