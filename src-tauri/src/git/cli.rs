@@ -96,6 +96,29 @@ pub fn write(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>>
     run(dir, Access::Write, args, stdin, &[])
 }
 
+/// Characters of paths to give one git command. Windows caps a whole
+/// command line at 32,767 characters; this leaves room for the rest.
+const PATHS_PER_COMMAND: usize = 16_000;
+
+/// Splits `paths` into runs short enough to pass on one command line.
+pub fn path_batches<'a>(paths: &'a [&'a str]) -> Vec<&'a [&'a str]> {
+    let mut batches = Vec::new();
+    let (mut start, mut len) = (0, 0);
+    for (i, path) in paths.iter().enumerate() {
+        // Each argument also costs a separator and possibly quotes.
+        let cost = path.len() + 3;
+        if i > start && len + cost > PATHS_PER_COMMAND {
+            batches.push(&paths[start..i]);
+            (start, len) = (i, 0);
+        }
+        len += cost;
+    }
+    if start < paths.len() {
+        batches.push(&paths[start..]);
+    }
+    batches
+}
+
 /// Runs a git command that changes the repository, with its messages in
 /// English whatever the user's language, for output that is parsed.
 pub fn write_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -493,6 +516,23 @@ mod tests {
         for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
             assert!(removed.iter().any(|r| r == var), "{var} is passed on");
         }
+    }
+
+    #[test]
+    fn long_path_lists_are_split() {
+        let long = "d/".repeat(50);
+        let paths: Vec<String> = (0..1_000).map(|i| format!("{long}{i}.txt")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let batches = path_batches(&paths);
+        assert!(batches.len() > 1);
+        assert_eq!(batches.concat(), paths);
+        for batch in batches {
+            assert!(batch.iter().map(|p| p.len() + 3).sum::<usize>() <= PATHS_PER_COMMAND);
+        }
+        assert!(path_batches(&[]).is_empty());
+        // One path longer than the budget still goes, on its own.
+        let huge = "x".repeat(PATHS_PER_COMMAND + 1);
+        assert_eq!(path_batches(&[&huge, "a"]).len(), 2);
     }
 
     #[test]

@@ -5,28 +5,8 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use super::cli::{self, Access};
+use super::index;
 use super::status::{self, ChangeKind};
-
-/// Which of `paths` are submodules (gitlinks) in the index.
-fn submodule_paths<'a>(dir: &Path, paths: &[&'a str]) -> Result<Vec<&'a str>> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut args = vec!["ls-files", "-s", "-z", "--"];
-    args.extend(paths);
-    let out = cli::read(dir, &args)?;
-    let listed = String::from_utf8_lossy(&out);
-    let gitlinks: Vec<&str> = listed
-        .split('\0')
-        .filter(|e| e.starts_with("160000 "))
-        .filter_map(|e| e.split_once('\t').map(|(_, path)| path))
-        .collect();
-    Ok(paths
-        .iter()
-        .copied()
-        .filter(|p| gitlinks.contains(p))
-        .collect())
-}
 
 /// Stashes staged and unstaged changes, and untracked files if asked, leaving
 /// the working tree clean. An empty `message` lets git write its own.
@@ -43,7 +23,16 @@ pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
         .collect();
     // A submodule with another commit checked out shows as changed, but git
     // can't stash that: it saves nothing and leaves the submodule as it is.
-    let submodules = submodule_paths(dir, &changed)?;
+    let submodules: Vec<&str> = if changed.is_empty() {
+        Vec::new()
+    } else {
+        let gitlinks = index::gitlinks(dir)?;
+        changed
+            .iter()
+            .copied()
+            .filter(|p| gitlinks.iter().any(|g| g == p))
+            .collect()
+    };
     let tracked = !st.staged.is_empty()
         || !st.conflicted.is_empty()
         || changed.iter().any(|p| !submodules.contains(p));
@@ -221,7 +210,8 @@ fn put_back(dir: &Path, dropped: &str, message: &str) -> Result<()> {
         bail!(
             "The stash list changed while dropping, so git dropped a different stash, and \
              putting it back failed: {e:#}\n\nTo put it back yourself, run this in a \
-             terminal:\n\
+             POSIX shell (Terminal on macOS or Linux, Git Bash on Windows; not \
+             PowerShell or cmd):\n\
              git stash store -m {} {dropped}",
             shell_quote(message)
         );

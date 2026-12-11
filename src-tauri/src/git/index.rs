@@ -95,14 +95,8 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
     }
 
     if !restore.is_empty() {
-        let mut args = vec!["ls-files", "-s", "-z", "--"];
-        args.extend(&restore);
-        let listed = cli::read(dir, &args)?;
-        if let Some(entry) = String::from_utf8_lossy(&listed)
-            .split('\0')
-            .find(|e| e.starts_with("160000 "))
-        {
-            let path = entry.split('\t').nth(1).unwrap_or_default();
+        let gitlinks = gitlinks(dir)?;
+        if let Some(path) = restore.iter().find(|p| gitlinks.iter().any(|g| g == *p)) {
             bail!(
                 "{path} is a submodule; NachoGit can't discard changes in submodules yet. \
                  Run `git submodule update -- {path}` to go back to its recorded commit"
@@ -116,15 +110,19 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
                 );
             }
         }
-        let mut args = vec!["restore", "--worktree", "--"];
-        args.extend(&restore);
-        cli::write(dir, &args, None)?;
+        for batch in cli::path_batches(&restore) {
+            let mut args = vec!["restore", "--worktree", "--"];
+            args.extend(batch);
+            cli::write(dir, &args, None)?;
+        }
     }
 
     if !remove.is_empty() {
-        let mut args = vec!["clean", "-f", "-q", "--"];
-        args.extend(&remove);
-        cli::write(dir, &args, None)?;
+        for batch in cli::path_batches(&remove) {
+            let mut args = vec!["clean", "-f", "-q", "--"];
+            args.extend(batch);
+            cli::write(dir, &args, None)?;
+        }
         // Folders left empty were only there for the deleted files.
         for path in remove {
             let mut parent = dir.join(path);
@@ -136,6 +134,17 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Paths of the submodules (gitlinks) in the index. Reads the whole index
+/// rather than passing paths, which could make the command line too long.
+pub(crate) fn gitlinks(dir: &Path) -> Result<Vec<String>> {
+    let out = cli::read(dir, &["ls-files", "-s", "-z"])?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|e| e.starts_with("160000 "))
+        .filter_map(|e| e.split_once('\t').map(|(_, path)| path.to_owned()))
+        .collect())
 }
 
 /// Refuses a path that may not name the file the user saw. Status output is
@@ -566,6 +575,37 @@ mod tests {
         assert_eq!(s.staged.len(), 1);
         let left: Vec<_> = s.unstaged.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(left, ["new/keep.txt"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// More paths than fit on one Windows command line still all go.
+    #[test]
+    fn discard_many_files_at_once() {
+        let dir = temp_repo("discard-many");
+        let folder = "a-rather-long-folder-name/".repeat(3);
+        fs::create_dir_all(dir.join(&folder)).unwrap();
+        let names: Vec<String> = (0..250)
+            .map(|i| format!("{folder}file-{i:03}.txt"))
+            .collect();
+        for name in &names {
+            fs::write(dir.join(name), "1\n").unwrap();
+        }
+        stage_all(&dir).unwrap();
+        commit(&dir, "base", false, None).unwrap();
+        for name in &names {
+            fs::write(dir.join(name), "2\n").unwrap();
+        }
+        let new: Vec<String> = (0..250)
+            .map(|i| format!("{folder}new-{i:03}.txt"))
+            .collect();
+        for name in &new {
+            fs::write(dir.join(name), "n\n").unwrap();
+        }
+        let all: Vec<String> = names.iter().chain(&new).cloned().collect();
+        assert!(all.iter().map(|p| p.len() + 3).sum::<usize>() > 2 * 16_000);
+
+        discard_paths(&dir, &all).unwrap();
+        assert!(status::read(&dir).unwrap().is_clean());
         let _ = fs::remove_dir_all(&dir);
     }
 
