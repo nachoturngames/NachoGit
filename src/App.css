@@ -257,6 +257,18 @@ code,
   flex: 1;
 }
 
+.update-banner {
+  grid-area: banner;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--toolbar);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+
 .error-banner {
   grid-area: banner;
   display: flex;

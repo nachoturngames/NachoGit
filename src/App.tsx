@@ -23,6 +23,7 @@ import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
 import { Toolbar } from "./components/Toolbar";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { changeCount, changeKinds } from "./lib/status";
@@ -610,7 +611,7 @@ function App() {
         onMenu={setMenu}
       />
 
-      {error && (
+      {error ? (
         <div className="error-banner" role="alert">
           <pre className="git-output">{error.message}</pre>
           <div className="banner-actions">
@@ -632,6 +633,9 @@ function App() {
             </button>
           </div>
         </div>
+      ) : (
+        // Shares the banner row, so it waits while an error is up.
+        <UpdateBanner />
       )}
 
       {repo ? (
