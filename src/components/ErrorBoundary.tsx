@@ -10,8 +10,9 @@ interface State {
 
 /**
  * Catches errors thrown while rendering, so a bug shows a message and a way
- * back instead of a blank window. Repository state lives in git, not here, so
- * reloading loses nothing but the current view.
+ * back instead of a blank window. Repository state lives in git, so reloading
+ * keeps every file and commit; it does lose what exists only in this window,
+ * such as an unfinished commit message.
  */
 export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   state: State = { error: null };
@@ -31,7 +32,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
       <main className="crash" role="alert">
         <h1>Something went wrong</h1>
         <p>
-          NachoGit hit a bug and couldn't show this screen. Your repositories are fine: nothing is lost by reloading.
+          NachoGit hit a bug and couldn't show this screen. Your repositories are fine: reloading keeps every file and
+          commit, though a commit message you hadn't committed yet may be lost.
         </p>
         <pre className="git-output">{errorText(error)}</pre>
         <div className="crash-actions">
