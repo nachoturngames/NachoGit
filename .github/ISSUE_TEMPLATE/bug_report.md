@@ -15,3 +15,11 @@ labels: bug
 - OS:
 - NachoGit version:
 - Git version (`git --version`):
+
+**Log file**
+Please attach `nachogit.log`. NachoGit's crash screen has an "Open log folder" button, or find it at:
+- macOS: `~/Library/Logs/com.nachoturngames.nachogit/`
+- Windows: `%LOCALAPPDATA%\com.nachoturngames.nachogit\logs\`
+- Linux: `~/.local/share/com.nachoturngames.nachogit/logs/`
+
+The log lists the git commands NachoGit ran, which include repository paths and branch names. Look it over before attaching it.
