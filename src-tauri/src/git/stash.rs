@@ -1,0 +1,225 @@
+//! Stashing changes and bringing them back. All through the `git` CLI.
+
+use std::path::Path;
+
+use anyhow::{Result, bail};
+
+use super::cli::{self, Access};
+use super::status;
+
+/// The commit `refs/stash` points at, if there are any stashes.
+fn top(dir: &Path) -> Result<Option<String>> {
+    let out = cli::run(
+        dir,
+        Access::Read,
+        &["rev-parse", "-q", "--verify", "refs/stash"],
+        None,
+        &[1],
+    )?;
+    let id = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok((!id.is_empty()).then_some(id))
+}
+
+/// Stashes staged and unstaged changes, and untracked files if asked, leaving
+/// the working tree clean. An empty `message` lets git write its own.
+pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
+    let before = top(dir)?;
+    let mut args = vec!["stash", "push", "-q"];
+    if include_untracked {
+        args.push("--include-untracked");
+    }
+    let message = message.trim();
+    if !message.is_empty() {
+        args.extend(["-m", message]);
+    }
+    cli::write(dir, &args, None)?;
+    // With nothing to save, git says so but still succeeds.
+    if top(dir)? == before {
+        bail!(if include_untracked {
+            "there are no changes to stash"
+        } else {
+            "there are no changes to stash; to stash new files, include untracked files"
+        });
+    }
+    Ok(())
+}
+
+/// Checks that `name` is a stash entry (`stash@{n}`) that still holds `id`,
+/// the commit the user was shown: entries renumber when one is dropped.
+fn verify(dir: &Path, name: &str, id: &str) -> Result<()> {
+    let n = name
+        .strip_prefix("stash@{")
+        .and_then(|rest| rest.strip_suffix('}'));
+    if !n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        bail!("{name} isn't a stash entry");
+    }
+    let out = cli::run(
+        dir,
+        Access::Read,
+        &["rev-parse", "-q", "--verify", &format!("{name}^{{commit}}")],
+        None,
+        &[1],
+    )?;
+    if String::from_utf8_lossy(&out).trim() != id {
+        bail!("the stash list has changed since it was loaded; refresh and try again");
+    }
+    Ok(())
+}
+
+/// Applies a stash to the working tree. With `pop`, also drops it, unless
+/// applying it left conflicts. Which changes were staged isn't restored.
+pub fn apply(dir: &Path, name: &str, id: &str, pop: bool) -> Result<()> {
+    verify(dir, name, id)?;
+    let conflicts_before = status::read(dir)?.conflicted.len();
+    let verb = if pop { "pop" } else { "apply" };
+    if let Err(e) = cli::write(dir, &["stash", verb, "-q", name], None) {
+        // Applying with conflicts fails, but the changes are in the working tree.
+        if status::read(dir)?.conflicted.len() > conflicts_before {
+            bail!(
+                "The stash was applied, but some files have conflicts. Resolve them in \
+                 Working changes.{}",
+                if pop {
+                    " The stash was kept, so drop it once you're done."
+                } else {
+                    ""
+                }
+            );
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Deletes a stash entry.
+pub fn drop(dir: &Path, name: &str, id: &str) -> Result<()> {
+    verify(dir, name, id)?;
+    cli::write(dir, &["stash", "drop", "-q", name], None)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::repo;
+    use crate::git::test_support::{commit, git, temp_repo};
+    use std::fs;
+
+    fn stashes(dir: &Path) -> Vec<(String, String, String)> {
+        repo::load(dir)
+            .unwrap()
+            .stashes
+            .into_iter()
+            .map(|s| (s.name, s.id, s.message))
+            .collect()
+    }
+
+    #[test]
+    fn push_apply_pop_and_drop() {
+        let dir = temp_repo("stash-cycle");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        fs::write(dir.join("new.txt"), "n\n").unwrap();
+
+        push(&dir, "  first  ", true).unwrap();
+        let st = status::read(&dir).unwrap();
+        assert!(st.is_clean(), "{st:?}");
+        let list = stashes(&dir);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].2.ends_with("first"), "{}", list[0].2);
+
+        // Apply keeps the stash; pop removes it.
+        let (name, id, _) = list[0].clone();
+        apply(&dir, &name, &id, false).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "2\n");
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "n\n");
+        assert_eq!(stashes(&dir).len(), 1);
+
+        git(&dir, &["checkout", "--", "a.txt"]);
+        fs::remove_file(dir.join("new.txt")).unwrap();
+        apply(&dir, &name, &id, true).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "2\n");
+        assert!(stashes(&dir).is_empty());
+
+        // Without untracked files, only the tracked change is stashed.
+        push(&dir, "", false).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "1\n");
+        assert!(dir.join("new.txt").exists());
+        let (name, id, _) = stashes(&dir)[0].clone();
+        drop(&dir, &name, &id).unwrap();
+        assert!(stashes(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_to_stash_is_an_error() {
+        let dir = temp_repo("stash-nothing");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        let err = push(&dir, "", true).unwrap_err().to_string();
+        assert!(err.contains("no changes to stash"), "{err}");
+
+        // Only an untracked file, left out: nothing to stash either.
+        fs::write(dir.join("new.txt"), "n\n").unwrap();
+        let err = push(&dir, "", false).unwrap_err().to_string();
+        assert!(err.contains("include untracked"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renumbered_entry_is_refused() {
+        let dir = temp_repo("stash-renumbered");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "older\n").unwrap();
+        push(&dir, "older", false).unwrap();
+        fs::write(dir.join("a.txt"), "newer\n").unwrap();
+        push(&dir, "newer", false).unwrap();
+        let shown = stashes(&dir);
+
+        // Someone drops the newest stash; `stash@{1}` as shown no longer exists,
+        // and `stash@{0}` now holds the older one.
+        git(&dir, &["stash", "drop", "-q", "stash@{0}"]);
+        let (name, id, _) = &shown[0];
+        let err = drop(&dir, name, id).unwrap_err().to_string();
+        assert!(err.contains("stash list has changed"), "{err}");
+        let (name, id, _) = &shown[1];
+        assert!(apply(&dir, name, id, true).is_err());
+        assert_eq!(stashes(&dir).len(), 1);
+
+        for bad in ["-q", "stash@{x}", "stash@{}", "main"] {
+            assert!(drop(&dir, bad, id).is_err(), "{bad}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_conflicting_pop_keeps_the_stash() {
+        let dir = temp_repo("stash-conflict");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "stashed\n").unwrap();
+        push(&dir, "", false).unwrap();
+        commit(&dir, "a.txt", "committed\n", "change", 2_000);
+
+        let (name, id, _) = stashes(&dir)[0].clone();
+        let err = apply(&dir, &name, &id, true).unwrap_err().to_string();
+        assert!(err.contains("conflicts"), "{err}");
+        assert!(err.contains("stash was kept"), "{err}");
+        assert_eq!(status::read(&dir).unwrap().conflicted.len(), 1);
+        assert_eq!(stashes(&dir).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_apply_passes_on_gits_message() {
+        let dir = temp_repo("stash-blocked");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "stashed\n").unwrap();
+        push(&dir, "", false).unwrap();
+        // A local edit to the same file: git refuses before touching anything.
+        fs::write(dir.join("a.txt"), "local\n").unwrap();
+        let (name, id, _) = stashes(&dir)[0].clone();
+        let err = apply(&dir, &name, &id, true).unwrap_err().to_string();
+        assert!(err.starts_with("git stash failed"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "local\n");
+        assert_eq!(stashes(&dir).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

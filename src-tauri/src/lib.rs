@@ -100,6 +100,35 @@ async fn apply_hunks(
     blocking(move || git::diff::apply_picks(&path, &file, from, &picks)).await
 }
 
+/// Throws away unstaged changes to whole files; untracked files are deleted.
+#[tauri::command]
+async fn discard_files(path: PathBuf, files: Vec<String>) -> Result<(), String> {
+    blocking(move || git::index::discard_paths(&path, &files)).await
+}
+
+/// Throws away picked hunks or lines of a file's unstaged changes.
+#[tauri::command]
+async fn discard_hunks(path: PathBuf, file: String, picks: Vec<HunkPick>) -> Result<(), String> {
+    blocking(move || git::diff::discard_picks(&path, &file, &picks)).await
+}
+
+#[tauri::command]
+async fn stash_push(path: PathBuf, message: String, include_untracked: bool) -> Result<(), String> {
+    blocking(move || git::stash::push(&path, &message, include_untracked)).await
+}
+
+/// Applies a stash, dropping it too with `pop`. `id` is the commit the stash
+/// was shown with, so a renumbered list can't apply the wrong one.
+#[tauri::command]
+async fn stash_apply(path: PathBuf, name: String, id: String, pop: bool) -> Result<(), String> {
+    blocking(move || git::stash::apply(&path, &name, &id, pop)).await
+}
+
+#[tauri::command]
+async fn stash_drop(path: PathBuf, name: String, id: String) -> Result<(), String> {
+    blocking(move || git::stash::drop(&path, &name, &id)).await
+}
+
 #[tauri::command]
 async fn commit(
     path: PathBuf,
@@ -243,6 +272,11 @@ pub fn run() {
             stage_all,
             unstage_all,
             apply_hunks,
+            discard_files,
+            discard_hunks,
+            stash_push,
+            stash_apply,
+            stash_drop,
             commit,
             create_branch,
             rename_branch,

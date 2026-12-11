@@ -194,6 +194,27 @@ fn submodules_show_as_changes_but_are_not_diffed_as_text() {
 }
 
 #[test]
+fn discarding_a_submodule_change_is_refused() {
+    let (dir, lib) = with_submodule("edge-submodule-discard");
+    let inner = dir.join("lib");
+    for (key, value) in [("user.name", "Ana"), ("user.email", "ana@example.com")] {
+        git(&inner, &["config", key, value]);
+    }
+    commit(&inner, "lib.txt", "v2\n", "lib v2", 3_000);
+    fs::write(dir.join("app.txt"), "edited\n").unwrap();
+
+    // Refused as a whole, before any other file is touched.
+    let err = index::discard_paths(&dir, &["app.txt".into(), "lib".into()])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("lib is a submodule"), "{err}");
+    assert_eq!(fs::read_to_string(dir.join("app.txt")).unwrap(), "edited\n");
+    assert_eq!(fs::read_to_string(inner.join("lib.txt")).unwrap(), "v2\n");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&lib);
+}
+
+#[test]
 fn an_uninitialized_submodule_does_not_break_loading() {
     let (dir, lib) = with_submodule("edge-submodule-clone");
     let parent = dir.parent().unwrap();

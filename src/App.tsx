@@ -15,6 +15,9 @@ import {
   pull,
   push,
   renameBranch,
+  stashApply,
+  stashDrop,
+  stashPush,
   workingStatus,
 } from "./api";
 import { CommitGraph } from "./components/CommitGraph";
@@ -40,6 +43,7 @@ import type {
   PullMode,
   RefInfo,
   RepoSnapshot,
+  StashInfo,
   WorkingStatus,
 } from "./types";
 
@@ -527,6 +531,72 @@ function App() {
     });
   }
 
+  // ---------- Stashes ----------
+
+  function stashChanges() {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: "Stash changes",
+      message: "Saves your staged and unstaged changes, then resets the working tree to the last commit.",
+      input: { value: "", placeholder: "Message (optional)", optional: true },
+      checkbox: { label: "Include untracked files", checked: true },
+      confirmLabel: "Stash",
+      onConfirm: (message, untracked) =>
+        withLock("Stashing…", async () => {
+          try {
+            await stashPush(path, message, untracked);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        }),
+    });
+  }
+
+  function applyStash(stash: StashInfo, pop: boolean) {
+    void runGit(pop ? "Popping stash…" : "Applying stash…", (path) => stashApply(path, stash.name, stash.id, pop));
+  }
+
+  function dropStash(stash: StashInfo) {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: `Drop ${stash.name}?`,
+      message: (
+        <>
+          Deletes the stash <q>{stash.message}</q> and the changes in it. This can't be undone.
+        </>
+      ),
+      confirmLabel: "Drop",
+      danger: true,
+      onConfirm: () =>
+        withLock("Dropping stash…", async () => {
+          try {
+            await stashDrop(path, stash.name, stash.id);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        }),
+    });
+  }
+
+  function stashMenu(e: React.MouseEvent, stash: StashInfo) {
+    e.preventDefault();
+    const idle = busy === null;
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: "Apply", disabled: !idle, onSelect: () => applyStash(stash, false) },
+        { label: "Pop (apply, then drop)", disabled: !idle, onSelect: () => applyStash(stash, true) },
+        "separator",
+        { label: "Drop…", danger: true, disabled: !idle, onSelect: () => dropStash(stash) },
+      ],
+    });
+  }
+
   function refMenu(e: React.MouseEvent, ref: RefInfo) {
     e.preventDefault();
     const headBranch = status?.headBranch ?? repo?.headBranch;
@@ -602,6 +672,8 @@ function App() {
         onFetch={doFetch}
         onPush={doPush}
         onBranch={() => newBranch()}
+        onStash={stashChanges}
+        onApplyStash={applyStash}
         onMenu={setMenu}
       />
 
@@ -641,6 +713,7 @@ function App() {
             onJump={jumpTo}
             onCheckout={checkoutRef}
             onRefMenu={refMenu}
+            onStashMenu={stashMenu}
           />
           <main className="graph">
             {diffTarget ? (
@@ -651,6 +724,7 @@ function App() {
                 onChanged={refreshStatus}
                 gitBusy={busy !== null}
                 withLock={withLock}
+                onConfirm={openDialog}
               />
             ) : repo.commits.length === 0 && !dirty ? (
               <p className="empty muted">This repository has no commits yet.</p>
@@ -679,6 +753,10 @@ function App() {
               onCommitted={() => load(repo.path)}
               gitBusy={busy !== null}
               withLock={withLock}
+              onConfirm={openDialog}
+              onDiscarded={(files) =>
+                setDiffTarget((t) => (t?.kind === "working" && files.includes(t.file) ? null : t))
+              }
               draft={draft}
               onDraftChange={setDraft}
             />

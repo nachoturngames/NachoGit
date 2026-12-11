@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use super::cli::{self, Access};
+use super::status::{self, ChangeKind};
 
 /// Whether HEAD points at a commit. It doesn't in a repository with no commits yet.
 fn has_head(dir: &Path) -> Result<bool> {
@@ -59,6 +60,69 @@ pub fn unstage_all(dir: &Path) -> Result<()> {
         cli::write(dir, &["reset", "-q"], None)?;
     } else {
         cli::write(dir, &["rm", "--cached", "--force", "-r", "-q", "."], None)?;
+    }
+    Ok(())
+}
+
+/// Throws away unstaged changes to whole files. A tracked file goes back to
+/// its staged content (its committed content when nothing is staged); an
+/// untracked file is deleted. Staged changes stay. A path that no longer has
+/// unstaged changes is skipped.
+pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let status = status::read(dir)?;
+    let mut restore = Vec::new();
+    let mut remove = Vec::new();
+    for path in paths {
+        if status.conflicted.iter().any(|e| &e.path == path) {
+            bail!("{path} has a merge conflict; resolve it before discarding");
+        }
+        match status.unstaged.iter().find(|e| &e.path == path) {
+            // A nested repository shows as its folder, with a trailing slash.
+            Some(e) if e.status == ChangeKind::Untracked && path.ends_with('/') => bail!(
+                "{path} is a separate Git repository, so NachoGit won't delete it; \
+                 remove the folder yourself if you're sure"
+            ),
+            Some(e) if e.status == ChangeKind::Untracked => remove.push(path.as_str()),
+            Some(_) => restore.push(path.as_str()),
+            None => {}
+        }
+    }
+
+    if !restore.is_empty() {
+        let mut args = vec!["ls-files", "-s", "-z", "--"];
+        args.extend(&restore);
+        let listed = cli::read(dir, &args)?;
+        if let Some(entry) = String::from_utf8_lossy(&listed)
+            .split('\0')
+            .find(|e| e.starts_with("160000 "))
+        {
+            let path = entry.split('\t').nth(1).unwrap_or_default();
+            bail!(
+                "{path} is a submodule; NachoGit can't discard changes in submodules yet. \
+                 Run `git submodule update -- {path}` to go back to its recorded commit"
+            );
+        }
+        let mut args = vec!["restore", "--worktree", "--"];
+        args.extend(&restore);
+        cli::write(dir, &args, None)?;
+    }
+
+    if !remove.is_empty() {
+        let mut args = vec!["clean", "-f", "-q", "--"];
+        args.extend(&remove);
+        cli::write(dir, &args, None)?;
+        // Folders left empty were only there for the deleted files.
+        for path in remove {
+            let mut parent = dir.join(path);
+            while parent.pop() && parent.starts_with(dir) && parent != dir {
+                if std::fs::remove_dir(&parent).is_err() {
+                    break;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -415,6 +479,134 @@ mod tests {
                 .iter()
                 .any(|l| l.text.starts_with("<<<<<<<"))
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_whole_files() {
+        let dir = temp_repo("discard-files");
+        make_commit(&dir, "a.txt", "1\n", "base", 1_000);
+        make_commit(&dir, "gone.txt", "g\n", "more", 2_000);
+        // Staged, then edited again: discarding keeps the staged version.
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        stage_paths(&dir, &["a.txt".into()]).unwrap();
+        fs::write(dir.join("a.txt"), "3\n").unwrap();
+        fs::remove_file(dir.join("gone.txt")).unwrap();
+        fs::create_dir_all(dir.join("new/deep")).unwrap();
+        fs::write(dir.join("new/deep/n.txt"), "n\n").unwrap();
+        fs::write(dir.join("new/keep.txt"), "k\n").unwrap();
+        fs::write(dir.join("[ab].txt"), "x\n").unwrap();
+
+        discard_paths(
+            &dir,
+            &[
+                "a.txt".into(),
+                "gone.txt".into(),
+                "new/deep/n.txt".into(),
+                "[ab].txt".into(),
+                "not-changed.txt".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "2\n");
+        assert_eq!(fs::read_to_string(dir.join("gone.txt")).unwrap(), "g\n");
+        assert!(!dir.join("[ab].txt").exists());
+        // The emptied folder goes too; one still holding a file stays.
+        assert!(!dir.join("new/deep").exists());
+        assert!(dir.join("new/keep.txt").exists());
+
+        let s = status::read(&dir).unwrap();
+        assert_eq!(s.staged.len(), 1);
+        let left: Vec<_> = s.unstaged.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(left, ["new/keep.txt"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_before_the_first_commit() {
+        let dir = temp_repo("discard-unborn");
+        fs::write(dir.join("a.txt"), "1\n").unwrap();
+        stage_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        discard_paths(&dir, &["a.txt".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "1\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_refuses_conflicts_and_nested_repositories() {
+        let dir = temp_repo("discard-refuse");
+        make_commit(&dir, "f.txt", "base\n", "base", 1_000);
+        let nested = dir.join("inner");
+        fs::create_dir_all(&nested).unwrap();
+        git(&nested, &["init", "-q"]);
+        fs::write(nested.join("x.txt"), "x\n").unwrap();
+        let s = status::read(&dir).unwrap();
+        assert_eq!(s.unstaged[0].path, "inner/");
+        let err = discard_paths(&dir, &["inner/".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("separate Git repository"), "{err}");
+        assert!(nested.join("x.txt").exists());
+        fs::remove_dir_all(&nested).unwrap();
+
+        git(&dir, &["switch", "-q", "-c", "topic"]);
+        make_commit(&dir, "f.txt", "theirs\n", "theirs", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        make_commit(&dir, "f.txt", "ours\n", "ours", 3_000);
+        let _ = cli::run(&dir, Access::Write, &["merge", "-q", "topic"], None, &[1]);
+        let err = discard_paths(&dir, &["f.txt".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("merge conflict"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_one_hunk_and_single_lines() {
+        let dir = temp_repo("discard-hunks");
+        let base = lines(20);
+        make_commit(&dir, "f.txt", &base, "base", 1_000);
+        let mut changed = edit(&base, &[(2, "LINE TWO"), (18, "LINE EIGHTEEN")]);
+        changed = changed.replacen("line 6\n", "line 6\nsix and a half\n", 1);
+        fs::write(dir.join("f.txt"), &changed).unwrap();
+        let d = diff::working_file(&dir, "f.txt", None, DiffSource::Unstaged).unwrap();
+        assert_eq!(d.hunks.len(), 2);
+
+        // Discard the second hunk.
+        let pick = HunkPick {
+            id: d.hunks[1].id.clone(),
+            lines: None,
+        };
+        diff::discard_picks(&dir, "f.txt", &[pick]).unwrap();
+        let expected =
+            edit(&base, &[(2, "LINE TWO")]).replacen("line 6\n", "line 6\nsix and a half\n", 1);
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), expected);
+
+        // Discard just the deletion of "line 2": it comes back beside "LINE TWO".
+        let d = diff::working_file(&dir, "f.txt", None, DiffSource::Unstaged).unwrap();
+        let hunk = &d.hunks[0];
+        let del = hunk.lines.iter().position(|l| l.text == "line 2").unwrap();
+        let pick = HunkPick {
+            id: hunk.id.clone(),
+            lines: Some(vec![del]),
+        };
+        diff::discard_picks(&dir, "f.txt", &[pick]).unwrap();
+        let expected = expected.replacen("LINE TWO\n", "line 2\nLINE TWO\n", 1);
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), expected);
+
+        // A stale hunk id is refused rather than applied to other lines.
+        let err = diff::discard_picks(
+            &dir,
+            "f.txt",
+            &[HunkPick {
+                id: "stale".into(),
+                lines: None,
+            }],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("changed since it was shown"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 

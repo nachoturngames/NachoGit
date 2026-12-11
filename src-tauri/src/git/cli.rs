@@ -107,6 +107,13 @@ fn run_with(
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
+    // `git stash` runs git with pathspecs of its own, such as `:/` to remove
+    // untracked files once they're stashed. Literal pathspecs break those:
+    // the files would be stashed and also left in place. NachoGit never
+    // passes it a user's path.
+    if args.first() == Some(&"stash") {
+        cmd.env("GIT_LITERAL_PATHSPECS", "0");
+    }
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }

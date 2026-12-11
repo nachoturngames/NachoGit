@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { RepoSnapshot } from "../types";
+import type { RepoSnapshot, WorkingStatus } from "../types";
+import type { MenuItem } from "./ContextMenu";
 import { Toolbar, type CommitSearch } from "./Toolbar";
 
 const repo: RepoSnapshot = {
@@ -32,6 +33,8 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     onFetch: vi.fn(),
     onPush: vi.fn(),
     onBranch: vi.fn(),
+    onStash: vi.fn(),
+    onApplyStash: vi.fn(),
     onMenu: vi.fn(),
   };
   const onQuery = vi.fn();
@@ -82,6 +85,8 @@ describe("Toolbar commit search", () => {
         onFetch={vi.fn()}
         onPush={vi.fn()}
         onBranch={vi.fn()}
+        onStash={vi.fn()}
+        onApplyStash={vi.fn()}
         onMenu={vi.fn()}
       />,
     );
@@ -137,5 +142,88 @@ describe("Toolbar commit search", () => {
   it("shows no count for a blank query", () => {
     const { input } = renderToolbar({ query: "   ", matches: 0 });
     expect(input.parentElement?.querySelector(".search-count")).toBeNull();
+  });
+});
+
+/** The items of the first menu opened, without separators. */
+function actions(onMenu: ReturnType<typeof vi.fn>) {
+  const items: MenuItem[] = onMenu.mock.calls[0][0].items;
+  return items.filter((i) => i !== "separator");
+}
+
+describe("Toolbar stash", () => {
+  const status = (dirty: boolean): WorkingStatus => ({
+    staged: [],
+    unstaged: dirty ? [{ path: "a.txt", oldPath: null, status: "modified" }] : [],
+    conflicted: [],
+    headId: "abc",
+    headBranch: "main",
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+  });
+  const stash = { name: "stash@{0}", id: "s1", message: "On main: wip" };
+
+  function renderStash(opts: { dirty: boolean; headId?: string | null; stashes?: (typeof stash)[] }) {
+    const handlers = { onStash: vi.fn(), onApplyStash: vi.fn(), onMenu: vi.fn() };
+    render(
+      <Toolbar
+        repo={{ ...repo, headId: opts.headId === undefined ? "abc" : opts.headId, stashes: opts.stashes ?? [] }}
+        status={status(opts.dirty)}
+        busy={null}
+        opening={false}
+        pullMode="default"
+        recent={[]}
+        search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
+        onOpen={vi.fn()}
+        onOpenPath={vi.fn()}
+        onRefresh={vi.fn()}
+        onCheckoutBranch={vi.fn()}
+        onPull={vi.fn()}
+        onPullModeChange={vi.fn()}
+        onFetch={vi.fn()}
+        onPush={vi.fn()}
+        onBranch={vi.fn()}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it("stashes when there are changes", async () => {
+    const user = userEvent.setup();
+    const h = renderStash({ dirty: true });
+    await user.click(screen.getByRole("button", { name: "Stash" }));
+    expect(h.onStash).toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ dirty: false }, "No changes to stash"],
+    [{ dirty: true, headId: null }, "Make a first commit before stashing"],
+  ])("is off for %o and says why", (opts, why) => {
+    renderStash(opts);
+    const button = screen.getByRole("button", { name: "Stash" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", why);
+  });
+
+  it("offers to pop or apply the latest stash", async () => {
+    const user = userEvent.setup();
+    const h = renderStash({ dirty: false, stashes: [stash] });
+    await user.click(screen.getByRole("button", { name: "Stash, or bring a stash back" }));
+    const pop = actions(h.onMenu).find((i) => i.label === "Pop latest stash");
+    expect(pop?.disabled).toBe(false);
+    pop?.onSelect();
+    expect(h.onApplyStash).toHaveBeenCalledWith(stash, true);
+  });
+
+  it("has nothing to pop without stashes", async () => {
+    const user = userEvent.setup();
+    const h = renderStash({ dirty: true });
+    await user.click(screen.getByRole("button", { name: "Stash, or bring a stash back" }));
+    const labels = actions(h.onMenu)
+      .filter((i) => i.disabled)
+      .map((i) => i.label);
+    expect(labels).toEqual(["Pop latest stash", "Apply latest stash"]);
   });
 });

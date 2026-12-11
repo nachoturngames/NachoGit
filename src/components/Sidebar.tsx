@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { laneColor } from "../lib/colors";
-import type { RefInfo, RepoSnapshot } from "../types";
+import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -14,9 +14,11 @@ interface Props {
   /** Double-click: checks out a branch or tag. */
   onCheckout: (ref: RefInfo) => void;
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+  /** Click or right-click on a stash: apply, pop or drop it. */
+  onStashMenu: (e: React.MouseEvent, stash: StashInfo) => void;
 }
 
-export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu }: Props) {
+export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu }: Props) {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -111,7 +113,14 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
         </Section>
         <Section title="Stashes" count={shownStashes.length}>
           {shownStashes.map((s) => (
-            <Item key={s.name} label={s.message} icon="stash" title={s.name} />
+            <Item
+              key={s.name}
+              label={s.message}
+              icon="stash"
+              title={`${s.name} · click to apply, pop or drop`}
+              onClick={(e) => onStashMenu(e, s)}
+              onContextMenu={(e) => onStashMenu(e, s)}
+            />
           ))}
         </Section>
       </div>
@@ -147,7 +156,7 @@ function Item(props: {
   meta?: string;
   active?: boolean;
   title?: string;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
