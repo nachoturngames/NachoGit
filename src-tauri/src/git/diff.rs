@@ -104,6 +104,8 @@ const DIFF_FLAGS: &[&str] = &[
     "--no-textconv",
     "--src-prefix=a/",
     "--dst-prefix=b/",
+    // A submodule as `Subproject commit` lines, whatever `diff.submodule` says.
+    "--submodule=short",
     "-U3",
 ];
 
@@ -216,6 +218,13 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
                     old,
                     new: mode.to_owned(),
                 });
+            }
+            // A submodule (mode 160000) changes as a whole: its two
+            // `Subproject commit` lines aren't lines of a file.
+            if line.starts_with("index ") && line.ends_with(" 160000")
+                || line.ends_with(" mode 160000")
+            {
+                diff.line_ops = false;
             }
             if line.starts_with("new file mode")
                 || line.starts_with("deleted file mode")

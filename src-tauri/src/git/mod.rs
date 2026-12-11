@@ -11,4 +11,6 @@ pub mod repo;
 pub mod status;
 
 #[cfg(test)]
+mod edge_cases;
+#[cfg(test)]
 pub mod test_support;
