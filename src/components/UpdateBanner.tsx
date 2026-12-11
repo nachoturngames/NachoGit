@@ -13,7 +13,7 @@ type State =
  * install it. Development builds don't check: they have no signed release to
  * compare against.
  */
-export function UpdateBanner() {
+export function UpdateBanner({ hidden = false }: { hidden?: boolean }) {
   const [state, setState] = useState<State>({ phase: "idle" });
   const [dismissed, setDismissed] = useState(false);
 
@@ -31,7 +31,7 @@ export function UpdateBanner() {
     };
   }, []);
 
-  if (state.phase === "idle" || dismissed) return null;
+  if (state.phase === "idle" || dismissed || hidden) return null;
   const { update } = state;
 
   async function install() {

@@ -11,7 +11,7 @@ Thanks for helping out!
 To build installers locally, turn off the updater bundles, which need the release signing key:
 
 ```bash
-pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+pnpm tauri build --config src-tauri/tauri.no-updater.conf.json
 ```
 
 ## Before opening a pull request
