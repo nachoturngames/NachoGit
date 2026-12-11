@@ -124,7 +124,7 @@ export function CommitGraph({ repo, selected, onSelect, scrollRequest }: Props) 
     e.preventDefault();
     const startX = e.clientX;
     const startW = graphW;
-    const maxW = GRAPH_PAD * 2 + Math.max(repo.graph.width, 1) * LANE_W;
+    const maxW = Math.max(MIN_GRAPH_W, GRAPH_PAD * 2 + Math.max(repo.graph.width, 1) * LANE_W);
     const move = (ev: PointerEvent) =>
       setGraphW(Math.min(maxW, Math.max(MIN_GRAPH_W, startW + ev.clientX - startX)));
     const up = () => {

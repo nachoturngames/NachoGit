@@ -33,11 +33,17 @@ function App() {
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
+  // Only the newest `load` may apply its result, so a slow open can't replace
+  // a repository chosen after it.
+  const loadSeq = useRef(0);
+
   const load = useCallback(async (path: string, keepSelection = false) => {
+    const seq = ++loadSeq.current;
     setOpening(path);
     setError(null);
     try {
       const snap = await openRepo(path);
+      if (seq !== loadSeq.current) return;
       const prev = repoRef.current;
       const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
       const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
@@ -49,9 +55,9 @@ function App() {
       setSelected(next);
       if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
     } catch (e) {
-      setError(String(e));
+      if (seq === loadSeq.current) setError(String(e));
     } finally {
-      setOpening(null);
+      if (seq === loadSeq.current) setOpening(null);
     }
   }, []);
 
@@ -69,12 +75,18 @@ function App() {
       });
   }, [load]);
 
+  // Another repository's details would show stale parents until the fetch lands.
+  const repoPath = repo?.path;
+  useEffect(() => setDetails(null), [repoPath]);
+
   // Fetch details for the selected commit, ignoring responses that arrive
   // after the selection has moved on.
   const selectedId = repo && selected >= 0 ? repo.commits[selected]?.id : undefined;
   useEffect(() => {
     if (!repo || !selectedId) {
       setDetails(null);
+      setDetailsLoading(false);
+      setDetailsError(null);
       return;
     }
     let current = true;
@@ -118,7 +130,9 @@ function App() {
           </div>
         )}
         <nav className="actions">
-          <button onClick={chooseRepo}>Open</button>
+          <button onClick={chooseRepo} disabled={opening !== null}>
+            Open
+          </button>
           {repo && (
             <button onClick={() => load(repo.path, true)} disabled={opening !== null} title="Reload the repository">
               Refresh

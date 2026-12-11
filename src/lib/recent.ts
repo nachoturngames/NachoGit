@@ -10,15 +10,21 @@ export function recentRepos(): string[] {
   }
 }
 
+/** Saves the list, best effort: full or blocked storage just means it isn't remembered. */
+function save(list: string[]): string[] {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list));
+  } catch {
+    // Keep the in-memory list; it just won't survive a restart.
+  }
+  return list;
+}
+
 /** Moves `path` to the front of the recent list. */
 export function rememberRepo(path: string): string[] {
-  const next = [path, ...recentRepos().filter((p) => p !== path)].slice(0, MAX);
-  localStorage.setItem(KEY, JSON.stringify(next));
-  return next;
+  return save([path, ...recentRepos().filter((p) => p !== path)].slice(0, MAX));
 }
 
 export function forgetRepo(path: string): string[] {
-  const next = recentRepos().filter((p) => p !== path);
-  localStorage.setItem(KEY, JSON.stringify(next));
-  return next;
+  return save(recentRepos().filter((p) => p !== path));
 }

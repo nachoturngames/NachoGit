@@ -35,7 +35,8 @@ export function DetailsPanel({ details, loading, error, onJump }: Props) {
   const [summary, ...bodyLines] = details.message.split("\n");
   const body = bodyLines.join("\n").trim();
   const { author, committer } = details;
-  const sameCommitter = author.name === committer.name && author.email === committer.email;
+  const sameCommitter =
+    author.name === committer.name && author.email === committer.email && author.time === committer.time;
 
   return (
     <aside className={`details${loading ? " stale" : ""}`}>

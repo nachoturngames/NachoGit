@@ -67,7 +67,12 @@ export function Sidebar({ repo, onJump }: Props) {
           {shownRemotes.map(([name, refs]) => (
             <Section key={name} title={name} count={refs.length} nested>
               {refs.map((r) => (
-                <Item key={r.name} label={r.short.slice(name.length + 1)} icon="⎇" onClick={() => onJump(r.target)} />
+                <Item
+                  key={r.name}
+                  label={r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short}
+                  icon="⎇"
+                  onClick={() => onJump(r.target)}
+                />
               ))}
             </Section>
           ))}
