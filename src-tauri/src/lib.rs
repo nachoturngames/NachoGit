@@ -9,16 +9,28 @@ use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
 
 /// Runs blocking git work off the async runtime and turns errors into
-/// messages the frontend can show.
+/// messages the frontend can show. A panic in the work becomes an error too,
+/// so a bug in one command can't take the app down.
 async fn blocking<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> anyhow::Result<T> + Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    match tauri::async_runtime::spawn_blocking(work).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => {
+            let message = format!("{e:#}");
+            log::warn!("{message}");
+            Err(message)
+        }
+        // The panic hook has already logged where it happened. Keep the start of
+        // this message in step with INTERNAL_ERROR in src/api.ts.
+        Err(_) => Err(
+            "NachoGit hit an internal error and stopped this operation. \
+             Please report it and attach NachoGit's log file."
+                .to_owned(),
+        ),
+    }
 }
 
 #[tauri::command]
@@ -138,6 +150,32 @@ async fn push(path: PathBuf, force: bool, branch: Option<String>) -> Result<(), 
     blocking(move || git::remote::push(&path, force, branch.as_deref())).await
 }
 
+/// Opens the folder holding NachoGit's log files, to attach one to a bug report.
+#[tauri::command]
+fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    use tauri_plugin_opener::OpenerExt;
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Logs panics with their location before the default hook prints them.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        log::error!(
+            "panic on thread {}: {info}\n{}",
+            thread.name().unwrap_or("unnamed"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        default(info);
+    }));
+}
+
 /// The repository path given on the command line (`nachogit ~/code/project`),
 /// made absolute. Flags such as macOS's `-psn_…` are skipped.
 #[tauri::command]
@@ -151,10 +189,37 @@ fn launch_path() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    log_panics();
+    let result = tauri::Builder::default()
+        // First, so the other plugins' setup is logged too.
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                })
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("nachogit".to_owned()),
+                    }),
+                ])
+                // Up to three 2 MB files: today's and the two before it.
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(2))
+                .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            log::info!(
+                "NachoGit {} on {} {}",
+                app.package_info().version,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
             #[cfg(desktop)]
             {
                 app.handle()
@@ -169,6 +234,7 @@ pub fn run() {
             open_repo,
             commit_details,
             launch_path,
+            open_log_folder,
             working_status,
             working_file_diff,
             commit_file_diff,
@@ -186,6 +252,10 @@ pub fn run() {
             pull,
             push,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        log::error!("NachoGit couldn't start: {e}");
+        eprintln!("NachoGit couldn't start: {e}");
+        std::process::exit(1);
+    }
 }

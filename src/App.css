@@ -1445,3 +1445,42 @@ button.danger {
 .ref-badge {
   cursor: default;
 }
+
+/* ---------- Crash screen (ErrorBoundary) ---------- */
+
+.crash {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 720px;
+  height: 100vh;
+  margin: 0 auto;
+  padding: 48px 24px;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.crash h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.crash p {
+  margin: 0;
+}
+
+.crash .git-output {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  white-space: pre-wrap;
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+}

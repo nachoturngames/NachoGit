@@ -6,7 +6,10 @@ import {
   createBranch,
   deleteBranch,
   fetchAll,
+  INTERNAL_ERROR,
   launchPath,
+  logError,
+  openLogFolder,
   openRepo,
   pickRepoFolder,
   pull,
@@ -74,10 +77,17 @@ function App() {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setErrorState] = useState<AppError | null>(null);
-  const setError = useCallback(
-    (e: unknown, action?: AppError["action"]) => setErrorState(e === null ? null : { message: String(e), action }),
-    [],
-  );
+  const setError = useCallback((e: unknown, action?: AppError["action"]) => {
+    if (e === null) return setErrorState(null);
+    const message = String(e);
+    // A bug in NachoGit rather than a git error: point at the log to report it with.
+    if (!action && message.startsWith(INTERNAL_ERROR))
+      action = {
+        label: "Open log folder",
+        run: () => void openLogFolder().catch((err) => logError(`Couldn't open the log folder: ${err}`)),
+      };
+    setErrorState({ message, action });
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.

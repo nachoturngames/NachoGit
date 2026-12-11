@@ -160,11 +160,15 @@ fn parse(out: &str) -> WorkingStatus {
                 }
             }
             // Untracked: `? path`
-            b'?' => status.unstaged.push(StatusEntry {
-                path: record[2..].to_owned(),
-                old_path: None,
-                status: ChangeKind::Untracked,
-            }),
+            b'?' => {
+                if let Some(path) = record.get(2..) {
+                    status.unstaged.push(StatusEntry {
+                        path: path.to_owned(),
+                        old_path: None,
+                        status: ChangeKind::Untracked,
+                    });
+                }
+            }
             _ => {}
         }
     }

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
   CheckoutTarget,
   CommitDetails,
@@ -107,3 +108,19 @@ export function pull(path: string, mode: PullMode): Promise<void> {
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });
 }
+
+/** Opens the folder with NachoGit's log files, for attaching one to a bug report. */
+export function openLogFolder(): Promise<void> {
+  return invoke("open_log_folder");
+}
+
+/** Writes an error to NachoGit's log file (and the console). Never throws. */
+export function logError(message: string): void {
+  console.error(message);
+  writeLogError(message).catch(() => {
+    // Logging is best effort; the console has it.
+  });
+}
+
+/** The start of the message a command returns when it hit a bug in NachoGit itself. */
+export const INTERNAL_ERROR = "NachoGit hit an internal error";

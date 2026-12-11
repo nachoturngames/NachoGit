@@ -29,7 +29,7 @@ pub enum PullMode {
 
 /// Fetches every remote, pruning remote branches that were deleted there.
 pub fn fetch(dir: &Path) -> Result<()> {
-    cli::write(dir, &["fetch", "--all", "--prune"], None)?;
+    cli::network(dir, Access::Write, &["fetch", "--all", "--prune"])?;
     Ok(())
 }
 
@@ -51,7 +51,7 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
         PullMode::Merge => args.extend(["--no-rebase", "--ff"]),
         PullMode::Rebase => args.push("--rebase"),
     }
-    cli::write(dir, &args, None)?;
+    cli::network(dir, Access::Write, &args)?;
     Ok(())
 }
 
@@ -117,7 +117,7 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
             .map(|dest| format!("refs/heads/{branch}:{dest}")),
     );
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    cli::write(dir, &args, None)?;
+    cli::network(dir, Access::Write, &args)?;
     if let Some(merge) = track {
         cli::write(
             dir,
@@ -181,7 +181,7 @@ fn remote_has(dir: &Path, remote: &str, full: &str) -> Result<bool> {
         .next()
         .unwrap_or_default()
         .to_owned();
-    let out = cli::read(dir, &["ls-remote", "--", &url, full])?;
+    let out = cli::network(dir, Access::Read, &["ls-remote", "--", &url, full])?;
     Ok(!out.is_empty())
 }
 
