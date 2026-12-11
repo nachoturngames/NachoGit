@@ -7,9 +7,9 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -123,14 +123,13 @@ fn run_with(
 
     // Feed stdin and drain stdout and stderr on their own threads: if git
     // fills one pipe while we block on another, both sides wait forever.
-    let writer = match (stdin, child.stdin.take()) {
-        (Some(input), Some(mut pipe)) => {
-            let input = input.to_vec();
-            // Dropping `pipe` when the thread ends closes git's stdin.
-            Some(std::thread::spawn(move || pipe.write_all(&input)))
-        }
-        _ => None,
-    };
+    // The writer isn't waited for: a write error means git exited early, and
+    // git's own message says more.
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let input = input.to_vec();
+        // Dropping `pipe` when the thread ends closes git's stdin.
+        std::thread::spawn(move || pipe.write_all(&input));
+    }
     let last_output = Arc::new(AtomicU64::new(0));
     let stdout = drain(child.stdout.take(), &last_output, started);
     let stderr = drain(child.stderr.take(), &last_output, started);
@@ -143,23 +142,22 @@ fn run_with(
         Some(idle) => wait_or_stop(&mut child, idle, &last_output, started)?,
     };
     let status = child.wait().context("git didn't finish")?;
-    let stdout = finish(stdout);
-    let stderr = finish(stderr);
-    if let Some(writer) = writer {
-        // A write error usually means git exited early; its own message is more useful.
-        let _ = writer.join();
-    }
+    let deadline = Instant::now() + PIPE_GRACE;
+    let stdout = finish(stdout, deadline)?;
+    let stderr = finish(stderr, deadline)?;
 
     let name = args.first().copied().unwrap_or("");
+    let logged = loggable(args);
     let code = status.code().unwrap_or(-1);
     let elapsed = started.elapsed();
     if timed_out {
         let quiet = idle.unwrap_or_default().as_secs();
-        log::warn!("git {args:?} stopped after {quiet}s without output");
+        log::warn!("git {logged} stopped after {quiet}s without output");
         let said = clean_progress(&String::from_utf8_lossy(&stderr));
         bail!(
-            "git {name} stopped responding: nothing came back from the remote for {}, so \
-             NachoGit stopped it. Check your connection and try again.{}",
+            "git {name} stopped responding: it showed no progress for {}, so NachoGit stopped \
+             it. Either the remote stopped answering, or a hook or credential helper ran \
+             that long without printing anything. Check your connection and try again.{}",
             if quiet >= 60 {
                 format!("{} minutes", quiet / 60)
             } else {
@@ -173,7 +171,7 @@ fn run_with(
         );
     }
     if code != 0 && !ok_codes.contains(&code) {
-        log::info!("git {args:?} exited with {code} after {elapsed:.1?}");
+        log::info!("git {logged} exited with {code} after {elapsed:.1?}");
         let stderr = clean_progress(&String::from_utf8_lossy(&stderr));
         let stdout = String::from_utf8_lossy(&stdout);
         let message = if stderr.is_empty() {
@@ -184,9 +182,20 @@ fn run_with(
         bail!("git {name} failed: {message}");
     }
     if access == Access::Write || elapsed > Duration::from_secs(1) {
-        log::debug!("git {args:?} took {elapsed:.1?}");
+        log::debug!("git {logged} took {elapsed:.1?}");
     }
     Ok(stdout)
+}
+
+/// How long to wait for git's output pipes to close once git has exited. A
+/// process git started, such as a hook's background job, can hold them open
+/// after git is gone; what git itself wrote has been read by then.
+const PIPE_GRACE: Duration = Duration::from_secs(5);
+
+/// What has been read from one of git's pipes, and word of when it closes.
+struct Reader {
+    out: Arc<Mutex<Vec<u8>>>,
+    closed: mpsc::Receiver<std::io::Result<()>>,
 }
 
 /// Reads a pipe to the end on another thread, noting when output last arrived.
@@ -194,32 +203,72 @@ fn drain(
     pipe: Option<impl Read + Send + 'static>,
     last_output: &Arc<AtomicU64>,
     started: Instant,
-) -> Option<JoinHandle<Vec<u8>>> {
+) -> Option<Reader> {
     let mut pipe = pipe?;
     let last_output = Arc::clone(last_output);
-    Some(std::thread::spawn(move || {
-        let mut out = Vec::new();
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let (send, closed) = mpsc::channel();
+    let sink = Arc::clone(&out);
+    std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
-        loop {
+        let result = loop {
             match pipe.read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) => break Ok(()),
                 Ok(n) => {
-                    out.extend_from_slice(&buf[..n]);
+                    lock(&sink).extend_from_slice(&buf[..n]);
                     last_output.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => {
-                    log::warn!("reading git's output failed: {e}");
-                    break;
-                }
+                Err(e) => break Err(e),
             }
-        }
-        out
-    }))
+        };
+        let _ = send.send(result);
+    });
+    Some(Reader { out, closed })
 }
 
-fn finish(reader: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    reader.and_then(|r| r.join().ok()).unwrap_or_default()
+/// Everything read from the pipe once it closes, or by `deadline` if
+/// something other than git still holds it open.
+fn finish(reader: Option<Reader>, deadline: Instant) -> Result<Vec<u8>> {
+    let Some(reader) = reader else {
+        return Ok(Vec::new());
+    };
+    match reader
+        .closed
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        Ok(Ok(())) | Err(RecvTimeoutError::Disconnected) => {}
+        Ok(Err(e)) => return Err(e).context("couldn't read git's output"),
+        Err(RecvTimeoutError::Timeout) => {
+            log::warn!("git exited, but a process it started kept its output open; going on");
+        }
+    }
+    Ok(std::mem::take(&mut *lock(&reader.out)))
+}
+
+fn lock(out: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    // The reader only appends, so the bytes are whole even if it panicked.
+    out.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `args` for the log, without passwords or tokens in remote URLs: the log
+/// is meant to be attached to bug reports.
+fn loggable(args: &[&str]) -> String {
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| match arg.find("://") {
+            Some(scheme) => {
+                let rest = &arg[scheme + 3..];
+                let host = rest.find('/').unwrap_or(rest.len());
+                match rest[..host].rfind('@') {
+                    Some(at) => format!("{}://***{}", &arg[..scheme], &rest[at..]),
+                    None => (*arg).to_owned(),
+                }
+            }
+            None => (*arg).to_owned(),
+        })
+        .collect();
+    format!("{args:?}")
 }
 
 /// Waits for `child`, stopping it and everything it started once it has been
@@ -360,6 +409,38 @@ mod tests {
             "Push denied: approval is missing\nTo example.com:team/repo.git\n \
              ! [remote rejected] main -> main (pre-receive hook declined)"
         );
+    }
+
+    #[test]
+    fn credentials_stay_out_of_the_log() {
+        assert_eq!(
+            loggable(&["ls-remote", "https://me:s3cret@example.com/r.git", "main"]),
+            r#"["ls-remote", "https://***@example.com/r.git", "main"]"#
+        );
+        // No userinfo, or an @ only in the path: left alone.
+        assert_eq!(
+            loggable(&[
+                "push",
+                "https://example.com/@team/r.git",
+                "git@example.com:r.git"
+            ]),
+            r#"["push", "https://example.com/@team/r.git", "git@example.com:r.git"]"#
+        );
+    }
+
+    /// A process git leaves running with its output open doesn't keep the
+    /// command waiting.
+    #[cfg(unix)]
+    #[test]
+    fn a_lingering_child_does_not_hold_up_the_result() {
+        let dir = temp_repo("cli-linger");
+        git(&dir, &["config", "alias.linger", "!echo done; sleep 985 &"]);
+        let started = Instant::now();
+        let out = write(&dir, &["linger"], None).unwrap();
+        assert!(started.elapsed() < PIPE_GRACE + Duration::from_secs(5));
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
+        let _ = Command::new("pkill").args(["-f", "sleep 985"]).status();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
