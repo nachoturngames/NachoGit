@@ -16,6 +16,10 @@ pub struct WorkingStatus {
     pub unstaged: Vec<StatusEntry>,
     /// Paths with unresolved merge conflicts.
     pub conflicted: Vec<StatusEntry>,
+    /// The commit HEAD points at; None before the first commit.
+    pub head_id: Option<String>,
+    /// The checked-out branch; None when HEAD is detached.
+    pub head_branch: Option<String>,
 }
 
 #[cfg(test)]
@@ -68,6 +72,7 @@ pub fn read(dir: &Path) -> Result<WorkingStatus> {
         &[
             "status",
             "--porcelain=v2",
+            "--branch",
             "-z",
             "--untracked-files=all",
             "--ignore-submodules=dirty",
@@ -84,6 +89,14 @@ fn parse(out: &str) -> WorkingStatus {
     while let Some(record) = records.next() {
         let kind = record.as_bytes()[0];
         match kind {
+            // Headers: `# branch.oid <id|(initial)>`, `# branch.head <name|(detached)>`.
+            b'#' => {
+                if let Some(id) = record.strip_prefix("# branch.oid ") {
+                    status.head_id = (id != "(initial)").then(|| id.to_owned());
+                } else if let Some(name) = record.strip_prefix("# branch.head ") {
+                    status.head_branch = (name != "(detached)").then(|| name.to_owned());
+                }
+            }
             // Ordinary change: `1 XY sub mH mI mW hH hI path`
             // Rename or copy:  `2 XY sub mH mI mW hH hI Xscore path\0origPath`
             b'1' | b'2' => {
@@ -161,6 +174,9 @@ mod tests {
     #[test]
     fn parses_every_record_kind() {
         let out = [
+            "# branch.oid 0123abcd",
+            "# branch.head main",
+            "# branch.upstream origin/main",
             "1 M. N... 100644 100644 100644 aaa bbb staged.txt",
             "1 .M N... 100644 100644 100644 aaa aaa unstaged.txt",
             "1 MM N... 100644 100644 100644 aaa bbb both.txt",
@@ -200,6 +216,14 @@ mod tests {
             s.conflicted,
             [entry("conflict.txt", ChangeKind::Conflicted)]
         );
+        assert_eq!(s.head_id.as_deref(), Some("0123abcd"));
+        assert_eq!(s.head_branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn unborn_and_detached_heads_have_no_id_or_branch() {
+        let s = parse("# branch.oid (initial)\0# branch.head (detached)\0");
+        assert_eq!((s.head_id, s.head_branch), (None, None));
     }
 
     #[test]

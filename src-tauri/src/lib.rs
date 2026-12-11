@@ -87,8 +87,13 @@ async fn apply_hunks(
 }
 
 #[tauri::command]
-async fn commit(path: PathBuf, message: String, amend: bool) -> Result<(), String> {
-    blocking(move || git::index::commit(&path, &message, amend)).await
+async fn commit(
+    path: PathBuf,
+    message: String,
+    amend: bool,
+    expected_head: Option<String>,
+) -> Result<(), String> {
+    blocking(move || git::index::commit(&path, &message, amend, expected_head.as_deref())).await
 }
 
 /// The repository path given on the command line (`nachogit ~/code/project`),

@@ -21,6 +21,12 @@ pub struct FileDiff {
     pub line_ops: bool,
     /// The diff was longer than the display limit and was cut short.
     pub truncated: bool,
+    /// The file is in an unresolved merge conflict. Its hunks, if any, come
+    /// from git's combined diff of the working file against both sides.
+    pub conflict: bool,
+    /// The file mode changed, e.g. it became executable. Hunk and line
+    /// operations leave this out; staging the whole file includes it.
+    pub mode_change: Option<ModeChange>,
     pub hunks: Vec<Hunk>,
     /// Git's file header (`diff --git` … `+++`), reused verbatim in patches.
     #[serde(skip)]
@@ -29,8 +35,19 @@ pub struct FileDiff {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ModeChange {
+    pub old: String,
+    pub new: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Hunk {
-    /// The full `@@ … @@` line. Also identifies the hunk when staging it.
+    /// Fingerprint of the header and every line. Identifies the hunk when
+    /// staging it, so a selection made on content that has since changed is
+    /// rejected rather than applied to lines the user never saw.
+    pub id: String,
+    /// The full `@@ … @@` line.
     pub header: String,
     pub old_start: u32,
     pub old_lines: u32,
@@ -70,16 +87,25 @@ pub enum DiffSource {
     Untracked,
 }
 
-/// One hunk to stage or unstage. `lines` lists indices into the hunk's
-/// lines; None takes the whole hunk.
+/// One hunk to stage or unstage: the [`Hunk::id`] it was shown with, and
+/// indices into its lines (None takes the whole hunk).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HunkPick {
-    pub header: String,
+    pub id: String,
     pub lines: Option<Vec<usize>>,
 }
 
-const DIFF_FLAGS: &[&str] = &["diff", "--no-ext-diff", "--no-textconv", "-U3"];
+/// Explicit prefixes override `diff.noprefix` and `diff.mnemonicPrefix`, so
+/// patches built from this output strip to the right paths in `git apply`.
+const DIFF_FLAGS: &[&str] = &[
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "-U3",
+];
 
 /// Diff of one file in the working tree or index.
 pub fn working_file(
@@ -140,6 +166,8 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
         binary: false,
         line_ops: utf8,
         truncated: false,
+        conflict: false,
+        mode_change: None,
         hunks: Vec::new(),
         header: Vec::new(),
     };
@@ -147,14 +175,20 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
     let mut old_no = 0;
     let mut new_no = 0;
     let mut total = 0usize;
+    // Number of sign columns per line: 1, or one per parent in a combined diff.
+    let mut signs = 1usize;
+    let mut old_mode = None;
 
     for line in text.split('\n') {
-        if line.starts_with("diff --git") && !diff.hunks.is_empty() {
+        if (line.starts_with("diff --git") || line.starts_with("diff --cc"))
+            && !diff.hunks.is_empty()
+        {
             // A second file section (e.g. both sides of a rename); one file is enough.
             break;
         }
-        if let Some(hunk) = parse_hunk_header(line) {
+        if let Some((hunk, parents)) = parse_hunk_header(line) {
             in_header = false;
+            signs = parents;
             old_no = hunk.old_start;
             new_no = hunk.new_start;
             diff.hunks.push(hunk);
@@ -164,11 +198,29 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
             if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
                 diff.binary = true;
             }
+            // `git diff` shows an unmerged path as a combined diff of the
+            // working file against both sides, or just names it when there's
+            // no text to compare (e.g. one side deleted the file).
+            if line.starts_with("diff --cc ")
+                || line.starts_with("diff --combined ")
+                || line.starts_with("* Unmerged path ")
+            {
+                diff.conflict = true;
+                diff.line_ops = false;
+            }
+            if let Some(mode) = line.strip_prefix("old mode ") {
+                old_mode = Some(mode.to_owned());
+            }
+            if let Some(mode) = line.strip_prefix("new mode ") {
+                diff.mode_change = old_mode.take().map(|old| ModeChange {
+                    old,
+                    new: mode.to_owned(),
+                });
+            }
             if line.starts_with("new file mode")
                 || line.starts_with("deleted file mode")
                 || line.starts_with("rename from")
                 || line.starts_with("copy from")
-                || line.starts_with("@@@")
             {
                 diff.line_ops = false;
             }
@@ -185,20 +237,32 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
             diff.line_ops = false;
             break;
         }
-        let (kind, rest) = match line.as_bytes().first() {
-            Some(b' ') => (LineKind::Context, &line[1..]),
-            Some(b'+') => (LineKind::Add, &line[1..]),
-            Some(b'-') => (LineKind::Del, &line[1..]),
-            Some(b'\\') => {
-                if let Some(last) = hunk.lines.last_mut() {
-                    last.no_newline = true;
-                }
-                continue;
+        if line.starts_with('\\') {
+            if let Some(last) = hunk.lines.last_mut() {
+                last.no_newline = true;
             }
-            // The empty string after the final newline, or anything unexpected.
-            _ => continue,
+            continue;
+        }
+        // The empty string after the final newline, or anything unexpected.
+        let Some(prefix) = line.get(..signs) else {
+            continue;
+        };
+        if !prefix.bytes().all(|b| matches!(b, b' ' | b'+' | b'-')) {
+            continue;
+        }
+        let rest = &line[signs..];
+        // In a combined diff a line missing from the result has a `-` in some
+        // column, and a line new to the result has a `+`.
+        let kind = if prefix.contains('-') {
+            LineKind::Del
+        } else if prefix.contains('+') {
+            LineKind::Add
+        } else {
+            LineKind::Context
         };
         let (o, n) = match kind {
+            // A combined diff has several old sides; only the result is numbered.
+            _ if signs > 1 => (None, (kind != LineKind::Del).then_some(new_no)),
             LineKind::Context => (Some(old_no), Some(new_no)),
             LineKind::Add => (None, Some(new_no)),
             LineKind::Del => (Some(old_no), None),
@@ -222,30 +286,76 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
     if diff.binary || diff.hunks.is_empty() {
         diff.line_ops = false;
     }
+    for hunk in &mut diff.hunks {
+        hunk.id = fingerprint(hunk);
+    }
     diff
 }
 
-/// Parses `@@ -a,b +c,d @@ section`. Counts default to 1 when left out.
-fn parse_hunk_header(line: &str) -> Option<Hunk> {
-    let rest = line.strip_prefix("@@ -")?;
-    let end = rest.find(" @@")?;
-    let (old, new) = rest[..end].split_once(" +")?;
+/// A stable hash (64-bit FNV-1a) of everything shown for a hunk.
+fn fingerprint(hunk: &Hunk) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    feed(hunk.header.as_bytes());
+    for line in &hunk.lines {
+        let kind = match line.kind {
+            LineKind::Context => b" ",
+            LineKind::Add => b"+",
+            LineKind::Del => b"-",
+        };
+        feed(b"\n");
+        feed(kind);
+        feed(line.text.as_bytes());
+        if line.no_newline {
+            feed(b"\\");
+        }
+    }
+    format!("{hash:016x}")
+}
+
+/// Parses `@@ -a,b +c,d @@ section`, or a combined diff's
+/// `@@@ -a,b -c,d +e,f @@@`, returning the hunk and its number of parents.
+/// Counts default to 1 when left out. For a combined diff the old range is
+/// the first parent's.
+fn parse_hunk_header(line: &str) -> Option<(Hunk, usize)> {
+    let ats = line.bytes().take_while(|&b| b == b'@').count();
+    if ats < 2 {
+        return None;
+    }
+    let marker = &line[..ats];
+    let rest = line[ats..].strip_prefix(' ')?;
+    let end = rest.find(&format!(" {marker}"))?;
+    let ranges: Vec<&str> = rest[..end].split(' ').collect();
+    let parents = ats - 1;
+    if ranges.len() != parents + 1 {
+        return None;
+    }
     let range = |s: &str| -> Option<(u32, u32)> {
         match s.split_once(',') {
             Some((start, len)) => Some((start.parse().ok()?, len.parse().ok()?)),
             None => Some((s.parse().ok()?, 1)),
         }
     };
-    let (old_start, old_lines) = range(old)?;
-    let (new_start, new_lines) = range(new)?;
-    Some(Hunk {
+    let (old_start, old_lines) = range(ranges[0].strip_prefix('-')?)?;
+    for other in &ranges[1..parents] {
+        range(other.strip_prefix('-')?)?;
+    }
+    let (new_start, new_lines) = range(ranges[parents].strip_prefix('+')?)?;
+    let hunk = Hunk {
+        id: String::new(),
         header: line.to_owned(),
         old_start,
         old_lines,
         new_start,
         new_lines,
         lines: Vec::new(),
-    })
+    };
+    Some((hunk, parents))
 }
 
 /// Builds a patch holding only the picked hunks and lines.
@@ -269,7 +379,7 @@ pub fn build_patch(diff: &FileDiff, picks: &[HunkPick], reverse: bool) -> Result
         let hunk = diff
             .hunks
             .iter()
-            .find(|h| h.header == pick.header)
+            .find(|h| h.id == pick.id)
             .context("the file changed since it was shown; refresh and try again")?;
         chosen.push((hunk, pick.lines.as_deref()));
     }
@@ -343,8 +453,16 @@ pub fn build_patch(diff: &FileDiff, picks: &[HunkPick], reverse: bool) -> Result
     if out.is_empty() {
         bail!("nothing selected to stage");
     }
-    let mut patch = diff.header.join("\n");
-    patch.push('\n');
+    // Patches carry content only. Leaving out the mode lines keeps the
+    // index's current mode, so a picked line doesn't also stage (or unstage)
+    // a mode change the user didn't pick.
+    let mut patch = String::new();
+    for line in &diff.header {
+        if !line.starts_with("old mode ") && !line.starts_with("new mode ") {
+            patch.push_str(line);
+            patch.push('\n');
+        }
+    }
     patch.push_str(&out);
     Ok(patch)
 }
@@ -440,12 +558,12 @@ index 1111111..2222222 100644
     #[test]
     fn staging_selected_lines_keeps_unpicked_deletions_as_context() {
         let d = parse("f.txt", SAMPLE.as_bytes());
-        let header = d.hunks[0].header.clone();
+        let id = d.hunks[0].id.clone();
         // Pick only "+two and a half" (index 3).
         let patch = build_patch(
             &d,
             &[HunkPick {
-                header,
+                id,
                 lines: Some(vec![3]),
             }],
             false,
@@ -461,12 +579,12 @@ index 1111111..2222222 100644
     #[test]
     fn unstaging_selected_lines_keeps_unpicked_additions_as_context() {
         let d = parse("f.txt", SAMPLE.as_bytes());
-        let header = d.hunks[0].header.clone();
+        let id = d.hunks[0].id.clone();
         // Pick only "-two" (index 1).
         let patch = build_patch(
             &d,
             &[HunkPick {
-                header,
+                id,
                 lines: Some(vec![1]),
             }],
             true,
@@ -485,7 +603,7 @@ index 1111111..2222222 100644
         let patch = build_patch(
             &d,
             &[HunkPick {
-                header: d.hunks[1].header.clone(),
+                id: d.hunks[1].id.clone(),
                 lines: None,
             }],
             false,
@@ -495,17 +613,100 @@ index 1111111..2222222 100644
     }
 
     #[test]
-    fn stale_hunk_headers_are_rejected() {
-        let d = parse("f.txt", SAMPLE.as_bytes());
+    fn stale_hunks_are_rejected_even_with_the_same_header() {
+        let shown = parse("f.txt", SAMPLE.as_bytes());
+        // Same header and line counts, different text.
+        let now = parse("f.txt", SAMPLE.replace("+TWO", "+2").as_bytes());
+        assert_eq!(shown.hunks[0].header, now.hunks[0].header);
+        assert_ne!(shown.hunks[0].id, now.hunks[0].id);
         let err = build_patch(
-            &d,
+            &now,
             &[HunkPick {
-                header: "@@ -1,2 +1,2 @@".into(),
+                id: shown.hunks[0].id.clone(),
                 lines: None,
             }],
             false,
         )
         .unwrap_err();
         assert!(err.to_string().contains("changed since"));
+        // The second hunk didn't change, so its old id still works.
+        assert_eq!(shown.hunks[1].id, now.hunks[1].id);
+    }
+
+    #[test]
+    fn mode_changes_are_reported_and_left_out_of_patches() {
+        let raw = SAMPLE.replacen(
+            "index 1111111..2222222 100644\n",
+            "old mode 100644\nnew mode 100755\nindex 1111111..2222222\n",
+            1,
+        );
+        let d = parse("f.txt", raw.as_bytes());
+        assert!(d.line_ops);
+        assert_eq!(
+            d.mode_change,
+            Some(ModeChange {
+                old: "100644".into(),
+                new: "100755".into()
+            })
+        );
+        let patch = build_patch(
+            &d,
+            &[HunkPick {
+                id: d.hunks[0].id.clone(),
+                lines: None,
+            }],
+            false,
+        )
+        .unwrap();
+        assert!(!patch.contains("mode"), "{patch}");
+        assert!(patch.starts_with("diff --git a/f.txt b/f.txt\nindex"));
+    }
+
+    #[test]
+    fn combined_conflict_diffs_show_their_lines() {
+        let raw = "diff --cc f.txt
+index 1111111,2222222..0000000
+--- a/f.txt
++++ b/f.txt
+@@@ -1,2 -1,2 +1,6 @@@
+  same
+++<<<<<<< HEAD
+ +ours
+++=======
++ theirs
+++>>>>>>> topic
+- old
+";
+        let d = parse("f.txt", raw.as_bytes());
+        assert!(d.conflict);
+        assert!(!d.line_ops);
+        assert_eq!(d.hunks.len(), 1);
+        let h = &d.hunks[0];
+        assert_eq!((h.old_start, h.new_start, h.new_lines), (1, 1, 6));
+        let texts: Vec<&str> = h.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "same",
+                "<<<<<<< HEAD",
+                "ours",
+                "=======",
+                "theirs",
+                ">>>>>>> topic",
+                "old"
+            ]
+        );
+        use LineKind::*;
+        let kinds: Vec<LineKind> = h.lines.iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [Context, Add, Add, Add, Add, Add, Del]);
+        assert_eq!(h.lines[5].new_no, Some(6));
+        assert_eq!(h.lines[6].new_no, None);
+    }
+
+    #[test]
+    fn unmerged_paths_without_text_are_conflicts() {
+        let d = parse("f.txt", b"* Unmerged path f.txt\n");
+        assert!(d.conflict);
+        assert!(d.hunks.is_empty());
     }
 }

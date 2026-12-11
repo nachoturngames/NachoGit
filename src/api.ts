@@ -59,6 +59,7 @@ export function applyHunks(path: string, file: string, from: DiffSource, picks: 
   return invoke("apply_hunks", { path, file, from, picks });
 }
 
-export function commit(path: string, message: string, amend: boolean): Promise<void> {
-  return invoke("commit", { path, message, amend });
+/** Commits what's staged. An amend fails unless HEAD is still `expectedHead`. */
+export function commit(path: string, message: string, amend: boolean, expectedHead: string | null): Promise<void> {
+  return invoke("commit", { path, message, amend, expectedHead });
 }

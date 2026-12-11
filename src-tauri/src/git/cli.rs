@@ -26,6 +26,9 @@ fn command(dir: &Path, access: Access) -> Command {
         .args(["-c", "color.ui=false", "-c", "core.quotepath=false"])
         // Never wait on a terminal prompt nobody can see.
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Paths passed to git are file names the user picked, never patterns:
+        // `[ab].txt` must not also match `a.txt`.
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -30,6 +30,16 @@ export interface CommitDraft {
 
 export const EMPTY_DRAFT: CommitDraft = { summary: "", description: "", amend: false, amendSource: null };
 
+function draftMessage(d: CommitDraft): string {
+  return [d.summary.trim(), d.description.trim()].filter(Boolean).join("\n\n");
+}
+
+/** Turns amend off. A prefilled message the user hasn't edited goes with it. */
+export function withoutAmend(d: CommitDraft): CommitDraft {
+  if (d.amendSource !== null && draftMessage(d) === d.amendSource.trim()) return EMPTY_DRAFT;
+  return { ...d, amend: false, amendSource: null };
+}
+
 const LETTER: Record<ChangeKind, string> = {
   added: "A",
   modified: "M",
@@ -45,13 +55,13 @@ const SUMMARY_LIMIT = 72;
 
 export function StagingPanel(props: Props) {
   const { repoPath, status } = props;
-  const { summary, description, amend, amendSource } = props.draft;
+  const { summary, description, amend } = props.draft;
   const update = (change: Partial<CommitDraft>) => props.onDraftChange({ ...props.draft, ...change });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const total = changeCount(status);
-  const message = [summary.trim(), description.trim()].filter(Boolean).join("\n\n");
+  const message = draftMessage(props.draft);
 
   async function run(action: () => Promise<void>, after: () => void = props.onChanged) {
     setBusy(true);
@@ -87,9 +97,8 @@ export function StagingPanel(props: Props) {
         update({ amend: true });
         setError(String(e));
       }
-    } else if (!on && amendSource !== null && message === amendSource.trim()) {
-      // Untouched prefill: clear it again.
-      props.onDraftChange(EMPTY_DRAFT);
+    } else if (!on) {
+      props.onDraftChange(withoutAmend(props.draft));
     } else {
       update({ amend: on });
     }
@@ -97,7 +106,7 @@ export function StagingPanel(props: Props) {
 
   function doCommit() {
     void run(
-      () => commit(repoPath, message, amend),
+      () => commit(repoPath, message, amend, props.headId),
       () => {
         props.onDraftChange(EMPTY_DRAFT);
         props.onCommitted();

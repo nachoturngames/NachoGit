@@ -90,6 +90,10 @@ export interface WorkingStatus {
   staged: StatusEntry[];
   unstaged: StatusEntry[];
   conflicted: StatusEntry[];
+  /** The commit HEAD points at right now; null before the first commit. */
+  headId: string | null;
+  /** The branch checked out right now; null when HEAD is detached. */
+  headBranch: string | null;
 }
 
 export type LineKind = "context" | "add" | "del";
@@ -103,6 +107,8 @@ export interface DiffLine {
 }
 
 export interface Hunk {
+  /** Fingerprint of the hunk's content; identifies it when staging. */
+  id: string;
   header: string;
   oldStart: number;
   oldLines: number;
@@ -117,6 +123,10 @@ export interface FileDiff {
   /** Whether single hunks and lines can be staged or unstaged. */
   lineOps: boolean;
   truncated: boolean;
+  /** Unresolved merge conflict; hunks come from git's combined diff. */
+  conflict: boolean;
+  /** File mode change, which hunk and line staging leave out. */
+  modeChange: { old: string; new: string } | null;
   hunks: Hunk[];
 }
 
@@ -124,7 +134,8 @@ export interface FileDiff {
 export type DiffSource = "staged" | "unstaged" | "untracked";
 
 export interface HunkPick {
-  header: string;
+  /** The `Hunk.id` the selection was made on. */
+  id: string;
   /** Indices into the hunk's lines; null takes the whole hunk. */
   lines: number[] | null;
 }

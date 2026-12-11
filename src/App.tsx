@@ -5,7 +5,7 @@ import { CommitGraph } from "./components/CommitGraph";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { DiffView } from "./components/DiffView";
 import { Sidebar } from "./components/Sidebar";
-import { EMPTY_DRAFT, StagingPanel, type CommitDraft } from "./components/StagingPanel";
+import { EMPTY_DRAFT, StagingPanel, withoutAmend, type CommitDraft } from "./components/StagingPanel";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { changeCount } from "./lib/status";
 import type { CommitDetails, DiffTarget, RepoSnapshot, WorkingStatus } from "./types";
@@ -66,6 +66,9 @@ function App() {
 
       if (prev?.path !== snap.path) {
         setDraft(EMPTY_DRAFT);
+      } else if (prev.headId !== snap.headId) {
+        // An amend draft was made for the old HEAD and may hold its message.
+        setDraft((d) => (d.amend ? withoutAmend(d) : d));
       }
       setRecent(rememberRepo(snap.path));
       setRepo(snap);
@@ -100,17 +103,25 @@ function App() {
   useEffect(() => setDetails(null), [repoPath]);
 
   // Re-read working tree status. Cheap, so it runs after every staging
-  // action and whenever the window regains focus.
+  // action and whenever the window regains focus. If HEAD moved meanwhile
+  // (a commit or checkout made outside the app), reload everything so the
+  // branch, graph and amend target are current.
   const refreshStatus = useCallback(async () => {
     const path = repoRef.current?.path;
     if (!path) return;
     try {
       const s = await workingStatus(path);
-      if (repoRef.current?.path === path) setStatus(s);
+      const current = repoRef.current;
+      if (current?.path !== path) return;
+      if (s.headId !== current.headId || s.headBranch !== current.headBranch) {
+        await load(path, true);
+      } else {
+        setStatus(s);
+      }
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     const onFocus = () => void refreshStatus();

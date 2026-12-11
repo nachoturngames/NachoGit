@@ -38,8 +38,10 @@ pub fn unstage_paths(dir: &Path, paths: &[String]) -> Result<()> {
     let mut args = if has_head(dir)? {
         vec!["restore", "--staged", "--"]
     } else {
-        // Before the first commit there is nothing to restore from.
-        vec!["rm", "--cached", "-r", "-q", "--"]
+        // Before the first commit there is nothing to restore from. `--force`
+        // skips the up-to-date check, which fails when the file was edited
+        // again after staging; `--cached` still leaves the working file alone.
+        vec!["rm", "--cached", "--force", "-r", "-q", "--"]
     };
     args.extend(paths.iter().map(String::as_str));
     cli::write(dir, &args, None)?;
@@ -56,19 +58,29 @@ pub fn unstage_all(dir: &Path) -> Result<()> {
         // A mixed reset only touches the index.
         cli::write(dir, &["reset", "-q"], None)?;
     } else {
-        cli::write(dir, &["rm", "--cached", "-r", "-q", "."], None)?;
+        cli::write(dir, &["rm", "--cached", "--force", "-r", "-q", "."], None)?;
     }
     Ok(())
 }
 
-/// Commits what's staged. With `amend`, replaces the HEAD commit instead.
-/// Hooks run as usual; if one fails, its output is the error.
-pub fn commit(dir: &Path, message: &str, amend: bool) -> Result<()> {
+/// Commits what's staged. With `amend`, replaces the HEAD commit instead,
+/// but only if HEAD is still `expected_head`: the commit the user was shown,
+/// whose message they may be reusing. Hooks run as usual; if one fails, its
+/// output is the error.
+pub fn commit(dir: &Path, message: &str, amend: bool, expected_head: Option<&str>) -> Result<()> {
     if message.trim().is_empty() {
         bail!("the commit message is empty");
     }
     let mut args = vec!["commit", "--cleanup=strip", "-F", "-"];
     if amend {
+        let head = cli::read(dir, &["rev-parse", "--verify", "-q", "HEAD"])?;
+        let head = String::from_utf8_lossy(&head);
+        if Some(head.trim()) != expected_head {
+            bail!(
+                "HEAD has moved since the repository was loaded, so this would amend a \
+                 different commit; refresh and try again"
+            );
+        }
         args.push("--amend");
     }
     cli::write(dir, &args, Some(message.as_bytes()))?;
@@ -78,6 +90,7 @@ pub fn commit(dir: &Path, message: &str, amend: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::cli;
     use crate::git::diff::{self, DiffSource, HunkPick};
     use crate::git::status::{self, ChangeKind};
     use crate::git::test_support::{commit as make_commit, git, temp_repo};
@@ -145,7 +158,7 @@ mod tests {
 
         // Stage only the second hunk.
         let pick = HunkPick {
-            header: d.hunks[1].header.clone(),
+            id: d.hunks[1].id.clone(),
             lines: None,
         };
         diff::apply_picks(&dir, "f.txt", DiffSource::Unstaged, &[pick]).unwrap();
@@ -158,7 +171,7 @@ mod tests {
         let d = diff::working_file(&dir, "f.txt", None, DiffSource::Unstaged).unwrap();
         assert_eq!(d.hunks.len(), 1);
         let pick = HunkPick {
-            header: d.hunks[0].header.clone(),
+            id: d.hunks[0].id.clone(),
             lines: None,
         };
         diff::apply_picks(&dir, "f.txt", DiffSource::Unstaged, &[pick]).unwrap();
@@ -167,7 +180,7 @@ mod tests {
         let staged = diff::working_file(&dir, "f.txt", None, DiffSource::Staged).unwrap();
         assert_eq!(staged.hunks.len(), 2);
         let pick = HunkPick {
-            header: staged.hunks[1].header.clone(),
+            id: staged.hunks[1].id.clone(),
             lines: None,
         };
         diff::apply_picks(&dir, "f.txt", DiffSource::Staged, &[pick]).unwrap();
@@ -197,7 +210,7 @@ mod tests {
 
         // Stage just the inserted line.
         let pick = HunkPick {
-            header: hunk.header.clone(),
+            id: hunk.id.clone(),
             lines: Some(vec![idx("six and a half")]),
         };
         diff::apply_picks(&dir, "f.txt", DiffSource::Unstaged, &[pick]).unwrap();
@@ -211,7 +224,7 @@ mod tests {
         let hunk = &staged.hunks[0];
         let del = hunk.lines.iter().position(|l| l.text == "line 5").unwrap();
         let pick = HunkPick {
-            header: hunk.header.clone(),
+            id: hunk.id.clone(),
             lines: Some(vec![del]),
         };
         diff::apply_picks(&dir, "f.txt", DiffSource::Staged, &[pick]).unwrap();
@@ -238,7 +251,7 @@ mod tests {
         fs::write(dir.join("a.txt"), "1\n").unwrap();
         stage_all(&dir).unwrap();
         // Works before the first commit too.
-        commit(&dir, "first\n\nbody text\n", false).unwrap();
+        commit(&dir, "first\n\nbody text\n", false, None).unwrap();
         assert_eq!(
             git(&dir, &["log", "-1", "--format=%B"]),
             "first\n\nbody text"
@@ -246,12 +259,13 @@ mod tests {
 
         fs::write(dir.join("b.txt"), "2\n").unwrap();
         stage_all(&dir).unwrap();
-        commit(&dir, "first, reworded", true).unwrap();
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "first, reworded", true, Some(&head)).unwrap();
         assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
         assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "first, reworded");
         assert!(status::read(&dir).unwrap().is_clean());
 
-        assert!(commit(&dir, "  \n", false).is_err());
+        assert!(commit(&dir, "  \n", false, None).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -271,6 +285,140 @@ mod tests {
     }
 
     #[test]
+    fn amend_refuses_when_head_moved() {
+        let dir = temp_repo("amend-moved");
+        make_commit(&dir, "a.txt", "1\n", "base", 1_000);
+        let shown = git(&dir, &["rev-parse", "HEAD"]);
+        git(&dir, &["switch", "-q", "-c", "other"]);
+        make_commit(&dir, "a.txt", "2\n", "other work", 2_000);
+        let err = commit(&dir, "base, reworded", true, Some(&shown))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("HEAD has moved"), "{err}");
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "other work");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unstage_before_first_commit_after_editing_again() {
+        let dir = temp_repo("unstage-unborn-edited");
+        fs::write(dir.join("a.txt"), "1\n").unwrap();
+        stage_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        unstage_paths(&dir, &["a.txt".into()]).unwrap();
+        assert!(status::read(&dir).unwrap().staged.is_empty());
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "2\n");
+
+        stage_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), "3\n").unwrap();
+        unstage_all(&dir).unwrap();
+        assert!(status::read(&dir).unwrap().staged.is_empty());
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "3\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paths_with_glob_characters_are_literal() {
+        let dir = temp_repo("literal-paths");
+        for f in ["[ab].txt", "a.txt", "b.txt"] {
+            fs::write(dir.join(f), "1\n").unwrap();
+        }
+        stage_all(&dir).unwrap();
+        commit(&dir, "base", false, None).unwrap();
+        for f in ["[ab].txt", "a.txt", "b.txt"] {
+            fs::write(dir.join(f), "2\n").unwrap();
+        }
+
+        stage_paths(&dir, &["[ab].txt".into()]).unwrap();
+        let staged: Vec<String> = status::read(&dir)
+            .unwrap()
+            .staged
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        assert_eq!(staged, ["[ab].txt"]);
+
+        let d = diff::working_file(&dir, "[ab].txt", None, DiffSource::Staged).unwrap();
+        assert_eq!(d.hunks.len(), 1);
+        stage_all(&dir).unwrap();
+        unstage_paths(&dir, &["[ab].txt".into()]).unwrap();
+        assert_eq!(status::read(&dir).unwrap().staged.len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hunks_stage_to_the_right_path_with_noprefix() {
+        let dir = temp_repo("noprefix");
+        git(&dir, &["config", "diff.noprefix", "true"]);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let base = lines(5);
+        fs::write(dir.join("f.txt"), &base).unwrap();
+        fs::write(dir.join("sub/f.txt"), &base).unwrap();
+        stage_all(&dir).unwrap();
+        commit(&dir, "base", false, None).unwrap();
+
+        let changed = edit(&base, &[(3, "THREE")]);
+        fs::write(dir.join("sub/f.txt"), &changed).unwrap();
+        let d = diff::working_file(&dir, "sub/f.txt", None, DiffSource::Unstaged).unwrap();
+        let pick = HunkPick {
+            id: d.hunks[0].id.clone(),
+            lines: None,
+        };
+        diff::apply_picks(&dir, "sub/f.txt", DiffSource::Unstaged, &[pick]).unwrap();
+        assert_eq!(index_content(&dir, "sub/f.txt"), changed);
+        assert_eq!(index_content(&dir, "f.txt"), base);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picked_lines_leave_the_index_mode_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_repo("mode");
+        let base = lines(5);
+        make_commit(&dir, "f.sh", &base, "base", 1_000);
+        git(&dir, &["config", "core.fileMode", "true"]);
+        let changed = edit(&base, &[(2, "TWO")]);
+        fs::write(dir.join("f.sh"), &changed).unwrap();
+        fs::set_permissions(dir.join("f.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+
+        let d = diff::working_file(&dir, "f.sh", None, DiffSource::Unstaged).unwrap();
+        assert!(d.mode_change.is_some());
+        let pick = HunkPick {
+            id: d.hunks[0].id.clone(),
+            lines: None,
+        };
+        diff::apply_picks(&dir, "f.sh", DiffSource::Unstaged, &[pick]).unwrap();
+        assert!(git(&dir, &["ls-files", "-s", "f.sh"]).starts_with("100644"));
+        assert_eq!(index_content(&dir, "f.sh"), changed);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conflicted_files_show_a_combined_diff() {
+        let dir = temp_repo("conflict-diff");
+        make_commit(&dir, "f.txt", "base\n", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "topic"]);
+        make_commit(&dir, "f.txt", "theirs\n", "theirs", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        make_commit(&dir, "f.txt", "ours\n", "ours", 3_000);
+        let out = cli::run(&dir, Access::Write, &["merge", "-q", "topic"], None, &[1]);
+        assert!(out.is_ok());
+
+        let d = diff::working_file(&dir, "f.txt", None, DiffSource::Unstaged).unwrap();
+        assert!(d.conflict);
+        assert!(!d.line_ops);
+        assert_eq!(d.hunks.len(), 1);
+        assert!(
+            d.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.text.starts_with("<<<<<<<"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn failing_hook_message_is_reported() {
         let dir = temp_repo("hook");
         let hook = dir.join(".git/hooks/pre-commit");
@@ -282,7 +430,7 @@ mod tests {
         }
         fs::write(dir.join("a.txt"), "1\n").unwrap();
         stage_all(&dir).unwrap();
-        let err = commit(&dir, "msg", false).unwrap_err().to_string();
+        let err = commit(&dir, "msg", false, None).unwrap_err().to_string();
         assert!(err.contains("nacho hook says no"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }

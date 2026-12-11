@@ -11,7 +11,7 @@ interface Props {
   onChanged: () => void;
 }
 
-/** Selected line indices per hunk header. */
+/** Selected line indices per hunk id. */
 type Selection = Map<string, Set<number>>;
 
 export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
@@ -82,8 +82,8 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
 
   function applyHunk(hunk: Hunk) {
     if (!working) return;
-    const picked = selection.get(hunk.header);
-    const pick: HunkPick = { header: hunk.header, lines: picked && picked.size > 0 ? [...picked] : null };
+    const picked = selection.get(hunk.id);
+    const pick: HunkPick = { id: hunk.id, lines: picked && picked.size > 0 ? [...picked] : null };
     void run(() => applyHunks(repoPath, working.file, working.source, [pick]));
   }
 
@@ -96,8 +96,8 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
   function toggleLine(hunk: Hunk, line: number, shift: boolean) {
     if (!canPickLines || hunk.lines[line].kind === "context") return;
     const next = new Map(selection);
-    const set = new Set(next.get(hunk.header));
-    if (shift && anchor?.hunk === hunk.header) {
+    const set = new Set(next.get(hunk.id));
+    if (shift && anchor?.hunk === hunk.id) {
       const [a, b] = anchor.line < line ? [anchor.line, line] : [line, anchor.line];
       for (let i = a; i <= b; i++) if (hunk.lines[i].kind !== "context") set.add(i);
     } else if (set.has(line)) {
@@ -105,9 +105,9 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
     } else {
       set.add(line);
     }
-    next.set(hunk.header, set);
+    next.set(hunk.id, set);
     setSelection(next);
-    setAnchor({ hunk: hunk.header, line });
+    setAnchor({ hunk: hunk.id, line });
   }
 
   const sourceLabel =
@@ -144,17 +144,30 @@ export function DiffView({ repoPath, target, onClose, onChanged }: Props) {
         {error && <p className="diff-message error">{error}</p>}
         {!diff && !error && <p className="diff-message muted">Loading…</p>}
         {diff && diff.binary && <p className="diff-message muted">Binary file; no text diff to show.</p>}
-        {diff && !diff.binary && diff.hunks.length === 0 && (
+        {diff?.conflict && (
+          <p className="diff-message muted">
+            {diff.hunks.length > 0
+              ? "Unresolved conflict: the working file compared with both sides."
+              : "Unresolved conflict with no text diff to show, for example because one side deleted the file."}
+          </p>
+        )}
+        {diff?.modeChange && (
+          <p className="diff-message muted">
+            Mode changed from {diff.modeChange.old} to {diff.modeChange.new}.
+            {working && diff.lineOps && ` Hunks and lines leave it out; ${verb.toLowerCase()} the file to include it.`}
+          </p>
+        )}
+        {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
           <p className="diff-message muted">No changes left here.</p>
         )}
-        {diff && working && !diff.lineOps && diff.hunks.length > 0 && (
+        {diff && working && !diff.conflict && !diff.lineOps && diff.hunks.length > 0 && (
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
         {diff?.hunks.map((hunk) => {
-          const picked = selection.get(hunk.header);
+          const picked = selection.get(hunk.id);
           const count = picked?.size ?? 0;
           return (
-            <section key={hunk.header} className="hunk">
+            <section key={hunk.id} className="hunk">
               <div className="hunk-header">
                 <code>{hunk.header}</code>
                 {canPickLines && (
