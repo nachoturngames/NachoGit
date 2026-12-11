@@ -68,6 +68,10 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      # One build at a time: each job reads latest.json from the release, adds
+      # its platforms and uploads it again, so two finishing together could
+      # each drop the other's entries.
+      max-parallel: 1
       matrix:
         include:
           - name: macOS universal

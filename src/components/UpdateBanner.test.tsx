@@ -74,6 +74,16 @@ describe("UpdateBanner", () => {
     expect(relaunch).not.toHaveBeenCalled();
   });
 
+  it("hides while asked to, without losing what it found", async () => {
+    check.mockResolvedValueOnce({ version: "0.2.0", downloadAndInstall: vi.fn() });
+    const { container, rerender } = render(<UpdateBanner hidden />);
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+    rerender(<UpdateBanner />);
+    expect(await screen.findByText("NachoGit 0.2.0 is available.")).toBeInTheDocument();
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
   it("goes away on Later", async () => {
     const user = userEvent.setup();
     check.mockResolvedValueOnce({ version: "0.2.0", downloadAndInstall: vi.fn() });
