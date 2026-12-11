@@ -78,9 +78,7 @@ export function DetailsPanel({ details, loading, error, onJump, onOpenFile, open
       </dl>
 
       {details.files === null ? (
-        <p className="muted">
-          Changed files aren't available: this commit's parent isn't in this shallow clone.
-        </p>
+        <p className="muted">Changed files aren't available: this commit's parent isn't in this shallow clone.</p>
       ) : (
         <>
           <h2>

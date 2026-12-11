@@ -1,0 +1,6 @@
+dist
+src-tauri
+design
+pnpm-lock.yaml
+# Prose is formatted by hand.
+*.md

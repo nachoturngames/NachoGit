@@ -29,7 +29,10 @@ export function StatusBar({ repo, status, lastFetch }: Props) {
   if (!branch) tracking = "Detached HEAD";
   else if (!upstream) tracking = "No upstream branch";
   else if (ahead === 0 && behind === 0) tracking = `Up to date with ${upstream}`;
-  else tracking = [ahead > 0 && `↑${ahead} ahead`, behind > 0 && `↓${behind} behind`].filter(Boolean).join(", ") + ` of ${upstream}`;
+  else
+    tracking =
+      [ahead > 0 && `↑${ahead} ahead`, behind > 0 && `↓${behind} behind`].filter(Boolean).join(", ") +
+      ` of ${upstream}`;
 
   return (
     <footer className="status-bar">
