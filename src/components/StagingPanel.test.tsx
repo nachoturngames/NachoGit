@@ -106,7 +106,9 @@ describe("StagingPanel", () => {
     const spec = h.onConfirm.mock.calls[0][0];
     expect(spec.title).toBe("Delete file-0.txt?");
     expect(await spec.onConfirm("", false)).toBe("git restore failed: nope");
-    expect(h.onDiscarded).not.toHaveBeenCalled();
+    // Git may have changed some files before failing, so the list refreshes anyway.
+    expect(h.onDiscarded).toHaveBeenCalledWith(["gen/file-0.txt"]);
+    expect(h.onChanged).toHaveBeenCalled();
   });
 
   it("offers no discard for staged files", () => {

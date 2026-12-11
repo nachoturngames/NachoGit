@@ -67,11 +67,15 @@ fn verify(dir: &Path, name: &str, id: &str) -> Result<()> {
 
 /// Applies a stash to the working tree. With `pop`, also drops it, unless
 /// applying it left conflicts. Which changes were staged isn't restored.
+///
+/// The stash is applied by its commit id, so it's the one the user picked
+/// even if the list changes meanwhile. Dropping can only go by position, so
+/// that is checked again just before.
 pub fn apply(dir: &Path, name: &str, id: &str, pop: bool) -> Result<()> {
+    // Also proves `id` is a commit id, not something git would read as an option.
     verify(dir, name, id)?;
     let conflicts_before = status::read(dir)?.conflicted.len();
-    let verb = if pop { "pop" } else { "apply" };
-    if let Err(e) = cli::write(dir, &["stash", verb, "-q", name], None) {
+    if let Err(e) = cli::write(dir, &["stash", "apply", "-q", id], None) {
         // Applying with conflicts fails, but the changes are in the working tree.
         if status::read(dir)?.conflicted.len() > conflicts_before {
             bail!(
@@ -86,10 +90,20 @@ pub fn apply(dir: &Path, name: &str, id: &str, pop: bool) -> Result<()> {
         }
         return Err(e);
     }
+    if pop {
+        if verify(dir, name, id).is_err() {
+            bail!(
+                "The stash was applied, but the stash list changed meanwhile, so it wasn't \
+                 dropped. Drop it yourself once you've checked the list."
+            );
+        }
+        cli::write(dir, &["stash", "drop", "-q", name], None)?;
+    }
     Ok(())
 }
 
-/// Deletes a stash entry.
+/// Deletes a stash entry. Git only drops by position, so the entry is
+/// checked to still hold `id` right before.
 pub fn drop(dir: &Path, name: &str, id: &str) -> Result<()> {
     verify(dir, name, id)?;
     cli::write(dir, &["stash", "drop", "-q", name], None)?;

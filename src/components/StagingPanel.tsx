@@ -93,6 +93,9 @@ export function StagingPanel(props: Props) {
           try {
             await discardFiles(repoPath, files);
           } catch (e) {
+            // Some files may have been put back before git failed on another.
+            props.onDiscarded(files);
+            await props.onChanged();
             return String(e);
           }
           props.onDiscarded(files);

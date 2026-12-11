@@ -72,6 +72,9 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
+    for path in paths {
+        refuse_lossy_name(path)?;
+    }
     let status = status::read(dir)?;
     let mut restore = Vec::new();
     let mut remove = Vec::new();
@@ -131,6 +134,20 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<()> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Refuses a path that may not name the file the user saw. Status output is
+/// read as UTF-8 with invalid bytes replaced, so on Linux two files whose
+/// names differ only in those bytes would both show as this name, and
+/// throwing changes away must not risk picking the other one.
+pub(crate) fn refuse_lossy_name(path: &str) -> Result<()> {
+    if path.contains(char::REPLACEMENT_CHARACTER) {
+        bail!(
+            "NachoGit can't discard {path}: its name isn't valid UTF-8, so it can't tell \
+             which file that is; rename it or discard it from a terminal"
+        );
     }
     Ok(())
 }
@@ -624,6 +641,27 @@ mod tests {
         discard_paths(&dir, &["f".into(), "a/b.txt".into()]).unwrap();
         assert_eq!(fs::read_to_string(dir.join("f")).unwrap(), "x\n");
         assert_eq!(fs::read_to_string(dir.join("a/b.txt")).unwrap(), "y\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn discard_refuses_names_that_were_not_valid_utf8() {
+        let dir = temp_repo("discard-lossy");
+        make_commit(&dir, "a.txt", "1\n", "base", 1_000);
+        // How status shows a Linux file name with a byte that isn't UTF-8.
+        let shown = "a\u{FFFD}.txt";
+        let err = discard_paths(&dir, &["a.txt".into(), shown.into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("isn't valid UTF-8"), "{err}");
+        let pick = HunkPick {
+            id: "any".into(),
+            lines: None,
+        };
+        let err = diff::discard_picks(&dir, shown, &[pick])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("isn't valid UTF-8"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 

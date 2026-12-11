@@ -547,6 +547,8 @@ function App() {
           try {
             await stashPush(path, message, untracked);
           } catch (e) {
+            // Git may have changed something before it failed.
+            await load(path, true, true);
             return String(e);
           }
           await load(path, true, true);

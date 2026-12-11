@@ -28,6 +28,19 @@ pub enum Access {
 /// credential helper's sign-in window.
 pub const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Environment variables that make git use a repository, work tree or
+/// index other than the one found from the directory it runs in.
+const REPOSITORY_OVERRIDES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
 fn command(dir: &Path, access: Access) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
@@ -42,6 +55,13 @@ fn command(dir: &Path, access: Access) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Variables that point git at another repository win over `-C`. NachoGit
+    // may be started by something that set them (a git hook, an editor's
+    // terminal); left in place, an action meant for `dir` would change that
+    // repository instead.
+    for var in REPOSITORY_OVERRIDES {
+        cmd.env_remove(var);
+    }
     if access == Access::Read {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
@@ -448,6 +468,20 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
         let _ = Command::new("pkill").args(["-f", "sleep 985"]).status();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repository_overrides_are_not_passed_on() {
+        let dir = std::env::temp_dir();
+        let cmd = command(&dir, Access::Write);
+        let removed: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            assert!(removed.iter().any(|r| r == var), "{var} is passed on");
+        }
     }
 
     #[test]

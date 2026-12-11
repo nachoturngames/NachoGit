@@ -141,6 +141,9 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
             if (picks) await discardHunks(repoPath, file, picks);
             else await discardFiles(repoPath, [file]);
           } catch (e) {
+            // Git may have changed the file before it failed.
+            await onChanged();
+            await reload();
             return String(e);
           }
           await onChanged();
