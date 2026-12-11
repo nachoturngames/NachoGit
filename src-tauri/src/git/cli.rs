@@ -264,9 +264,9 @@ fn stop_tree(child: &mut Child) {
 }
 
 /// Git's stderr without progress meters, which `--progress` adds and which
-/// would bury the actual error. Progress redraws a line with carriage returns;
-/// only the last state of each line is kept, and lines that are progress
-/// reports are dropped.
+/// would bury the actual error. A line redrawn with carriage returns keeps
+/// only what was drawn last (which can be a hook's message, not progress),
+/// then lines that are progress reports are dropped.
 fn clean_progress(stderr: &str) -> String {
     const PROGRESS: &[&str] = &[
         "Enumerating objects:",
@@ -284,8 +284,13 @@ fn clean_progress(stderr: &str) -> String {
     ];
     stderr
         .lines()
-        .filter(|line| !line.contains('\r'))
-        .map(str::trim_end)
+        .map(|line| {
+            line.rsplit('\r')
+                .find(|part| !part.trim().is_empty())
+                .unwrap_or("")
+                .trim_end()
+        })
+        .filter(|line| !line.is_empty())
         .filter(|line| {
             let line = line.strip_prefix("remote: ").unwrap_or(line);
             !PROGRESS.iter().any(|p| line.starts_with(p))
@@ -299,7 +304,9 @@ fn clean_progress(stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::test_support::{git, temp_repo};
+    #[cfg(unix)]
+    use crate::git::test_support::git;
+    use crate::git::test_support::temp_repo;
 
     #[test]
     fn clean_progress_keeps_errors_and_drops_meters() {
@@ -315,6 +322,19 @@ mod tests {
             clean_progress(stderr),
             "To example.com:team/repo.git\n ! [rejected]        main -> main (fetch first)\n\
              error: failed to push some refs"
+        );
+    }
+
+    #[test]
+    fn clean_progress_keeps_a_message_drawn_over_a_progress_line() {
+        // A pre-receive hook that redraws its status line before refusing.
+        let stderr = "remote: Checking policy...\rPush denied: approval is missing\n\
+             To example.com:team/repo.git\n \
+             ! [remote rejected] main -> main (pre-receive hook declined)\n";
+        assert_eq!(
+            clean_progress(stderr),
+            "Push denied: approval is missing\nTo example.com:team/repo.git\n \
+             ! [remote rejected] main -> main (pre-receive hook declined)"
         );
     }
 
