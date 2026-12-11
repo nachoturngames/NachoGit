@@ -1484,3 +1484,7 @@ button.danger {
   display: flex;
   gap: 8px;
 }
+
+.file-list-more {
+  padding: 6px 12px;
+}
