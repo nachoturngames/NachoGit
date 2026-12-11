@@ -1,0 +1,637 @@
+//! Reading repositories: refs, history and commit details.
+
+use std::collections::{BinaryHeap, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result};
+use gix::ObjectId;
+use gix::bstr::ByteSlice;
+use serde::Serialize;
+
+use super::graph::{self, GraphData};
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSnapshot {
+    /// Absolute path of the working tree (or git dir, for bare repositories).
+    pub path: String,
+    /// Display name: the folder name.
+    pub name: String,
+    /// Short name of the checked-out branch; None when HEAD is detached.
+    pub head_branch: Option<String>,
+    /// Commit HEAD points at; None in a repository with no commits.
+    pub head_id: Option<String>,
+    pub refs: Vec<RefInfo>,
+    pub stashes: Vec<StashInfo>,
+    pub commits: Vec<CommitRow>,
+    /// Lines of the commit graph. Node positions are on each [`CommitRow`].
+    pub graph: GraphData,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefInfo {
+    /// Full name, e.g. `refs/heads/main`.
+    pub name: String,
+    /// Short name, e.g. `main` or `origin/main`.
+    pub short: String,
+    pub kind: RefKind,
+    /// The commit this ref points at, after peeling tags.
+    pub target: String,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashInfo {
+    /// `stash@{n}`.
+    pub name: String,
+    pub id: String,
+    pub message: String,
+}
+
+/// One row of the commit list. Kept small: a big repository sends one of
+/// these per commit.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitRow {
+    pub id: String,
+    pub summary: String,
+    pub author: String,
+    /// Author time, seconds since the Unix epoch.
+    pub time: i64,
+    /// Graph column of this commit's node.
+    pub col: u16,
+    /// Color index of this commit's node.
+    pub color: u16,
+    /// Whether this commit has more than one parent.
+    pub merge: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetails {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub author: Person,
+    pub committer: Person,
+    pub message: String,
+    /// Changes against the first parent (or against nothing, for a root commit).
+    pub files: Vec<FileChange>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+    pub time: i64,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    pub status: FileStatus,
+    /// Previous path, for renames and copies.
+    pub old_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+}
+
+fn open(path: &Path) -> Result<gix::Repository> {
+    let mut repo = gix::discover(path)
+        .with_context(|| format!("{} is not inside a Git repository", path.display()))?;
+    repo.object_cache_size_if_unset(64 * 1024 * 1024);
+    Ok(repo)
+}
+
+fn root_dir(repo: &gix::Repository) -> PathBuf {
+    let dir = repo.workdir().unwrap_or_else(|| repo.git_dir());
+    dir.canonicalize().unwrap_or_else(|_| dir.to_owned())
+}
+
+/// Reads everything the main window needs to show a repository.
+pub fn load(path: &Path) -> Result<RepoSnapshot> {
+    let repo = open(path)?;
+    let root = root_dir(&repo);
+
+    let head_branch = repo
+        .head_name()
+        .ok()
+        .flatten()
+        .map(|name| name.shorten().to_str_lossy().into_owned());
+    let head_id = repo.head_id().ok().map(|id| id.detach());
+
+    let refs = read_refs(&repo)?;
+
+    let mut tips: Vec<ObjectId> = refs
+        .iter()
+        .filter_map(|r| ObjectId::from_hex(r.target.as_bytes()).ok())
+        .collect();
+    tips.extend(head_id);
+
+    let history = read_history(&repo, tips)?;
+    let layout = graph::layout(&history.parents);
+    let graph_data = graph::compress(&layout);
+
+    let commits = history
+        .commits
+        .into_iter()
+        .zip(layout.rows)
+        .zip(&history.parents)
+        .map(|((c, row), parents)| CommitRow {
+            id: c.id.to_string(),
+            summary: c.summary,
+            author: c.author,
+            time: c.author_time,
+            col: row.col,
+            color: row.color,
+            merge: parents.len() > 1,
+        })
+        .collect();
+
+    Ok(RepoSnapshot {
+        name: root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string()),
+        path: root.display().to_string(),
+        head_branch,
+        head_id: head_id.map(|id| id.to_string()),
+        refs,
+        stashes: read_stashes(&root),
+        commits,
+        graph: graph_data,
+    })
+}
+
+fn read_refs(repo: &gix::Repository) -> Result<Vec<RefInfo>> {
+    use gix::refs::Category;
+
+    let mut out = Vec::new();
+    for reference in repo.references()?.all()? {
+        // A single unreadable ref shouldn't stop the repository from opening.
+        let Ok(mut reference) = reference else {
+            continue;
+        };
+        let name = reference.name();
+        let kind = match name.category() {
+            Some(Category::LocalBranch) => RefKind::Local,
+            Some(Category::RemoteBranch) => RefKind::Remote,
+            Some(Category::Tag) => RefKind::Tag,
+            _ => continue,
+        };
+        let full = name.as_bstr().to_str_lossy().into_owned();
+        let short = name.shorten().to_str_lossy().into_owned();
+        // `origin/HEAD` is a pointer to the remote's default branch, not a branch.
+        if kind == RefKind::Remote && short.ends_with("/HEAD") {
+            continue;
+        }
+        let Ok(id) = reference.peel_to_id() else {
+            continue;
+        };
+        out.push(RefInfo {
+            name: full,
+            short,
+            kind,
+            target: id.to_string(),
+        });
+    }
+    Ok(out)
+}
+
+struct RawCommit {
+    id: ObjectId,
+    summary: String,
+    author: String,
+    author_time: i64,
+    commit_time: i64,
+}
+
+struct History {
+    /// Commits in topological order, newest first.
+    commits: Vec<RawCommit>,
+    /// Row indices of each commit's parents.
+    parents: Vec<Vec<usize>>,
+}
+
+/// Loads every commit reachable from `tips`, ordered like `git log --date-order`:
+/// children always come before their parents, and otherwise newer commits
+/// (by committer time) come first.
+fn read_history(repo: &gix::Repository, tips: Vec<ObjectId>) -> Result<History> {
+    let mut index: HashMap<ObjectId, usize> = HashMap::new();
+    let mut raw: Vec<RawCommit> = Vec::new();
+    let mut raw_parents: Vec<Vec<ObjectId>> = Vec::new();
+
+    let mut stack = tips;
+    while let Some(id) = stack.pop() {
+        if index.contains_key(&id) {
+            continue;
+        }
+        // Missing objects happen in shallow clones and for tags that point at
+        // something other than a commit; those just end the walk there.
+        let Ok(commit) = repo.find_commit(id) else {
+            continue;
+        };
+        let decoded = commit.decode()?;
+        let parents: Vec<ObjectId> = decoded.parents().collect();
+        let author = decoded.author().ok();
+        let committer_time = decoded.committer().map(|c| c.seconds()).unwrap_or(0);
+
+        index.insert(id, raw.len());
+        raw.push(RawCommit {
+            id,
+            summary: decoded.message().summary().to_str_lossy().into_owned(),
+            author: author
+                .map(|a| a.name.trim().to_str_lossy().into_owned())
+                .unwrap_or_default(),
+            author_time: author.map(|a| a.seconds()).unwrap_or(committer_time),
+            commit_time: committer_time,
+        });
+        stack.extend(parents.iter().copied());
+        raw_parents.push(parents);
+    }
+
+    let parent_idx: Vec<Vec<usize>> = raw_parents
+        .iter()
+        .map(|ps| ps.iter().filter_map(|p| index.get(p).copied()).collect())
+        .collect();
+
+    // Kahn's algorithm, always taking the newest commit whose children are all placed.
+    let n = raw.len();
+    let mut pending_children = vec![0u32; n];
+    for ps in &parent_idx {
+        for &p in ps {
+            pending_children[p] += 1;
+        }
+    }
+    let mut ready: BinaryHeap<(i64, usize)> = (0..n)
+        .filter(|&i| pending_children[i] == 0)
+        .map(|i| (raw[i].commit_time, i))
+        .collect();
+    let mut order = Vec::with_capacity(n);
+    while let Some((_, i)) = ready.pop() {
+        order.push(i);
+        for &p in &parent_idx[i] {
+            pending_children[p] -= 1;
+            if pending_children[p] == 0 {
+                ready.push((raw[p].commit_time, p));
+            }
+        }
+    }
+    debug_assert_eq!(order.len(), n, "commit graph has a cycle");
+
+    let mut row_of = vec![0usize; n];
+    for (row, &i) in order.iter().enumerate() {
+        row_of[i] = row;
+    }
+    let parents = order
+        .iter()
+        .map(|&i| parent_idx[i].iter().map(|&p| row_of[p]).collect())
+        .collect();
+
+    let mut slots: Vec<Option<RawCommit>> = raw.into_iter().map(Some).collect();
+    let commits = order
+        .iter()
+        .map(|&i| slots[i].take().expect("each commit is placed once"))
+        .collect();
+
+    Ok(History { commits, parents })
+}
+
+fn read_stashes(root: &Path) -> Vec<StashInfo> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["stash", "list", "--format=%gd%x1f%H%x1f%gs"])
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\x1f');
+            Some(StashInfo {
+                name: parts.next()?.to_owned(),
+                id: parts.next()?.to_owned(),
+                message: parts.next().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Full message, people and changed files for one commit.
+pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
+    use gix::object::tree::diff::ChangeDetached as Change;
+
+    let repo = open(path)?;
+    let id = ObjectId::from_hex(id.as_bytes()).context("invalid commit id")?;
+    let commit = repo.find_commit(id)?;
+    let decoded = commit.decode()?;
+    let parents: Vec<ObjectId> = decoded.parents().collect();
+
+    let person = |sig: Option<gix::actor::SignatureRef<'_>>| match sig {
+        Some(s) => Person {
+            name: s.name.trim().to_str_lossy().into_owned(),
+            email: s.email.trim().to_str_lossy().into_owned(),
+            time: s.seconds(),
+        },
+        None => Person {
+            name: String::new(),
+            email: String::new(),
+            time: 0,
+        },
+    };
+    let author = person(decoded.author().ok());
+    let committer = person(decoded.committer().ok());
+    let message = decoded.message.to_str_lossy().trim_end().to_owned();
+
+    let new_tree = commit.tree()?;
+    let old_tree = match parents.first() {
+        Some(&p) => Some(repo.find_commit(p)?.tree()?),
+        None => None,
+    };
+    let changes = repo.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?;
+
+    let mut files: Vec<FileChange> = changes
+        .into_iter()
+        .filter_map(|change| {
+            let path = |p: &gix::bstr::BString| p.to_str_lossy().into_owned();
+            match change {
+                Change::Addition {
+                    entry_mode,
+                    location,
+                    ..
+                } if !entry_mode.is_tree() => Some(FileChange {
+                    path: path(&location),
+                    status: FileStatus::Added,
+                    old_path: None,
+                }),
+                Change::Deletion {
+                    entry_mode,
+                    location,
+                    ..
+                } if !entry_mode.is_tree() => Some(FileChange {
+                    path: path(&location),
+                    status: FileStatus::Deleted,
+                    old_path: None,
+                }),
+                Change::Modification {
+                    entry_mode,
+                    location,
+                    ..
+                } if !entry_mode.is_tree() => Some(FileChange {
+                    path: path(&location),
+                    status: FileStatus::Modified,
+                    old_path: None,
+                }),
+                Change::Rewrite {
+                    entry_mode,
+                    location,
+                    source_location,
+                    copy,
+                    ..
+                } if !entry_mode.is_tree() => Some(FileChange {
+                    path: path(&location),
+                    status: if copy {
+                        FileStatus::Copied
+                    } else {
+                        FileStatus::Renamed
+                    },
+                    old_path: Some(path(&source_location)),
+                }),
+                _ => None,
+            }
+        })
+        .collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    Ok(CommitDetails {
+        id: id.to_string(),
+        parents: parents.iter().map(ToString::to_string).collect(),
+        author,
+        committer,
+        message,
+        files,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Runs git in `dir` with a fixed identity, ignoring the user's config so
+    /// tests are repeatable. `when` pins author and committer dates.
+    fn git_at(dir: &Path, args: &[&str], when: Option<u32>) -> String {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Ana")
+            .env("GIT_AUTHOR_EMAIL", "ana@example.com")
+            .env("GIT_COMMITTER_NAME", "Ana")
+            .env("GIT_COMMITTER_EMAIL", "ana@example.com")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        if let Some(when) = when {
+            let date = format!("@{when} +0000");
+            cmd.env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_DATE", &date);
+        }
+        let out = cmd.output().expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        git_at(dir, args, None)
+    }
+
+    fn commit(dir: &Path, file: &str, contents: &str, msg: &str, when: u32) {
+        fs::write(dir.join(file), contents).unwrap();
+        git(dir, &["add", "-A"]);
+        git_at(dir, &["commit", "-q", "-m", msg], Some(when));
+    }
+
+    fn temp_repo(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nachogit-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        dir
+    }
+
+    #[test]
+    fn loads_branches_merge_and_tags() {
+        let dir = temp_repo("load");
+        commit(&dir, "a.txt", "1", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        commit(&dir, "b.txt", "1", "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "a.txt", "2", "main work", 3_000);
+        git_at(
+            &dir,
+            &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+            Some(4_000),
+        );
+        git_at(&dir, &["tag", "-a", "v1", "-m", "release"], Some(4_000));
+
+        let snap = load(&dir).unwrap();
+        assert_eq!(snap.head_branch.as_deref(), Some("main"));
+        let summaries: Vec<&str> = snap.commits.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(summaries.len(), 4);
+        assert_eq!(summaries[0], "merge feature");
+        assert!(snap.commits[0].merge);
+        assert!(!snap.commits[1].merge);
+        assert_eq!(summaries[3], "base");
+        assert_eq!(snap.graph.width, 2);
+        assert_eq!(snap.head_id.as_deref(), Some(snap.commits[0].id.as_str()));
+
+        let short: Vec<(&str, RefKind)> = snap
+            .refs
+            .iter()
+            .map(|r| (r.short.as_str(), r.kind))
+            .collect();
+        assert!(short.contains(&("main", RefKind::Local)));
+        assert!(short.contains(&("feature", RefKind::Local)));
+        assert!(short.contains(&("v1", RefKind::Tag)));
+        // The annotated tag is peeled to the commit it marks.
+        let tag = snap.refs.iter().find(|r| r.short == "v1").unwrap();
+        assert_eq!(tag.target, snap.commits[0].id);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opens_from_a_subdirectory() {
+        let dir = temp_repo("subdir");
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        commit(&dir, "nested/x.txt", "x", "first", 1_000);
+        let snap = load(&dir.join("nested")).unwrap();
+        assert_eq!(snap.commits.len(), 1);
+        assert_eq!(PathBuf::from(&snap.path), dir.canonicalize().unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_repository_has_no_commits() {
+        let dir = temp_repo("empty");
+        let snap = load(&dir).unwrap();
+        assert!(snap.commits.is_empty());
+        assert_eq!(snap.head_id, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn details_list_changed_files() {
+        let dir = temp_repo("details");
+        commit(&dir, "keep.txt", "k", "base", 1_000);
+        fs::write(dir.join("gone.txt"), "g").unwrap();
+        commit(&dir, "keep.txt", "k", "add gone", 2_000);
+        fs::remove_file(dir.join("gone.txt")).unwrap();
+        commit(
+            &dir,
+            "keep.txt",
+            "k2",
+            "edit and delete\n\nlonger body",
+            3_000,
+        );
+
+        let snap = load(&dir).unwrap();
+        let details = commit_details(&dir, &snap.commits[0].id).unwrap();
+        assert_eq!(details.message, "edit and delete\n\nlonger body");
+        assert_eq!(details.author.name, "Ana");
+        assert_eq!(details.author.time, 3_000);
+        assert_eq!(details.parents, [snap.commits[1].id.clone()]);
+        assert_eq!(
+            details.files,
+            [
+                FileChange {
+                    path: "gone.txt".into(),
+                    status: FileStatus::Deleted,
+                    old_path: None
+                },
+                FileChange {
+                    path: "keep.txt".into(),
+                    status: FileStatus::Modified,
+                    old_path: None
+                },
+            ]
+        );
+
+        // A root commit lists everything as added.
+        let root = commit_details(&dir, &snap.commits[2].id).unwrap();
+        assert_eq!(root.files.len(), 1);
+        assert_eq!(root.files[0].status, FileStatus::Added);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Times loading a big repository. Run with
+    /// `NACHOGIT_BENCH_REPO=/path/to/repo cargo test --release bench -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs NACHOGIT_BENCH_REPO pointing at a large repository"]
+    fn bench_load_large_repo() {
+        let Some(path) = std::env::var_os("NACHOGIT_BENCH_REPO") else {
+            return;
+        };
+        let start = std::time::Instant::now();
+        let snap = load(Path::new(&path)).unwrap();
+        let loaded = start.elapsed();
+        let json = serde_json::to_vec(&snap).unwrap();
+        println!(
+            "{} commits, {} refs, graph width {}, {} runs, {} bends, loaded in {loaded:?}, {:.1} MB of JSON in {:?} total",
+            snap.commits.len(),
+            snap.refs.len(),
+            snap.graph.width,
+            snap.graph.runs.len() / 4,
+            snap.graph.bends.len() / 4,
+            json.len() as f64 / 1e6,
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn lists_stashes() {
+        let dir = temp_repo("stash");
+        commit(&dir, "a.txt", "1", "base", 1_000);
+        fs::write(dir.join("a.txt"), "dirty").unwrap();
+        git(&dir, &["stash", "push", "-q", "-m", "wip thing"]);
+        let snap = load(&dir).unwrap();
+        assert_eq!(snap.stashes.len(), 1);
+        assert_eq!(snap.stashes[0].name, "stash@{0}");
+        assert!(snap.stashes[0].message.contains("wip thing"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

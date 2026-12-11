@@ -1,0 +1,122 @@
+import { useMemo, useState } from "react";
+import type { RefInfo, RepoSnapshot } from "../types";
+
+interface Props {
+  repo: RepoSnapshot;
+  /** Selects the commit with this id in the graph. */
+  onJump: (commitId: string) => void;
+}
+
+export function Sidebar({ repo, onJump }: Props) {
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
+
+  const { local, remotes, tags } = useMemo(() => {
+    const local: RefInfo[] = [];
+    const remotes = new Map<string, RefInfo[]>();
+    const tags: RefInfo[] = [];
+    for (const r of repo.refs) {
+      if (r.kind === "local") local.push(r);
+      else if (r.kind === "tag") tags.push(r);
+      else {
+        const slash = r.short.indexOf("/");
+        const remote = slash > 0 ? r.short.slice(0, slash) : r.short;
+        const list = remotes.get(remote) ?? [];
+        list.push(r);
+        remotes.set(remote, list);
+      }
+    }
+    const byName = (a: RefInfo, b: RefInfo) => a.short.localeCompare(b.short, undefined, { numeric: true });
+    local.sort(byName);
+    tags.sort(byName).reverse(); // Newest-looking versions first (v2.0 before v1.9).
+    for (const list of remotes.values()) list.sort(byName);
+    return { local, remotes: [...remotes.entries()].sort(([a], [b]) => a.localeCompare(b)), tags };
+  }, [repo.refs]);
+
+  const shownLocal = local.filter((r) => matches(r.short));
+  const shownTags = tags.filter((r) => matches(r.short));
+  const shownStashes = repo.stashes.filter((s) => matches(s.message));
+  const shownRemotes = remotes
+    .map(([name, refs]) => [name, refs.filter((r) => matches(r.short))] as const)
+    .filter(([, refs]) => refs.length > 0);
+  const remoteCount = shownRemotes.reduce((n, [, refs]) => n + refs.length, 0);
+
+  return (
+    <aside className="sidebar">
+      <input
+        className="sidebar-filter"
+        placeholder="Filter"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        spellCheck={false}
+      />
+      <div className="sidebar-scroll">
+        <Section title="Local" count={shownLocal.length}>
+          {shownLocal.map((r) => (
+            <Item
+              key={r.name}
+              label={r.short}
+              active={r.short === repo.headBranch}
+              icon={r.short === repo.headBranch ? "✓" : "⎇"}
+              onClick={() => onJump(r.target)}
+            />
+          ))}
+        </Section>
+        <Section title="Remote" count={remoteCount}>
+          {shownRemotes.map(([name, refs]) => (
+            <Section key={name} title={name} count={refs.length} nested>
+              {refs.map((r) => (
+                <Item key={r.name} label={r.short.slice(name.length + 1)} icon="⎇" onClick={() => onJump(r.target)} />
+              ))}
+            </Section>
+          ))}
+        </Section>
+        <Section title="Tags" count={shownTags.length} startOpen={false}>
+          {shownTags.map((r) => (
+            <Item key={r.name} label={r.short} icon="◆" onClick={() => onJump(r.target)} />
+          ))}
+        </Section>
+        <Section title="Stashes" count={shownStashes.length}>
+          {shownStashes.map((s) => (
+            <Item key={s.name} label={s.message} icon="⧉" title={s.name} />
+          ))}
+        </Section>
+      </div>
+    </aside>
+  );
+}
+
+function Section(props: {
+  title: string;
+  count: number;
+  nested?: boolean;
+  startOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(props.startOpen ?? true);
+  return (
+    <section className={props.nested ? "section nested" : "section"}>
+      <button className="section-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="chevron">{open ? "▾" : "▸"}</span>
+        <span className="section-title">{props.title}</span>
+        <span className="count">{props.count}</span>
+      </button>
+      {open && <div className="section-body">{props.children}</div>}
+    </section>
+  );
+}
+
+function Item(props: { label: string; icon: string; active?: boolean; title?: string; onClick?: () => void }) {
+  return (
+    <button
+      className={`item${props.active ? " active" : ""}`}
+      onClick={props.onClick}
+      disabled={!props.onClick}
+      title={props.title ?? props.label}
+    >
+      <span className="item-icon">{props.icon}</span>
+      <span className="item-label">{props.label}</span>
+    </button>
+  );
+}

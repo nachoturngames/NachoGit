@@ -37,6 +37,15 @@ pnpm install
 pnpm tauri dev
 ```
 
+To open a specific repository on launch, pass its path: `pnpm tauri dev -- -- ~/code/some-repo`.
+
+To time history loading on a big repository:
+
+```bash
+cd src-tauri
+NACHOGIT_BENCH_REPO=~/code/big-repo cargo test --release bench -- --ignored --nocapture
+```
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
