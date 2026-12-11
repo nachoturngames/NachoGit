@@ -4,7 +4,13 @@ NachoGit's UI is designed on the Claude canvas, and each canvas's source lives h
 
 | Folder | Canvas | What's on it |
 |---|---|---|
-| `main-window/` | [NachoGit main window](https://claude.ai/artifact/KhWdBnjQgKps5g93er6qc3) | Six style directions for the main window |
+| `main-window/` | [NachoGit main window](https://claude.ai/artifact/KhWdBnjQgKps5g93er6qc3) | The main window in the Ember style, plus five directions we set aside |
+
+## Style: Ember
+
+Ember is NachoGit's style, chosen on 2026-12-11: graphite panels, an amber accent, Inter for text and JetBrains Mono for ids and diffs. Its colors are the `ember` entry in `LOOKS` in `main-window/project/Main.dc.html`, and they match the variables at the top of `src/App.css`.
+
+The canvas's first page shows Ember. The second page keeps the other directions (Daylight, Midnight, Terminal, Salsa and Paper) for reference. Daylight is the starting point if a light theme is wanted later.
 
 ## Layout
 
