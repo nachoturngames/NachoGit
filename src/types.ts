@@ -67,3 +67,80 @@ export interface CommitDetails {
   /** Null when the first parent isn't available locally (shallow clone boundary). */
   files: FileChange[] | null;
 }
+
+// Mirrors src-tauri/src/git/status.rs and diff.rs.
+
+export type ChangeKind =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "typechange"
+  | "untracked"
+  | "conflicted";
+
+export interface StatusEntry {
+  path: string;
+  oldPath: string | null;
+  status: ChangeKind;
+}
+
+export interface WorkingStatus {
+  staged: StatusEntry[];
+  unstaged: StatusEntry[];
+  conflicted: StatusEntry[];
+  /** The commit HEAD points at right now; null before the first commit. */
+  headId: string | null;
+  /** The branch checked out right now; null when HEAD is detached. */
+  headBranch: string | null;
+}
+
+export type LineKind = "context" | "add" | "del";
+
+export interface DiffLine {
+  kind: LineKind;
+  text: string;
+  oldNo: number | null;
+  newNo: number | null;
+  noNewline: boolean;
+}
+
+export interface Hunk {
+  /** Fingerprint of the hunk's content; identifies it when staging. */
+  id: string;
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: DiffLine[];
+}
+
+export interface FileDiff {
+  path: string;
+  binary: boolean;
+  /** Whether single hunks and lines can be staged or unstaged. */
+  lineOps: boolean;
+  truncated: boolean;
+  /** Unresolved merge conflict; hunks come from git's combined diff. */
+  conflict: boolean;
+  /** File mode change, which hunk and line staging leave out. */
+  modeChange: { old: string; new: string } | null;
+  hunks: Hunk[];
+}
+
+/** Which diff of a working-tree file to show. */
+export type DiffSource = "staged" | "unstaged" | "untracked";
+
+export interface HunkPick {
+  /** The `Hunk.id` the selection was made on. */
+  id: string;
+  /** Indices into the hunk's lines; null takes the whole hunk. */
+  lines: number[] | null;
+}
+
+/** What the diff view is showing. */
+export type DiffTarget =
+  | { kind: "working"; file: string; oldFile: string | null; source: DiffSource }
+  | { kind: "commit"; id: string; file: string; oldFile: string | null };

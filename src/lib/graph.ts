@@ -74,17 +74,24 @@ export function laneX(col: number): number {
 export interface DrawOptions {
   index: GraphIndex;
   commits: CommitRow[];
-  /** First and last (exclusive) rows the canvas covers. */
-  start: number;
-  end: number;
+  /** Display rows the canvas covers: `displayStart..displayEnd` (exclusive). */
+  displayStart: number;
+  displayEnd: number;
+  /** Display row of commit 0: 1 when a WIP row sits above it, else 0. */
+  offset: number;
   headId: string | null;
+  /** Selected commit index, or -1. */
   selected: number;
+  /** The WIP node, drawn on display row 0 and joined to HEAD by a dashed line. */
+  wip: { col: number; color: number; headRow: number } | null;
 }
 
-/** Draws rows `start..end` onto a canvas whose top edge is the top of row `start`. */
+/** Draws display rows `displayStart..displayEnd` onto a canvas whose top edge is the top of `displayStart`. */
 export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
-  const { index, commits, start, end } = o;
-  const y = (row: number) => (row - start) * ROW_H + ROW_H / 2;
+  const { index, commits, offset } = o;
+  const start = Math.max(0, o.displayStart - offset);
+  const end = Math.min(commits.length, o.displayEnd - offset);
+  const y = (row: number) => (row + offset - o.displayStart) * ROW_H + ROW_H / 2;
 
   ctx.lineWidth = LINE_W;
   ctx.lineCap = "round";
@@ -110,6 +117,38 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     ctx.bezierCurveTo(x1, y1 + ROW_H * 0.6, x2, y2 - ROW_H * 0.6, x2, y2);
     ctx.stroke();
   });
+
+  if (o.wip && o.displayStart === 0) {
+    const x = laneX(o.wip.col);
+    const yw = ROW_H / 2;
+    const color = laneColor(o.wip.color);
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = color;
+    if (o.wip.headRow >= 0) {
+      ctx.beginPath();
+      ctx.moveTo(x, yw + NODE_R);
+      ctx.lineTo(x, Math.min(y(o.wip.headRow), o.displayEnd * ROW_H) - NODE_R);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#1b1d21";
+    ctx.beginPath();
+    ctx.arc(x, yw, NODE_R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (o.wip && o.wip.headRow >= 0 && y(o.wip.headRow) > 0) {
+    // Scrolled past the WIP row but HEAD is still below: keep the dashed line.
+    const x = laneX(o.wip.col);
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = laneColor(o.wip.color);
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, y(o.wip.headRow) - NODE_R);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
