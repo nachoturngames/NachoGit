@@ -109,12 +109,26 @@ pub fn drop(dir: &Path, name: &str, id: &str) -> Result<()> {
     drop_checked(dir, name, id)
 }
 
+/// The stash list as (commit id, message) pairs, newest first.
+fn entries(dir: &Path) -> Result<Vec<(String, String)>> {
+    let out = cli::read(dir, &["stash", "list", "--format=%H%x1f%gs"])?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| {
+            let (id, message) = line.split_once('\x1f')?;
+            Some((id.to_owned(), message.to_owned()))
+        })
+        .collect())
+}
+
 /// Drops the entry at `name`, which should hold `id`. Git has no way to
 /// drop only if the entry still holds a given stash, so if another program
 /// changed the list since it was checked, the wrong stash goes. Git says
-/// which one it dropped; if it isn't `id`, it is stored back, unchanged but
-/// at the top of the list, and the drop is reported as failed.
+/// which one it dropped; if it isn't `id`, it is stored back with its
+/// message, at the top of the list, and the drop is reported as failed.
 fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
+    // Messages as listed, to give a stash put back the one it had.
+    let before = entries(dir)?;
     let out = cli::write(dir, &["stash", "drop", name], None)?;
     // "Dropped stash@{0} (<id>)"
     let out = String::from_utf8_lossy(&out);
@@ -130,18 +144,41 @@ fn drop_checked(dir: &Path, name: &str, id: &str) -> Result<()> {
     if dropped == id {
         return Ok(());
     }
-    // A stash commit's subject is the message its entry was listed with.
-    let message = cli::read(dir, &["log", "-1", "--format=%s", dropped])?;
-    let message = String::from_utf8_lossy(&message).trim().to_owned();
-    cli::write(
-        dir,
-        &["stash", "store", "-q", "-m", &message, dropped],
-        None,
-    )?;
+    // The same stash listed twice: one entry is left, so nothing is lost.
+    if entries(dir)?.iter().any(|(other, _)| other == dropped) {
+        bail!(
+            "The stash list changed while dropping, so git dropped another entry for a \
+             stash that is listed twice; that stash is still in the list. Refresh and try \
+             again."
+        );
+    }
+    let message = match before.iter().find(|(other, _)| other == dropped) {
+        Some((_, message)) => message.clone(),
+        // Not listed before: the commit's subject is what git lists by default.
+        None => String::from_utf8_lossy(&cli::read(dir, &["log", "-1", "--format=%s", dropped])?)
+            .trim()
+            .to_owned(),
+    };
+    put_back(dir, dropped, &message)?;
     bail!(
         "The stash list changed while dropping, so git dropped a different stash. It has \
          been put back; refresh and try again."
     );
+}
+
+/// Stores a stash dropped by mistake back in the list. If that fails, the
+/// error says how to do it by hand, since the stash is otherwise only an
+/// unreachable commit.
+fn put_back(dir: &Path, dropped: &str, message: &str) -> Result<()> {
+    if let Err(e) = cli::write(dir, &["stash", "store", "-q", "-m", message, dropped], None) {
+        log::error!("couldn't put back stash {dropped} ({message:?}): {e:#}");
+        bail!(
+            "The stash list changed while dropping, so git dropped a different stash, and \
+             putting it back failed: {e:#}\n\nTo put it back yourself, run:\n\
+             git stash store -m {message:?} {dropped}"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -232,6 +269,87 @@ mod tests {
         let at = stashes(&dir).into_iter().find(|s| s.1 == newer.1).unwrap();
         drop_checked(&dir, &at.0, &at.1).unwrap();
         assert_eq!(stashes(&dir).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A stash put back keeps a message set with `git stash store`, not just
+    /// its commit's subject.
+    #[test]
+    fn a_wrong_drop_keeps_a_custom_message() {
+        let dir = temp_repo("stash-wrong-drop-message");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "first\n").unwrap();
+        push(&dir, "first", false).unwrap();
+        let first = stashes(&dir)[0].1.clone();
+        git(&dir, &["stash", "drop", "-q"]);
+        git(&dir, &["stash", "store", "-m", "my own words", &first]);
+        fs::write(dir.join("a.txt"), "second\n").unwrap();
+        push(&dir, "second", false).unwrap();
+        let second = stashes(&dir)[0].1.clone();
+
+        // Meant to drop "first", but stash@{0} is now "second".
+        let err = drop_checked(&dir, "stash@{0}", &first)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("has been put back"), "{err}");
+        let back = stashes(&dir);
+        let restored = back.iter().find(|s| s.1 == second).unwrap();
+        assert!(restored.2.ends_with("second"), "{}", restored.2);
+        let kept = back.iter().find(|s| s.1 == first).unwrap();
+        assert_eq!(kept.2, "my own words");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// When the dropped entry's stash is also listed elsewhere, it isn't
+    /// stored a second time, and the error says nothing was lost.
+    #[test]
+    fn a_wrong_drop_of_a_duplicate_entry_loses_nothing() {
+        let dir = temp_repo("stash-wrong-drop-duplicate");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "picked\n").unwrap();
+        push(&dir, "picked", false).unwrap();
+        let picked = stashes(&dir)[0].1.clone();
+        fs::write(dir.join("a.txt"), "twice\n").unwrap();
+        push(&dir, "twice", false).unwrap();
+        let twice = stashes(&dir)[0].1.clone();
+        fs::write(dir.join("a.txt"), "between\n").unwrap();
+        push(&dir, "between", false).unwrap();
+        let between = stashes(&dir)[0].1.clone();
+        // Listed again on top. (Storing the commit already on top adds nothing.)
+        git(&dir, &["stash", "store", "-m", "twice again", &twice]);
+        assert_eq!(stashes(&dir).len(), 4);
+
+        let err = drop_checked(&dir, "stash@{0}", &picked)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("still in the list"), "{err}");
+        let ids: Vec<_> = stashes(&dir).into_iter().map(|s| s.1).collect();
+        assert_eq!(ids, [between, twice, picked]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// If the stash can't be put back, the error says how to do it by hand.
+    #[test]
+    fn a_failed_put_back_says_how_to_recover() {
+        let dir = temp_repo("stash-put-back-locked");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        push(&dir, "lost", false).unwrap();
+        let id = stashes(&dir)[0].1.clone();
+        git(&dir, &["stash", "drop", "-q"]);
+        // Another git holding the stash ref.
+        let lock = dir.join(".git/refs/stash.lock");
+        fs::write(&lock, "").unwrap();
+        let err = put_back(&dir, &id, "On main: lost")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("git stash store -m \"On main: lost\" {id}")),
+            "{err}"
+        );
+        fs::remove_file(&lock).unwrap();
+        put_back(&dir, &id, "On main: lost").unwrap();
+        assert_eq!(stashes(&dir)[0].1, id);
         let _ = fs::remove_dir_all(&dir);
     }
 
