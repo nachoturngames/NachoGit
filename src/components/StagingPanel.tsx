@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
+import { MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
 import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, UndoStep, WorkingStatus } from "../types";
 import type { DialogSpec } from "./Dialog";
@@ -264,7 +265,7 @@ export function StagingPanel(props: Props) {
         </label>
         {error && <p className="commit-error">{error}</p>}
         {status.conflicted.length > 0 && <p className="muted">Resolve conflicts before committing.</p>}
-        <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title="⌘/Ctrl + Enter">
+        <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title={`Commit (${MOD}↵)`}>
           {busy
             ? "Working…"
             : amend

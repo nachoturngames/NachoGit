@@ -1,8 +1,11 @@
+import { useContext, useEffect, useRef } from "react";
+import { IS_MAC, MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
 import { historyTitle } from "../lib/undo";
 import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
+import { TabActive } from "./TabActive";
 
 const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "default", label: "Pull (follow git config)" },
@@ -51,10 +54,32 @@ interface Props {
   onMenu: (menu: MenuSpec) => void;
 }
 
+/** ⌘F (Ctrl+F elsewhere) in the tab on screen puts the cursor in commit search. */
+function useSearchShortcut() {
+  const active = useContext(TabActive);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
+      const input = ref.current;
+      if (!input || document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+  return ref;
+}
+
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export function Toolbar(props: Props) {
   const { repo, status, busy, search } = props;
+  const searchRef = useSearchShortcut();
   // Status is fresher than the snapshot: it's re-read on focus.
   const branch = status ? status.headBranch : (repo?.headBranch ?? null);
   const upstream = status?.upstream ?? null;
@@ -266,6 +291,7 @@ export function Toolbar(props: Props) {
         <label className="search">
           <Icon name="search" size={14} strokeWidth={2} />
           <input
+            ref={searchRef}
             type="search"
             placeholder="Search commits"
             aria-label="Search commits by message, author or id"
@@ -282,6 +308,7 @@ export function Toolbar(props: Props) {
             }}
             spellCheck={false}
           />
+          {!search.query && <kbd className="search-key">{MOD}F</kbd>}
           {search.query.trim() && (
             <span className="search-count" aria-live="polite">
               {search.matches === 0

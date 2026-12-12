@@ -43,9 +43,16 @@ body{margin:0}
   <nav aria-label="Branches and tags" style="{{s.sidebar}}">
     <sc-for list="{{sections}}" as="sec" hint-placeholder-count="4">
       <div style="display: flex; flex-direction: column; gap: 1px">
-        <div style="{{s.sectionHead}}"><span>{{sec.title}}</span><span>{{sec.count}}</span></div>
+        <div style="{{s.sectionHead}}"><span style="flex: 1 1 auto">{{sec.title}}</span><span>{{sec.count}}</span>
+          <sc-if value="{{sec.add}}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-label="{{sec.add}}" role="img"><path d="M12 5v14M5 12h14"></path></svg></sc-if>
+        </div>
         <sc-for list="{{sec.items}}" as="it" hint-placeholder-count="3">
-          <button type="button" style="{{it.style}}"><span style="{{it.dotStyle}}"></span><span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left">{{it.label}}</span><span style="{{s.meta}}">{{it.meta}}</span></button>
+          <button type="button" style="{{it.style}}">
+            <sc-if value="{{it.folder}}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"></path></svg></sc-if>
+            <sc-if value="{{it.check}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.accent}}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></sc-if>
+            <sc-if value="{{it.dot}}" hint-placeholder-val="{{ true }}"><span style="{{it.dotStyle}}"></span></sc-if>
+            <span style="flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left">{{it.label}}</span><span style="{{s.meta}}">{{it.meta}}</span>
+          </button>
         </sc-for>
       </div>
     </sc-for>
@@ -76,9 +83,10 @@ body{margin:0}
           <sc-for list="{{r.segs}}" as="g" hint-placeholder-count="2"><span style="{{g.style}}"></span></sc-for>
           <span style="{{r.dotStyle}}"></span>
         </span>
+        <sc-if value="{{r.wip}}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="{{t.accent}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto; margin-right: -4px"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"></path></svg></sc-if>
         <span style="{{r.msgStyle}}">{{r.msg}}</span>
         <sc-if value="{{r.wip}}" hint-placeholder-val="{{ false }}">
-          <span style="{{s.wipChips}}"><span style="{{s.chipAdd}}">+1</span><span style="{{s.chipMod}}">~4</span></span>
+          <span style="{{s.wipChips}}"><span style="{{s.chipAdd}}">+1</span><span style="{{s.chipMod}}">~4</span><span style="{{s.wipHint}}">Review and commit</span></span>
         </sc-if>
         <span style="{{s.cAuthor}}"><span style="{{r.avatar}}">{{r.initials}}</span><span>{{r.author}}</span></span>
         <span style="{{s.cWhen}}">{{r.when}}</span>
@@ -121,7 +129,7 @@ body{margin:0}
 <footer style="{{s.status}}">
   <span style="display: flex; align-items: center; gap: 6px"><span style="{{s.statusDot}}"></span>feat/branches</span>
   <span>↑2 ahead of origin/feat/branches</span>
-  <span>3 unstaged · 2 staged</span>
+  <span style="{{s.statusLink}}" title="Show your changes, ready to commit">3 unstaged · 2 staged</span>
   <span style="flex: 1 1 auto"></span>
   <span>Fetched 4 minutes ago</span>
 </footer>
@@ -141,7 +149,7 @@ const LOOKS = {
 // [dot lane, lanes passing through, line up, line down, curve from lane, message, author, when, sha, refs]
 // refs: [label, lane, kind] where kind is head | local | remote | tag; a trailing "+" means origin has it too.
 const ROWS = [
-  [0, [], false, true, null, 'Work in progress', '', '', '', []],
+  [0, [], false, true, null, 'Uncommitted changes', '', '', '', []],
   [0, [], true, true, null, 'Show ahead/behind counts in the toolbar', 'Ana Ruiz', '12 min', 'a41c9e2', [['feat/branches', 0, 'head']]],
   [1, [0], false, true, null, 'Keep CRLF endings when staging hunks', 'Bo Lindqvist', '2 h', '7d03b18', [['fix/crlf', 1, 'local+']]],
   [0, [1], true, true, null, 'Add branch dialogs and context menus', 'Ana Ruiz', '5 h', '3be0f4d', []],
@@ -169,11 +177,13 @@ const ROWS = [
   [0, [], true, false, null, 'Initial commit', 'Ana Ruiz', '1 w', '4ed4fe7', [['v0.0.1', 0, 'tag']]]
 ];
 
+// Items: [label, lane (null for a stash), meta, current, depth, folder]. Branches sit in folders
+// by the "/"s in their names; only the folder holding the checked-out branch starts open.
 const SECTIONS = [
-  { title: 'Local', items: [['feat/branches', 0, '↑2', true], ['fix/crlf', 1, ''], ['main', 0, ''], ['spike/canvas-graph', 2, '']] },
-  { title: 'Remote · origin', items: [['feat/branches', 0, ''], ['fix/crlf', 1, ''], ['main', 0, '']] },
-  { title: 'Tags', items: [['v0.0.1', 0, '']] },
-  { title: 'Stashes', items: [['Try a denser toolbar', null, 'main']] }
+  { title: 'Local', add: 'New branch', count: 4, items: [['feat', null, '', false, 0, true], ['branches', 0, '↑2', true, 1], ['fix', null, '1', false, 0, true], ['main', 0, ''], ['spike', null, '1', false, 0, true]] },
+  { title: 'Remote · origin', count: 3, items: [['feat', null, '1', false, 0, true], ['fix', null, '1', false, 0, true], ['main', 0, '']] },
+  { title: 'Tags', count: 1, items: [['v0.0.1', 0, '']] },
+  { title: 'Stashes', add: 'Stash changes', count: 1, items: [['Try a denser toolbar', null, 'main']] }
 ];
 
 const UNSTAGED = [['M', 'Toolbar.tsx', 'src/components'], ['M', 'App.css', 'src'], ['A', 'pullModes.ts', 'src/lib']];
@@ -214,23 +224,23 @@ class Component extends DCLogic {
       const d = 10;
       const ring = i === 1 ? `,0 0 0 3.5px ${t.text}` : '';
       const dotStyle = wip
-        ? `position:absolute;left:${X(dl) - 6}px;top:${half - 6}px;width:12px;height:12px;box-sizing:border-box;border-radius:${t.dot};border:2px dashed ${t.muted};background:${t.bg}`
+        ? `position:absolute;left:${X(dl) - 6}px;top:${half - 6}px;width:12px;height:12px;box-sizing:border-box;border-radius:${t.dot};border:2px solid ${t.accent};background:radial-gradient(${t.accent} 0 2px, ${t.bg} 2.5px)`
         : `position:absolute;left:${X(dl) - d / 2}px;top:${half - d / 2}px;width:${d}px;height:${d}px;border-radius:${t.dot};background:${lane(dl)};box-shadow:0 0 0 2px ${t.bg}${ring}`;
       const initials = author.split(' ').map((w) => w[0]).join('');
       return {
         wip, msg, author, when, sha, initials, segs, dotStyle,
         refs: refs.map(([label, l, kind]) => badge(label, l, kind)),
-        rowStyle: `display:flex;align-items:center;gap:10px;height:${h}px;padding:0 12px;border-bottom:1px solid ${t.border}66;${wip || i === 1 ? '' : ''}${wip ? `background:${t.sel}` : ''}`,
-        msgStyle: `flex:1 1 auto;min-width:0;${ellipsis};${wip ? `color:${t.muted};font-style:italic` : i === 1 ? 'font-weight:600' : ''}`,
+        rowStyle: `display:flex;align-items:center;gap:10px;height:${h}px;padding:0 12px;border-bottom:1px solid ${t.border}66;${wip ? `background:${t.accent}10;cursor:pointer` : ''}`,
+        msgStyle: wip ? `flex:0 0 auto;font-weight:600` : `flex:1 1 auto;min-width:0;${ellipsis};${i === 1 ? 'font-weight:600' : ''}`,
         avatar: author ? `display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:${t.dot};background:${lane(author.startsWith('Bo') ? 1 : 0)}33;color:${t.text};font-size:9px;font-weight:700;flex:0 0 auto` : 'display:none'
       };
     });
 
     const sections = SECTIONS.map((sec) => ({
-      title: sec.title, count: sec.items.length,
-      items: sec.items.map(([label, l, meta, current]) => ({
-        label, meta,
-        style: `display:flex;align-items:center;gap:8px;width:100%;height:${Math.max(26, h - 2)}px;padding:0 10px;border:0;border-radius:${Math.min(t.r, 8)}px;font:inherit;font-size:${t.fs}px;cursor:pointer;${current ? `background:${t.sel};color:${t.text};font-weight:600` : `background:transparent;color:${t.text}`}`,
+      title: sec.title, count: sec.count, add: sec.add || '',
+      items: sec.items.map(([label, l, meta, current, depth = 0, folder = false]) => ({
+        label, meta, folder, check: !!current, dot: !folder && !current,
+        style: `display:flex;align-items:center;gap:8px;width:100%;height:${Math.max(26, h - 2)}px;padding:0 10px 0 ${10 + depth * 14}px;border:0;border-radius:${Math.min(t.r, 8)}px;font:inherit;font-size:${t.fs}px;cursor:pointer;${current ? `background:${t.sel};color:${t.text};font-weight:600` : `background:transparent;color:${t.text}`}`,
         dotStyle: l === null ? `width:8px;height:8px;flex:0 0 auto;border-radius:2px;box-shadow:inset 0 0 0 1.5px ${t.muted}` : `width:8px;height:8px;flex:0 0 auto;border-radius:${t.dot};background:${lane(l)}`
       }))
     }));
@@ -251,7 +261,7 @@ class Component extends DCLogic {
       search: `display:flex;align-items:center;gap:6px;width:180px;height:32px;padding:0 10px;box-sizing:border-box;border:1px solid ${t.border};border-radius:${t.pill === 999 ? 999 : Math.min(t.r, 8)}px;background:${t.bg};color:${t.muted}`,
       searchInput: `flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:${t.text};font:inherit`,
       sidebar: `flex:0 0 220px;display:flex;flex-direction:column;gap:16px;padding:12px 8px;box-sizing:border-box;background:${t.panel};border-right:1px solid ${t.border};overflow:hidden`,
-      sectionHead: `display:flex;justify-content:space-between;padding:0 10px 4px;color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase`,
+      sectionHead: `display:flex;align-items:center;gap:8px;padding:0 10px 4px;color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase`,
       meta: `color:${t.muted};font-size:${t.fs - 1}px;flex:0 0 auto`,
       center: `flex:999 1 560px;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:${t.bg}`,
       colHead: `display:flex;align-items:center;gap:10px;height:30px;flex:0 0 auto;padding:0 12px;border-bottom:1px solid ${t.border};color:${t.muted};font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase`,
@@ -261,7 +271,8 @@ class Component extends DCLogic {
       cAuthor: `flex:0 0 104px;display:flex;align-items:center;gap:6px;color:${t.muted};${ellipsis}`,
       cWhen: `flex:0 0 44px;color:${t.muted};text-align:right`,
       cSha: `flex:0 0 64px;color:${t.muted};font-family:${t.mono};font-size:${t.fs - 1}px`,
-      wipChips: `display:flex;gap:4px;flex:0 0 auto`,
+      wipChips: `display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0`,
+      wipHint: `margin-left:6px;color:${t.accent};font-size:${t.fs - 1}px;${ellipsis}`,
       chipAdd: `padding:1px 6px;border-radius:${t.pill}px;background:${t.add}22;color:${t.add};font-size:11px;font-weight:700`,
       chipMod: `padding:1px 6px;border-radius:${t.pill}px;background:${t.mod}22;color:${t.mod};font-size:11px;font-weight:700`,
       right: `flex:1 0 300px;max-width:320px;display:flex;flex-direction:column;gap:16px;padding:16px;box-sizing:border-box;background:${t.panel};border-left:1px solid ${t.border};overflow:hidden`,
@@ -277,6 +288,7 @@ class Component extends DCLogic {
       checkbox: `width:16px;height:16px;margin:0;accent-color:${t.fill}`,
       primary: `height:40px;border:0;border-radius:${t.pill === 999 ? 999 : Math.min(t.r, 8)}px;background:${t.fill};color:${t.on};font:inherit;font-weight:700;cursor:pointer`,
       status: `display:flex;align-items:center;gap:18px;height:26px;flex:0 0 auto;padding:0 14px;background:${t.bar};border-top:1px solid ${t.border};color:${t.muted};font-size:11px`,
+      statusLink: `color:${t.text};cursor:pointer`,
       statusDot: `width:7px;height:7px;border-radius:${t.dot};background:${t.add}`
     };
 

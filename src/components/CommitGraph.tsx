@@ -8,6 +8,9 @@ import { Icon } from "./Icon";
 const OVERSCAN = 10;
 const HEADER_H = 28;
 const REFS_W = 160;
+const MIN_REFS_W = 90;
+const MAX_REFS_W = 420;
+const REFS_W_KEY = "nachogit.refsWidth";
 const DEFAULT_LANES = 8;
 const MIN_GRAPH_W = 60;
 
@@ -28,6 +31,8 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
   /** Right-click on a commit row; `index` is the commit's index, not the display row. */
   onCommitMenu: (e: React.MouseEvent, index: number) => void;
+  /** A click on the WIP row: show the changes and get ready to commit. */
+  onOpenChanges?: () => void;
 }
 
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
@@ -39,6 +44,9 @@ export function CommitGraph(props: Props) {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
   const [graphW, setGraphW] = useState(() => defaultGraphWidth(repo.graph.width));
+  const [refsW, setRefsW] = useState(savedRefsWidth);
+  // The ref badges whose hidden ones are listed in a popover, if any.
+  const [morePopover, setMorePopover] = useState<{ refs: RefInfo[]; x: number; y: number } | null>(null);
 
   const commits = repo.commits;
   const offset = wip ? 1 : 0;
@@ -56,11 +64,13 @@ export function CommitGraph(props: Props) {
       if (list) list.push(r);
       else map.set(r.target, [r]);
     }
+    // The checked-out branch leads, so it's never the one hidden behind "+N".
+    const rank = (r: RefInfo) => (r.kind === "local" && r.short === repo.headBranch ? -1 : KIND_ORDER[r.kind]);
     for (const list of map.values()) {
-      list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.short.localeCompare(b.short));
+      list.sort((a, b) => rank(a) - rank(b) || a.short.localeCompare(b.short));
     }
     return map;
-  }, [repo.refs]);
+  }, [repo.refs, repo.headBranch]);
 
   // Reset the graph column when a different repository is opened.
   useEffect(() => {
@@ -166,7 +176,29 @@ export function CommitGraph(props: Props) {
     window.addEventListener("pointerup", up);
   }
 
-  const columns = `${REFS_W}px ${graphW}px minmax(140px, 1fr) 120px 96px 72px`;
+  function startRefsResize(e: React.PointerEvent) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = refsW;
+    let width = startW;
+    const move = (ev: PointerEvent) => {
+      width = Math.min(MAX_REFS_W, Math.max(MIN_REFS_W, startW + ev.clientX - startX));
+      setRefsW(width);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      try {
+        localStorage.setItem(REFS_W_KEY, String(Math.round(width)));
+      } catch {
+        // Not remembered; fine.
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  const columns = `${refsW}px ${graphW}px minmax(140px, 1fr) 120px 96px 72px`;
 
   const rows = [];
   for (let i = start; i < end; i++) {
@@ -177,11 +209,16 @@ export function CommitGraph(props: Props) {
           className={`commit-row wip${i === selected ? " selected" : ""}`}
           style={{ top: 0, gridTemplateColumns: columns }}
           onMouseDown={() => onSelect(0)}
+          onClick={props.onOpenChanges}
+          title="Review your changes and commit them"
         >
           <div className="cell refs" />
           <div className="cell" />
           <div className="cell summary">
-            <span className="wip-label">Work in progress</span>
+            <span className="wip-icon">
+              <Icon name="pencil" size={13} strokeWidth={2} />
+            </span>
+            <span className="wip-label">Uncommitted changes</span>
             {wip && wip.added > 0 && (
               <span className="wip-chip added" title="New files">
                 +{wip.added}
@@ -197,10 +234,8 @@ export function CommitGraph(props: Props) {
                 −{wip.deleted}
               </span>
             )}
+            {i !== selected && <span className="wip-hint">Review and commit</span>}
           </div>
-          <div className="cell author" />
-          <div className="cell date" />
-          <div className="cell sha" />
         </div>,
       );
       continue;
@@ -223,6 +258,10 @@ export function CommitGraph(props: Props) {
               head={repo.headBranch}
               onCheckout={props.onCheckoutRef}
               onMenu={props.onRefMenu}
+              onMore={(more, el) => {
+                const r = el.getBoundingClientRect();
+                setMorePopover({ refs: more, x: r.left, y: r.bottom + 4 });
+              }}
             />
           )}
         </div>
@@ -250,7 +289,10 @@ export function CommitGraph(props: Props) {
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >
       <div className="graph-header" style={{ gridTemplateColumns: columns, height: HEADER_H }}>
-        <div className="cell">Branch / Tag</div>
+        <div className="cell graph-head">
+          Branch / Tag
+          <span className="resize-handle" onPointerDown={startRefsResize} title="Drag to resize" />
+        </div>
         <div className="cell graph-head">
           Graph
           <span className="resize-handle" onPointerDown={startResize} title="Drag to resize" />
@@ -262,8 +304,102 @@ export function CommitGraph(props: Props) {
       </div>
       <div className="graph-body" style={{ height: total * ROW_H }}>
         {rows}
-        <canvas ref={canvasRef} className="graph-canvas" style={{ top: start * ROW_H, left: REFS_W }} />
+        <canvas ref={canvasRef} className="graph-canvas" style={{ top: start * ROW_H, left: refsW }} />
       </div>
+      {morePopover && (
+        <RefPopover
+          {...morePopover}
+          head={repo.headBranch}
+          onCheckout={props.onCheckoutRef}
+          onMenu={props.onRefMenu}
+          onClose={() => setMorePopover(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function savedRefsWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(REFS_W_KEY));
+    if (saved >= MIN_REFS_W && saved <= MAX_REFS_W) return saved;
+  } catch {
+    // Storage blocked: use the default.
+  }
+  return REFS_W;
+}
+
+/** Every ref on a commit that its badges had no room for, with the same actions as a badge. */
+function RefPopover(props: {
+  refs: RefInfo[];
+  x: number;
+  y: number;
+  head: string | null;
+  onCheckout: (ref: RefInfo) => void;
+  onMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { onClose } = props;
+  useEffect(() => {
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  useLayoutEffect(() => {
+    // Keep it on screen, and take focus so the keyboard can use it.
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, props.y - r.height - 30)}px`;
+    if (r.right > window.innerWidth - 8) el.style.left = `${Math.max(8, window.innerWidth - r.width - 8)}px`;
+    el.querySelector("button")?.focus();
+  }, [props.x, props.y]);
+  return (
+    <div ref={ref} className="ref-popover" role="menu" style={{ left: props.x, top: props.y }}>
+      {props.refs.map((r) => {
+        const isHead = r.kind === "local" && r.short === props.head;
+        return (
+          <button
+            key={r.name}
+            role="menuitem"
+            className={`ref-popover-item ${r.kind}${isHead ? " head" : ""}`}
+            title={`${r.kind === "tag" ? "Tag" : r.kind === "remote" ? "Remote branch" : "Branch"} ${r.short}. Click for actions, double-click to check out.`}
+            onClick={(e) => {
+              onClose();
+              props.onMenu(e, r);
+            }}
+            onDoubleClick={() => {
+              onClose();
+              props.onCheckout(r);
+            }}
+            onContextMenu={(e) => {
+              onClose();
+              props.onMenu(e, r);
+            }}
+          >
+            <span className="item-icon">
+              <Icon
+                name={r.kind === "tag" ? "tag" : isHead ? "check" : r.kind === "remote" ? "cloud" : "branch"}
+                size={12}
+              />
+            </span>
+            <span className="item-label">{r.short}</span>
+          </button>
+        );
+      })}
+      <div className="ref-popover-hint">Double-click to check out</div>
     </div>
   );
 }
@@ -278,6 +414,8 @@ function RefBadges(props: {
   head: string | null;
   onCheckout: (ref: RefInfo) => void;
   onMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+  /** Lists the refs that didn't fit, next to `anchor`. */
+  onMore: (refs: RefInfo[], anchor: HTMLElement) => void;
 }) {
   const { refs, color, head } = props;
   // A remote branch at the same commit as a local one of the same name is shown
@@ -313,7 +451,18 @@ function RefBadges(props: {
           </span>
         )}
       </span>
-      {rest.length > 0 && <span className="ref-more">+{rest.length}</span>}
+      {rest.length > 0 && (
+        <button
+          className="ref-more"
+          title={`${rest.length} more: ${rest.map((r) => r.short).join(", ")}`}
+          aria-label={`Show ${rest.length} more branches and tags`}
+          aria-haspopup="menu"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => props.onMore(rest, e.currentTarget)}
+        >
+          +{rest.length}
+        </button>
+      )}
     </div>
   );
 }

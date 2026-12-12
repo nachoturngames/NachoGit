@@ -30,6 +30,7 @@ import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextM
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
+import { PanelResizer } from "./components/PanelResizer";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
@@ -392,6 +393,25 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setWipSelected(toWip);
     if (!toWip) setSelected(commitIndex);
     setDiffTarget(null);
+  }
+
+  // Bumped to put the cursor in the commit summary once the staging panel shows.
+  const [summaryFocus, setSummaryFocus] = useState(0);
+  useEffect(() => {
+    if (summaryFocus === 0) return;
+    // Hidden tabs keep their panels, so look only in the tab on screen.
+    document.querySelector<HTMLInputElement>(".shell:not([hidden]) .summary-field input")?.focus();
+  }, [summaryFocus]);
+
+  /** Selects the WIP row and gets ready to commit: from the row, the status bar or the sidebar. */
+  function showChanges() {
+    if (!dirty) return;
+    if (!wipSelected) {
+      setWipSelected(true);
+      setDiffTarget(null);
+    }
+    setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
+    setSummaryFocus((n) => n + 1);
   }
 
   /** Opens `path` here if this tab has nothing open, else in a tab of its own. */
@@ -914,6 +934,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
+              onNewBranch={() => newBranch()}
+              onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
             />
             <main className="graph">
               {diffTarget ? (
@@ -938,6 +960,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onCheckoutRef={checkoutRef}
                   onRefMenu={refMenu}
                   onCommitMenu={commitMenu}
+                  onOpenChanges={showChanges}
                 />
               )}
             </main>
@@ -975,7 +998,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
               />
             )}
-            <StatusBar repo={repo} status={status} lastFetch={lastFetch} />
+            <PanelResizer />
+            <StatusBar repo={repo} status={status} lastFetch={lastFetch} onShowChanges={showChanges} />
           </>
         ) : (
           <main className="welcome">

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { laneColor } from "../lib/colors";
+import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
 import { Icon } from "./Icon";
 
@@ -16,9 +17,14 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
   /** Click or right-click on a stash: apply, pop or drop it. */
   onStashMenu: (e: React.MouseEvent, stash: StashInfo) => void;
+  /** The + on the Local header. */
+  onNewBranch?: () => void;
+  /** The + on the Stashes header; undefined when there's nothing to stash. */
+  onStash?: () => void;
 }
 
-export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu }: Props) {
+export function Sidebar(props: Props) {
+  const { repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu } = props;
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -57,6 +63,31 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
     .filter(([, refs]) => refs.length > 0);
   const remoteCount = shownRemotes.reduce((n, [, refs]) => n + refs.length, 0);
 
+  // Folders the user opened or closed; the rest follow `folderOpen`'s default.
+  const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map());
+  const headFolders = useMemo(() => folderKeys("local", headBranch), [headBranch]);
+  const folderOpen = (key: string) => needle !== "" || (toggled.get(key) ?? headFolders.has(key));
+  const toggleFolder = (key: string) => setToggled((m) => new Map(m).set(key, !folderOpen(key)));
+
+  const branchItem = (r: RefInfo, label: string) => (
+    <Item
+      key={r.name}
+      label={label}
+      active={r.kind === "local" && r.short === headBranch}
+      dot={dot(r)}
+      meta={r.kind === "local" && r.short === headBranch && ahead > 0 ? `↑${ahead}` : undefined}
+      title={
+        r.kind === "local" && r.short === headBranch
+          ? `${r.short} (checked out)`
+          : `${r.short} · double-click to check out`
+      }
+      onClick={() => onJump(r.target)}
+      onDoubleClick={() => onCheckout(r)}
+      onContextMenu={(e) => onRefMenu(e, r)}
+    />
+  );
+
+  const sections = 4;
   return (
     <aside className="sidebar">
       <input
@@ -67,51 +98,58 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
         spellCheck={false}
       />
       <div className="sidebar-scroll">
-        <Section title="Local" count={shownLocal.length}>
-          {shownLocal.map((r) => (
-            <Item
-              key={r.name}
-              label={r.short}
-              active={r.short === headBranch}
-              dot={dot(r)}
-              meta={r.short === headBranch && ahead > 0 ? `↑${ahead}` : undefined}
-              title={r.short === headBranch ? `${r.short} (checked out)` : `${r.short} · double-click to check out`}
-              onClick={() => onJump(r.target)}
-              onDoubleClick={() => onCheckout(r)}
-              onContextMenu={(e) => onRefMenu(e, r)}
-            />
-          ))}
+        <Section
+          title="Local"
+          count={shownLocal.length}
+          index={0}
+          of={sections}
+          action={props.onNewBranch && { label: "New branch…", run: props.onNewBranch }}
+        >
+          <Tree
+            node={buildTree(shownLocal, (r) => r.short)}
+            prefix="local"
+            depth={0}
+            isOpen={folderOpen}
+            onToggle={toggleFolder}
+            leaf={branchItem}
+          />
         </Section>
-        <Section title="Remote" count={remoteCount}>
+        <Section title="Remote" count={remoteCount} index={1} of={sections}>
           {shownRemotes.map(([name, refs]) => (
             <Section key={name} title={name} count={refs.length} nested>
-              {refs.map((r) => (
-                <Item
-                  key={r.name}
-                  label={r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short}
-                  dot={dot(r)}
-                  title={`${r.short} · double-click to check out`}
-                  onClick={() => onJump(r.target)}
-                  onDoubleClick={() => onCheckout(r)}
-                  onContextMenu={(e) => onRefMenu(e, r)}
-                />
-              ))}
+              <Tree
+                node={buildTree(refs, (r) =>
+                  r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short,
+                )}
+                prefix={`remote/${name}`}
+                depth={1}
+                isOpen={folderOpen}
+                onToggle={toggleFolder}
+                leaf={branchItem}
+              />
             </Section>
           ))}
         </Section>
-        <Section title="Tags" count={shownTags.length} startOpen={false}>
+        <Section title="Tags" count={shownTags.length} startOpen={false} index={2} of={sections}>
           {shownTags.map((r) => (
             <Item
               key={r.name}
               label={r.short}
               icon="tag"
+              title={`${r.short} · double-click to check out`}
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
               onContextMenu={(e) => onRefMenu(e, r)}
             />
           ))}
         </Section>
-        <Section title="Stashes" count={shownStashes.length}>
+        <Section
+          title="Stashes"
+          count={shownStashes.length}
+          index={3}
+          of={sections}
+          action={{ label: props.onStash ? "Stash changes…" : "No changes to stash", run: props.onStash }}
+        >
           {shownStashes.map((s) => (
             <Item
               key={s.name}
@@ -128,23 +166,125 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
   );
 }
 
+/** Height of a top-level section header, in px; keep in step with `.section-head.pinned` in App.css. */
+const HEAD_H = 28;
+
+/**
+ * A collapsible group. Top-level sections (those given `index` and `of`) pin
+ * their headers to the top or bottom of the sidebar, so every section stays
+ * one click away however long the lists get.
+ */
 function Section(props: {
   title: string;
   count: number;
   nested?: boolean;
   startOpen?: boolean;
+  /** Position among the top-level sections, and how many there are. */
+  index?: number;
+  of?: number;
+  /** A + button on the header; `run` undefined shows it disabled. */
+  action?: { label: string; run?: () => void };
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(props.startOpen ?? true);
-  return (
-    <section className={props.nested ? "section nested" : "section"}>
-      <button className="section-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+  const headRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pinned = props.index !== undefined && props.of !== undefined;
+
+  function onHeadClick() {
+    const head = headRef.current;
+    const body = bodyRef.current;
+    const scroller = head?.closest(".sidebar-scroll");
+    // A header pinned away from its section scrolls to the section first.
+    const stuck = head && body && Math.abs(head.getBoundingClientRect().bottom - body.getBoundingClientRect().top) > 1;
+    if (pinned && scroller && body && stuck) {
+      const top = body.offsetTop - HEAD_H * ((props.index ?? 0) + 1);
+      if (!open) setOpen(true);
+      scroller.scrollTo({ top, behavior: "smooth" });
+      return;
+    }
+    setOpen(!open);
+  }
+
+  const head = (
+    <div
+      ref={headRef}
+      className={`section-head${pinned ? " pinned" : ""}`}
+      style={
+        pinned
+          ? { top: (props.index ?? 0) * HEAD_H, bottom: ((props.of ?? 1) - 1 - (props.index ?? 0)) * HEAD_H }
+          : undefined
+      }
+    >
+      <button className="section-toggle" onClick={onHeadClick} aria-expanded={open}>
         <span className="chevron">{open ? "▾" : "▸"}</span>
         <span className="section-title">{props.title}</span>
         <span className="count">{props.count}</span>
       </button>
-      {open && <div className="section-body">{props.children}</div>}
+      {props.action && (
+        <button
+          className="section-action"
+          onClick={props.action.run}
+          disabled={!props.action.run}
+          title={props.action.label}
+          aria-label={props.action.label}
+        >
+          <Icon name="plus" size={13} strokeWidth={2.2} />
+        </button>
+      )}
+    </div>
+  );
+  const body = (
+    <div ref={bodyRef} className="section-body">
+      {open && props.children}
+    </div>
+  );
+  // Pinned headers must be siblings in the scroller to stack at its edges.
+  if (pinned)
+    return (
+      <>
+        {head}
+        {body}
+      </>
+    );
+  return (
+    <section className={props.nested ? "section nested" : "section"}>
+      {head}
+      {body}
     </section>
+  );
+}
+
+function Tree(props: {
+  node: TreeNode;
+  prefix: string;
+  depth: number;
+  isOpen: (key: string) => boolean;
+  onToggle: (key: string) => void;
+  leaf: (ref: RefInfo, label: string) => React.ReactNode;
+}) {
+  const { node, prefix, depth } = props;
+  // Folders first, then branches, each in the order they came.
+  return (
+    <div className="tree" style={{ "--depth": depth } as React.CSSProperties}>
+      {[...node.folders].map(([name, child]) => {
+        const key = `${prefix}/${name}`;
+        const open = props.isOpen(key);
+        return (
+          <div key={key}>
+            <button className="item folder" onClick={() => props.onToggle(key)} aria-expanded={open} title={`${name}/`}>
+              <span className="item-icon">
+                <Icon name="folder" size={13} />
+              </span>
+              <span className="item-label">{name}</span>
+              <span className="item-meta">{open ? "" : child.count}</span>
+            </button>
+            {open && <Tree {...props} node={child} prefix={key} depth={depth + 1} />}
+          </div>
+        );
+      })}
+      {node.leaves.map(({ ref, label }) => props.leaf(ref, label))}
+    </div>
   );
 }
 
@@ -170,7 +310,11 @@ function Item(props: {
       title={props.title ?? props.label}
     >
       <span className="item-icon">
-        {props.dot ? (
+        {props.active ? (
+          <span className="item-check">
+            <Icon name="check" size={12} strokeWidth={3} />
+          </span>
+        ) : props.dot ? (
           <span className="item-dot" style={{ background: props.dot }} />
         ) : props.icon ? (
           <Icon name={props.icon} size={13} />
