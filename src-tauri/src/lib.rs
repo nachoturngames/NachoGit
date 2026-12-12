@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use git::branch::CheckoutTarget;
 use git::diff::{DiffSource, FileDiff, HunkPick};
+use git::merge::{OperationKind, Outcome, Step as OperationStep};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
@@ -184,6 +185,34 @@ async fn undo(path: PathBuf, step: Step, force: bool) -> Result<(), String> {
 #[tauri::command]
 async fn redo(path: PathBuf, step: Step, force: bool) -> Result<(), String> {
     blocking(move || git::undo::redo(&path, &step, force)).await
+}
+
+/// Merges `source` (a full ref name or commit) into the local branch
+/// `into`, checking `into` out first.
+#[tauri::command]
+async fn merge_branch(
+    path: PathBuf,
+    source: String,
+    into: String,
+    no_ff: bool,
+) -> Result<Outcome, String> {
+    blocking(move || git::merge::merge(&path, &source, &into, no_ff)).await
+}
+
+/// Rebases the local branch `branch` onto `onto` (a full ref name or commit).
+#[tauri::command]
+async fn rebase_branch(path: PathBuf, branch: String, onto: String) -> Result<Outcome, String> {
+    blocking(move || git::merge::rebase(&path, &branch, &onto)).await
+}
+
+/// Continues, skips a commit of, or aborts a stopped merge or rebase.
+#[tauri::command]
+async fn resolve_operation(
+    path: PathBuf,
+    kind: OperationKind,
+    step: OperationStep,
+) -> Result<Outcome, String> {
+    blocking(move || git::merge::resolve(&path, kind, step)).await
 }
 
 #[tauri::command]
@@ -430,6 +459,9 @@ pub fn run() {
             rename_branch,
             delete_branch,
             checkout,
+            merge_branch,
+            rebase_branch,
+            resolve_operation,
             undo,
             redo,
             fetch,

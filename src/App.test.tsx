@@ -23,6 +23,7 @@ const clean: WorkingStatus = {
   upstream: null,
   ahead: 0,
   behind: 0,
+  operation: null,
 };
 
 const openRepo = vi.fn((path: string) => Promise.resolve(snapshot(path)));

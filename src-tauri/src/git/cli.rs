@@ -142,6 +142,23 @@ pub fn write_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     )
 }
 
+/// Runs a git command that changes the repository and may want to open an
+/// editor for a message, such as `git rebase --continue`. Nobody could type
+/// in it, so the editor is `true`, which keeps the message git proposes.
+/// GIT_EDITOR is set rather than core.editor because it wins over the
+/// user's own GIT_EDITOR.
+pub fn write_no_editor(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            no_editor: true,
+            ..Opts::default()
+        },
+    )
+}
+
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
 /// stopping it if it goes [`NETWORK_IDLE_TIMEOUT`] without a sign of life.
 pub fn network(dir: &Path, access: Access, args: &[&str]) -> Result<Vec<u8>> {
@@ -224,6 +241,8 @@ struct Opts<'a> {
     untranslated: bool,
     /// Needs `idle`.
     watch: Option<Watch<'a>>,
+    /// Keeps git from opening an editor; see [`write_no_editor`].
+    no_editor: bool,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -233,6 +252,7 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         idle,
         untranslated,
         watch,
+        no_editor,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
@@ -240,6 +260,9 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
     if untranslated {
         // The C locale turns off git's translations.
         cmd.env("LC_ALL", "C");
+    }
+    if no_editor {
+        cmd.env("GIT_EDITOR", "true");
     }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:

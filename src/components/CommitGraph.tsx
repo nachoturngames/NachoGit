@@ -31,6 +31,8 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
   /** Right-click on a commit row; `index` is the commit's index, not the display row. */
   onCommitMenu: (e: React.MouseEvent, index: number) => void;
+  /** A press on a ref badge, which may become a drag onto another. */
+  onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
   /** A click on the WIP row: show the changes and get ready to commit. */
   onOpenChanges?: () => void;
 }
@@ -258,6 +260,7 @@ export function CommitGraph(props: Props) {
               head={repo.headBranch}
               onCheckout={props.onCheckoutRef}
               onMenu={props.onRefMenu}
+              onDragStart={props.onRefDragStart}
               onMore={(more, el) => {
                 const r = el.getBoundingClientRect();
                 setMorePopover({ refs: more, x: r.left, y: r.bottom + 4 });
@@ -414,6 +417,7 @@ function RefBadges(props: {
   head: string | null;
   onCheckout: (ref: RefInfo) => void;
   onMenu: (e: React.MouseEvent, ref: RefInfo) => void;
+  onDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
   /** Lists the refs that didn't fit, next to `anchor`. */
   onMore: (refs: RefInfo[], anchor: HTMLElement) => void;
 }) {
@@ -429,13 +433,15 @@ function RefBadges(props: {
   const isHead = first.kind === "local" && first.short === head;
   const title = [
     ...refs.map((r) => `${r.kind === "tag" ? "tag" : r.kind === "remote" ? "remote" : "branch"}: ${r.short}`),
-    "Double-click to check out",
+    "Double-click to check out, or drag onto another branch to merge or rebase",
   ].join("\n");
   return (
     <div className="ref-badges" title={title}>
       <span
         className={`ref-badge ${first.kind}${isHead ? " head" : ""}`}
         style={{ background: `${tint}2e`, boxShadow: isHead ? `inset 0 0 0 1.5px ${tint}` : undefined }}
+        data-ref={first.name}
+        onPointerDown={props.onDragStart && ((e) => props.onDragStart?.(e, first))}
         onDoubleClick={() => props.onCheckout(first)}
         onContextMenu={(e) => {
           e.stopPropagation();

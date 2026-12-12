@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { relativeTime } from "../lib/format";
 import type { RepoSnapshot, WorkingStatus } from "../types";
+import { operationTitle } from "../lib/operation";
 
 interface Props {
   repo: RepoSnapshot;
@@ -42,7 +43,15 @@ export function StatusBar({ repo, status, lastFetch, onShowChanges }: Props) {
         <span className="status-dot" aria-hidden="true" />
         {branch ?? "detached"}
       </span>
-      <span>{tracking}</span>
+      {status?.operation ? (
+        <span className="status-operation">
+          {operationTitle(status.operation)}
+          {status.conflicted.length > 0 &&
+            ` · ${status.conflicted.length} conflict${status.conflicted.length === 1 ? "" : "s"}`}
+        </span>
+      ) : (
+        <span>{tracking}</span>
+      )}
       <span>
         {unstaged + staged > 0 ? (
           <button className="status-changes" onClick={onShowChanges} title="Show your changes, ready to commit">

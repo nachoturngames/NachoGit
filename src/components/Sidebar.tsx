@@ -21,10 +21,12 @@ interface Props {
   onNewBranch?: () => void;
   /** The + on the Stashes header; undefined when there's nothing to stash. */
   onStash?: () => void;
+  /** A press on a branch or tag, which may become a drag onto another. */
+  onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
 }
 
 export function Sidebar(props: Props) {
-  const { repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu } = props;
+  const { repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu, onRefDragStart } = props;
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -84,6 +86,8 @@ export function Sidebar(props: Props) {
       onClick={() => onJump(r.target)}
       onDoubleClick={() => onCheckout(r)}
       onContextMenu={(e) => onRefMenu(e, r)}
+      dragRef={r.name}
+      onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
     />
   );
 
@@ -140,6 +144,8 @@ export function Sidebar(props: Props) {
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
               onContextMenu={(e) => onRefMenu(e, r)}
+              dragRef={r.name}
+              onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
             />
           ))}
         </Section>
@@ -299,10 +305,15 @@ function Item(props: {
   onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** The full ref name, for dragging this item onto another or another onto it. */
+  dragRef?: string;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }) {
   return (
     <button
       className={`item${props.active ? " active" : ""}`}
+      data-ref={props.dragRef}
+      onPointerDown={props.onPointerDown}
       onClick={props.onClick}
       onDoubleClick={props.onDoubleClick}
       onContextMenu={props.onContextMenu}

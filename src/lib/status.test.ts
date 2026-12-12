@@ -14,6 +14,7 @@ function working(parts: Partial<Pick<WorkingStatus, "staged" | "unstaged" | "con
     upstream: null,
     ahead: 0,
     behind: 0,
+    operation: null,
     ...parts,
   };
 }

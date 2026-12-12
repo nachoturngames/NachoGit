@@ -25,6 +25,7 @@ function status(files: Partial<Pick<WorkingStatus, "staged" | "unstaged">>): Wor
     upstream: null,
     ahead: 0,
     behind: 0,
+    operation: null,
     ...files,
   };
 }

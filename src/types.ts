@@ -93,7 +93,32 @@ export interface WorkingStatus {
   ahead: number;
   /** Upstream commits the branch doesn't have, as of the last fetch. */
   behind: number;
+  /** A merge or rebase stopped halfway, usually on conflicts; null when there's none. */
+  operation: RepoOperation | null;
 }
+
+// Mirrors src-tauri/src/git/merge.rs.
+
+export type OperationKind = "merge" | "rebase";
+
+/** A merge or rebase git stopped in the middle of, whoever started it. */
+export interface RepoOperation {
+  kind: OperationKind;
+  /** A rebase's branch; null for a merge or a rebase of a detached HEAD. */
+  branch: string | null;
+  /** A merge's commit message so far (first line), such as "Merge branch 'feature'". */
+  message: string | null;
+  /** A rebase's position: the commit it stopped on (from 1) and how many it replays. */
+  step: number | null;
+  total: number | null;
+}
+
+/** How a merge or rebase, or a step of one, ended. */
+export type MergeOutcome =
+  { kind: "up-to-date" | "fast-forward" | "merged" | "rebased" | "aborted" } | { kind: "conflicts"; files: string[] };
+
+/** What to do with a stopped merge or rebase. Only a rebase can skip. */
+export type OperationStep = "continue" | "skip" | "abort";
 
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
 export type CheckoutTarget =

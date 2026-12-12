@@ -8,14 +8,17 @@ import {
   fetchAll,
   INTERNAL_ERROR,
   logError,
+  mergeBranch,
   openLogFolder,
   openRepo,
   pickRepoFolder,
   pull,
   push,
+  rebaseBranch,
   redoStep,
   renameBranch,
   repoRoot,
+  resolveOperation,
   STALE_UNDO,
   stashApply,
   stashDrop,
@@ -30,6 +33,7 @@ import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextM
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
+import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -39,6 +43,8 @@ import { Toolbar } from "./components/Toolbar";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
+import { branchActions, dropActions, type RefAction } from "./lib/refActions";
+import { startRefDrag } from "./lib/refDrag";
 import { findCommits, stepMatch } from "./lib/search";
 import { changeCount, changeKinds } from "./lib/status";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
@@ -49,6 +55,8 @@ import type {
   CommitDetails,
   CommitRow,
   DiffTarget,
+  MergeOutcome,
+  OperationStep,
   PullMode,
   RefInfo,
   RepoSnapshot,
@@ -122,6 +130,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Starts as what the tab was made for, so the tab bar never shows it as empty.
   const [opening, setOpening] = useState<string | null>(initial?.kind === "open" ? initial.path : null);
   const [error, setErrorState] = useState<AppError | null>(null);
+  // How a merge or rebase ended, when the graph alone doesn't show it.
+  const [notice, setNotice] = useState<string | null>(null);
   const setError = useCallback((e: unknown, action?: AppError["action"]) => {
     if (e === null) return setErrorState(null);
     const message = String(e);
@@ -702,6 +712,113 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Merge and rebase ----------
+
+  /** Why merging or rebasing can't start now, or null if it can. */
+  function integrationBlocked(): string | null {
+    if (busy !== null) return "Another git operation is running";
+    const op = status?.operation;
+    if (op) return `Finish or abort the ${op.kind} in progress first`;
+    return null;
+  }
+
+  function reportOutcome(outcome: MergeOutcome, upToDate: string) {
+    // Conflicts show in their own banner once the status reloads.
+    setNotice(outcome.kind === "up-to-date" ? upToDate : null);
+  }
+
+  function runRefAction(action: RefAction) {
+    setNotice(null);
+    // Git refuses with uncommitted changes; offer to stash them.
+    const followUp = (message: string) =>
+      /uncommitted changes/.test(message) ? { label: "Stash changes…", run: stashChanges } : undefined;
+    if (action.op === "merge") {
+      const source = repoRef.current?.refs.find((r) => r.name === action.source)?.short ?? action.source;
+      void runGit(
+        `Merging ${source} into ${action.into}…`,
+        async (path) =>
+          reportOutcome(
+            await mergeBranch(path, action.source, action.into, action.noFf),
+            `${action.into} already has every commit in ${source}.`,
+          ),
+        { selectHead: true, followUp },
+      );
+    } else {
+      const onto = repoRef.current?.refs.find((r) => r.name === action.onto)?.short ?? action.onto;
+      void runGit(
+        `Rebasing ${action.branch} onto ${onto}…`,
+        async (path) =>
+          reportOutcome(
+            await rebaseBranch(path, action.branch, action.onto),
+            `${action.branch} is already on top of ${onto}.`,
+          ),
+        { selectHead: true, followUp },
+      );
+    }
+  }
+
+  function refActionItems(actions: RefAction[]): MenuItem[] {
+    const blocked = integrationBlocked();
+    return actions.map((a) => ({
+      label: a.label,
+      title: blocked ?? a.title,
+      disabled: blocked !== null,
+      onSelect: () => runRefAction(a),
+    }));
+  }
+
+  /** A branch or tag was dragged onto another: offer to merge or rebase. */
+  function dropRef(source: RefInfo, targetName: string, at: { x: number; y: number }) {
+    const current = repoRef.current;
+    const target = current?.refs.find((r) => r.name === targetName);
+    if (!current || !target) return;
+    const actions = dropActions(source, target, status?.headBranch ?? current.headBranch);
+    setMenu({
+      x: at.x,
+      y: at.y,
+      items:
+        actions.length > 0
+          ? refActionItems(actions)
+          : [
+              {
+                label: `Drop ${source.short} on a local branch to merge it`,
+                disabled: true,
+                onSelect: () => {},
+              },
+            ],
+    });
+  }
+
+  function startDrag(e: React.PointerEvent, ref: RefInfo) {
+    startRefDrag(e, ref.name, ref.short, (target, at) => dropRef(ref, target, at));
+  }
+
+  /** Continues, skips a commit of, or (after asking) aborts the stopped merge or rebase. */
+  function stepOperation(step: OperationStep) {
+    const op = status?.operation;
+    if (!op) return;
+    setNotice(null);
+    const labels = { continue: "Continuing", skip: "Skipping commit", abort: "Aborting" };
+    const run = () =>
+      runGit(`${labels[step]} ${op.kind}…`, (path) => resolveOperation(path, op.kind, step).then(() => {}), {
+        selectHead: true,
+      });
+    if (step !== "abort") return void run();
+    openDialog({
+      title: `Abort the ${op.kind}?`,
+      message:
+        op.kind === "merge"
+          ? "Puts the branch and your files back as they were before the merge. Conflicts you've resolved are lost."
+          : "Puts the branch back where it was before the rebase. Commits already replayed and conflicts you've resolved are lost.",
+      confirmLabel: `Abort ${op.kind}`,
+      danger: true,
+      onConfirm: () => {
+        if (operation.current) return BUSY_MESSAGE;
+        void run();
+      },
+    });
+  }
+
   // ---------- Undo and redo ----------
 
   /**
@@ -744,6 +861,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         undoOrRedo(direction, true, step);
       },
     });
+  }
+
+  /** Shows a conflicted file's diff, with the working changes alongside. */
+  function showConflict(file: string) {
+    setWipSelected(true);
+    setDiffTarget({ kind: "working", file, oldFile: null, source: "unstaged" });
   }
 
   // ---------- Stashes ----------
@@ -831,6 +954,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       },
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
+    const integrate = branchActions(ref, headBranch ?? null);
+    if (integrate.length > 0) items.push("separator", ...refActionItems(integrate));
     if (ref.kind === "local") {
       items.push({ label: "Rename…", onSelect: () => renameRef(ref) }, "separator", {
         label: "Delete…",
@@ -900,29 +1025,50 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onMenu={setMenu}
         />
 
-        {error && (
-          <div className="error-banner" role="alert">
-            <pre className="git-output">{error.message}</pre>
-            <div className="banner-actions">
-              {error.action && (
-                <button
-                  className="link"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    const run = error.action?.run;
-                    setError(null);
-                    run?.();
-                  }}
-                >
-                  {error.action.label}
+        <div className="banners">
+          {status?.operation && (
+            <OperationBanner
+              operation={status.operation}
+              conflicted={status.conflicted.map((e) => e.path)}
+              busy={busy !== null}
+              onStep={stepOperation}
+              onShowFile={showConflict}
+            />
+          )}
+          {notice && (
+            <div className="notice-banner" role="status">
+              <span>{notice}</span>
+              <div className="banner-actions">
+                <button className="link" onClick={() => setNotice(null)}>
+                  Dismiss
                 </button>
-              )}
-              <button className="link" onClick={() => setError(null)}>
-                Dismiss
-              </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+          {error && (
+            <div className="error-banner" role="alert">
+              <pre className="git-output">{error.message}</pre>
+              <div className="banner-actions">
+                {error.action && (
+                  <button
+                    className="link"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      const run = error.action?.run;
+                      setError(null);
+                      run?.();
+                    }}
+                  >
+                    {error.action.label}
+                  </button>
+                )}
+                <button className="link" onClick={() => setError(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
 
         {repo ? (
           <>
@@ -934,6 +1080,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
+              onRefDragStart={startDrag}
               onNewBranch={() => newBranch()}
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
             />
@@ -960,6 +1107,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onCheckoutRef={checkoutRef}
                   onRefMenu={refMenu}
                   onCommitMenu={commitMenu}
+                  onRefDragStart={startDrag}
                   onOpenChanges={showChanges}
                 />
               )}

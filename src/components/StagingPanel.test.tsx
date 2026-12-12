@@ -22,6 +22,7 @@ function renderPanel(unstaged: StatusEntry[], staged: StatusEntry[] = []) {
     upstream: null,
     ahead: 0,
     behind: 0,
+    operation: null,
   };
   const handlers = {
     onConfirm: vi.fn<(spec: DialogSpec) => void>(),
