@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::cli;
+use super::merge::{self, Operation};
 
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +27,8 @@ pub struct WorkingStatus {
     pub ahead: u32,
     /// Commits on the upstream that the branch doesn't have, as of the last fetch.
     pub behind: u32,
+    /// A merge or rebase stopped halfway, usually on conflicts.
+    pub operation: Option<Operation>,
 }
 
 #[cfg(test)]
@@ -84,7 +87,9 @@ pub fn read(dir: &Path) -> Result<WorkingStatus> {
             "--ignore-submodules=dirty",
         ],
     )?;
-    Ok(parse(&String::from_utf8_lossy(&out)))
+    let mut status = parse(&String::from_utf8_lossy(&out));
+    status.operation = merge::in_progress(dir)?;
+    Ok(status)
 }
 
 /// Parses `git status --porcelain=v2 -z` output.

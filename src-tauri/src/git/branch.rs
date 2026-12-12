@@ -49,7 +49,7 @@ pub fn validate_name(dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn local_exists(dir: &Path, name: &str) -> Result<bool> {
+pub(super) fn local_exists(dir: &Path, name: &str) -> Result<bool> {
     let full = format!("refs/heads/{name}");
     let out = cli::run(
         dir,

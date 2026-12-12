@@ -16,9 +16,20 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
   /** Click or right-click on a stash: apply, pop or drop it. */
   onStashMenu: (e: React.MouseEvent, stash: StashInfo) => void;
+  /** A press on a branch or tag, which may become a drag onto another. */
+  onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
 }
 
-export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu, onStashMenu }: Props) {
+export function Sidebar({
+  repo,
+  headBranch,
+  ahead,
+  onJump,
+  onCheckout,
+  onRefMenu,
+  onStashMenu,
+  onRefDragStart,
+}: Props) {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
   const matches = (s: string) => needle === "" || s.toLowerCase().includes(needle);
@@ -79,6 +90,8 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
               onContextMenu={(e) => onRefMenu(e, r)}
+              dragRef={r.name}
+              onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
             />
           ))}
         </Section>
@@ -94,6 +107,8 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
                   onClick={() => onJump(r.target)}
                   onDoubleClick={() => onCheckout(r)}
                   onContextMenu={(e) => onRefMenu(e, r)}
+                  dragRef={r.name}
+                  onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
                 />
               ))}
             </Section>
@@ -108,6 +123,8 @@ export function Sidebar({ repo, headBranch, ahead, onJump, onCheckout, onRefMenu
               onClick={() => onJump(r.target)}
               onDoubleClick={() => onCheckout(r)}
               onContextMenu={(e) => onRefMenu(e, r)}
+              dragRef={r.name}
+              onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
             />
           ))}
         </Section>
@@ -159,10 +176,15 @@ function Item(props: {
   onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** The full ref name, for dragging this item onto another or another onto it. */
+  dragRef?: string;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }) {
   return (
     <button
       className={`item${props.active ? " active" : ""}`}
+      data-ref={props.dragRef}
+      onPointerDown={props.onPointerDown}
       onClick={props.onClick}
       onDoubleClick={props.onDoubleClick}
       onContextMenu={props.onContextMenu}

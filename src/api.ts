@@ -9,6 +9,9 @@ import type {
   DiffSource,
   FileDiff,
   HunkPick,
+  MergeOutcome,
+  OperationKind,
+  OperationStep,
   PullMode,
   RepoSnapshot,
   WorkingStatus,
@@ -171,6 +174,27 @@ export function deleteBranch(path: string, name: string, force: boolean): Promis
 
 export function checkout(path: string, target: CheckoutTarget): Promise<void> {
   return invoke("checkout", { path, target });
+}
+
+/**
+ * Merges `source` (a full ref name or commit id) into the local branch `into`, checking `into` out
+ * first. Fast-forwards when it can, unless `noFf`. Refuses with uncommitted changes to tracked files.
+ */
+export function mergeBranch(path: string, source: string, into: string, noFf: boolean): Promise<MergeOutcome> {
+  return invoke("merge_branch", { path, source, into, noFf });
+}
+
+/** Rebases the local branch `branch` onto `onto` (a full ref name or commit id), leaving `branch` checked out. */
+export function rebaseBranch(path: string, branch: string, onto: string): Promise<MergeOutcome> {
+  return invoke("rebase_branch", { path, branch, onto });
+}
+
+/**
+ * Continues (staging the files that were in conflict, once they have no conflict markers), skips
+ * the stopped commit of, or aborts the merge or rebase in progress, which must be a `kind`.
+ */
+export function resolveOperation(path: string, kind: OperationKind, step: OperationStep): Promise<MergeOutcome> {
+  return invoke("resolve_operation", { path, kind, step });
 }
 
 /** Fetches all remotes, pruning deleted remote branches. */

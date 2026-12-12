@@ -1,0 +1,68 @@
+import { operationTitle } from "../lib/operation";
+import type { OperationStep, RepoOperation } from "../types";
+
+interface Props {
+  operation: RepoOperation;
+  /** Files still in conflict. */
+  conflicted: string[];
+  /** A git operation is running; the buttons wait for it. */
+  busy: boolean;
+  onStep: (step: OperationStep) => void;
+  /** Shows a conflicted file's diff. */
+  onShowFile: (file: string) => void;
+}
+
+/**
+ * Shown while a merge or rebase is stopped halfway: what's in conflict, and
+ * buttons to continue, skip the commit (rebase only) or abort.
+ */
+export function OperationBanner({ operation, conflicted, busy, onStep, onShowFile }: Props) {
+  const n = conflicted.length;
+  const noun = operation.kind;
+  return (
+    <div className="operation-banner" role="status" aria-label={`${noun} in progress`}>
+      <div className="operation-body">
+        <strong>{operationTitle(operation)}</strong>
+        {n > 0 ? (
+          <>
+            <span>
+              {n === 1 ? "1 file has" : `${n} files have`} conflicts. Resolve {n === 1 ? "it" : "them"} in your editor,
+              then continue.
+            </span>
+            <ul className="operation-files">
+              {conflicted.map((f) => (
+                <li key={f}>
+                  <button className="link" onClick={() => onShowFile(f)} title="Show the conflict">
+                    {f}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <span>
+            No conflicts left. Continue to {noun === "merge" ? "commit the merge" : "carry on with the rebase"}.
+          </span>
+        )}
+      </div>
+      <div className="banner-actions">
+        <button className="primary" disabled={busy} onClick={() => onStep("continue")}>
+          Continue
+        </button>
+        {noun === "rebase" && (
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => onStep("skip")}
+            title="Leave out the commit the rebase stopped on"
+          >
+            Skip commit
+          </button>
+        )}
+        <button className="secondary" disabled={busy} onClick={() => onStep("abort")}>
+          Abort {noun}
+        </button>
+      </div>
+    </div>
+  );
+}

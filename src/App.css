@@ -287,6 +287,99 @@ code,
   border-bottom: 1px solid var(--border);
 }
 
+/* The operation, notice and error banners stack in the banner row. */
+.banners {
+  grid-area: banner;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.operation-banner,
+.notice-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #3a3220;
+  color: #ffe0a3;
+  border-bottom: 1px solid #5c4c2a;
+}
+
+.notice-banner {
+  background: var(--toolbar);
+  color: var(--text);
+  border-bottom-color: var(--border);
+}
+
+.operation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.operation-files {
+  margin: 0;
+  padding: 0;
+  max-height: 120px;
+  overflow-y: auto;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.operation-files .link {
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+}
+
+.operation-banner .primary,
+.operation-banner .secondary {
+  padding: 4px 12px;
+  border-radius: 5px;
+  color: inherit;
+}
+
+.operation-banner .primary {
+  color: #16181c;
+}
+
+.status-operation {
+  color: var(--brand);
+}
+
+/* ---------- Dragging a ref onto another ---------- */
+
+.ref-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--selected);
+  border: 1px solid var(--brand);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+body.ref-dragging,
+body.ref-dragging * {
+  cursor: grabbing !important;
+}
+
+.drop-target {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
 .error-banner {
   grid-area: banner;
   display: flex;

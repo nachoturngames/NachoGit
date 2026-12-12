@@ -163,6 +163,7 @@ describe("Toolbar stash", () => {
     upstream: null,
     ahead: 0,
     behind: 0,
+    operation: null,
   });
   const stash = { name: "stash@{0}", id: "s1", message: "On main: wip" };
 
