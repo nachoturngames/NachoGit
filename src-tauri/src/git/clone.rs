@@ -2,6 +2,7 @@
 //! agents work as they do in a terminal.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
@@ -21,7 +22,7 @@ pub struct Progress {
 /// Clones `url` into a new folder `name` inside `parent`, reporting git's
 /// progress as it goes, and returns the new repository's path. Setting
 /// `cancel` stops the clone. On failure or cancel, a folder the clone
-/// created is removed; an empty one that was already there is kept.
+/// created is removed; an empty one that was already there is emptied again.
 pub fn clone(
     url: &str,
     parent: &Path,
@@ -38,6 +39,16 @@ pub fn clone(
     }
     let (dest, existed) = check_target(parent, name)?;
     let name = name.trim();
+    // Two clones into one folder would have the loser's cleanup delete the
+    // winner's files: claim the folder for this clone, and make a new one
+    // now, so a clone that loses the race stops here.
+    let _claim = Claim::take(&dest)?;
+    if !existed {
+        std::fs::create_dir(&dest).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => taken(&dest),
+            _ => anyhow::Error::new(e).context(format!("couldn't create {}", dest.display())),
+        })?;
+    }
 
     let mut last = None;
     let result = cli::network_watched(
@@ -58,12 +69,14 @@ pub fn clone(
     match result {
         Ok(_) => Ok(dest),
         Err(e) => {
-            // Git removes what it made when it fails, but not when it's
-            // killed, which a cancel can come to.
-            if !existed
-                && dest.exists()
-                && let Err(rm) = std::fs::remove_dir_all(&dest)
-            {
+            // Git doesn't clean up when it's killed, which a cancel comes to.
+            // The folder was empty or new, so all that's in it is the clone's.
+            let cleaned = if existed {
+                empty_dir(&dest)
+            } else {
+                std::fs::remove_dir_all(&dest)
+            };
+            if let Err(rm) = cleaned {
                 log::warn!("couldn't remove the partial clone {}: {rm}", dest.display());
             }
             if e.is::<Cancelled>() {
@@ -89,15 +102,65 @@ pub fn check_target(parent: &Path, name: &str) -> Result<(PathBuf, bool)> {
     match std::fs::symlink_metadata(&dest) {
         Err(_) => Ok((dest, false)),
         Ok(meta) if meta.is_dir() && is_empty_dir(&dest) => Ok((dest, true)),
-        Ok(_) => bail!(
-            "{} already exists; choose another name or folder",
-            dest.display()
-        ),
+        Ok(_) => Err(taken(&dest)),
     }
+}
+
+fn taken(dest: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} already exists; choose another name or folder",
+        dest.display()
+    )
 }
 
 fn is_empty_dir(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Removes everything inside `dir`, keeping `dir`.
+fn empty_dir(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Folders clones are running into, so two can't share one.
+static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A folder claimed for one clone until this is dropped.
+struct Claim(PathBuf);
+
+impl Claim {
+    fn take(dest: &Path) -> Result<Self> {
+        let key = dest
+            .parent()
+            .and_then(|p| p.canonicalize().ok())
+            .map_or_else(
+                || dest.to_owned(),
+                |p| p.join(dest.file_name().unwrap_or_default()),
+            );
+        let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+        if claimed.contains(&key) {
+            bail!("{} is already being cloned into", dest.display());
+        }
+        claimed.push(key.clone());
+        Ok(Self(key))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        CLAIMED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| *p != self.0);
+    }
 }
 
 /// The last progress line in the end of git's stderr. Git redraws a line
@@ -149,7 +212,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dest, parent.join("copy"));
-        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "hello\n");
+        // Windows runners check out with CRLF line endings.
+        let text = fs::read_to_string(dest.join("a.txt")).unwrap();
+        assert_eq!(text.replace("\r\n", "\n"), "hello\n");
         assert_eq!(git(&dest, &["log", "--format=%s"]).trim(), "first");
         let _ = fs::remove_dir_all(&src);
         let _ = fs::remove_dir_all(&parent);
@@ -203,7 +268,36 @@ mod tests {
             .to_string();
         assert!(err.contains("cancelled"), "{err}");
         assert!(!parent.join("stopped").exists());
+
+        // A folder that was already there is kept, and emptied again.
+        fs::create_dir(parent.join("kept")).unwrap();
+        let err = clone(src.to_str().unwrap(), &parent, "kept", |_| {}, &cancel)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cancelled"), "{err}");
+        assert!(is_empty_dir(&parent.join("kept")));
         let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn one_folder_is_cloned_into_once_at_a_time() {
+        let parent = temp_repo("clone-parent-claim");
+        let dest = parent.join("busy");
+        let claim = Claim::take(&dest).unwrap();
+        let err = clone(
+            "https://example.invalid/x.git",
+            &parent,
+            "busy",
+            |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("already being cloned"), "{err}");
+        assert!(!dest.exists());
+        drop(claim);
+        assert!(Claim::take(&dest).is_ok());
         let _ = fs::remove_dir_all(&parent);
     }
 

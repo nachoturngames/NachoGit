@@ -42,6 +42,11 @@ async fn open_repo(path: PathBuf) -> Result<RepoSnapshot, String> {
 }
 
 #[tauri::command]
+async fn repo_root(path: PathBuf) -> Result<String, String> {
+    blocking(move || git::repo::root(&path).map(|p| p.to_string_lossy().into_owned())).await
+}
+
+#[tauri::command]
 async fn commit_details(path: PathBuf, id: String) -> Result<CommitDetails, String> {
     blocking(move || git::repo::commit_details(&path, &id)).await
 }
@@ -384,6 +389,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_repo,
+            repo_root,
             commit_details,
             launch_path,
             open_log_folder,

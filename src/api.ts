@@ -18,6 +18,11 @@ export function openRepo(path: string): Promise<RepoSnapshot> {
   return invoke("open_repo", { path });
 }
 
+/** The root of the repository `path` is in, as `openRepo` reports it. */
+export function repoRoot(path: string): Promise<string> {
+  return invoke("repo_root", { path });
+}
+
 export function commitDetails(path: string, id: string): Promise<CommitDetails> {
   return invoke("commit_details", { path, id });
 }

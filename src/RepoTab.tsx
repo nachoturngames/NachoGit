@@ -14,6 +14,7 @@ import {
   pull,
   push,
   renameBranch,
+  repoRoot,
   stashApply,
   stashDrop,
   stashPush,
@@ -374,20 +375,34 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /** Opens `path` here if this tab has nothing open, else in a tab of its own. */
-  function openPath(path: string) {
-    if (route({ kind: "open", path }, !repo && !cloning)) void load(path);
+  async function openPath(path: string) {
+    // Tabs hold repository roots, so a subfolder finds its repository's tab.
+    // If it isn't in a repository, opening it says so.
+    const root = await repoRoot(path).catch(() => path);
+    if (route({ kind: "open", path: root }, !repo && !cloning)) void load(root);
   }
 
   async function chooseRepo() {
     const path = await pickRepoFolder();
-    if (path) openPath(path);
+    if (path) void openPath(path);
   }
 
   // ---------- Cloning ----------
 
-  // Closing the tab stops its clone.
+  // Closing the tab stops its clone. StrictMode replays effects in
+  // development (cleanup, then setup again), so only cancel once the tab is
+  // still unmounted after that.
   const cancelClone = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancelClone.current?.(), []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setTimeout(() => {
+        if (!mounted.current) cancelClone.current?.();
+      });
+    };
+  }, []);
 
   function startClone(job: CloneJob) {
     if (route({ kind: "clone", job }, !repo && !cloning)) void runClone(job);

@@ -129,6 +129,12 @@ fn root_dir(repo: &gix::Repository) -> PathBuf {
     dir.canonicalize().unwrap_or_else(|_| dir.to_owned())
 }
 
+/// The root of the repository `path` is in, as `load` reports it, so a
+/// subfolder or a symlink names the same repository as its root.
+pub fn root(path: &Path) -> Result<PathBuf> {
+    Ok(root_dir(&open(path)?))
+}
+
 /// Reads everything the main window needs to show a repository.
 pub fn load(path: &Path) -> Result<RepoSnapshot> {
     let repo = open(path)?;

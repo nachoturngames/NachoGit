@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
-import { launchPath } from "./api";
+import { launchPath, repoRoot } from "./api";
 import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { recentRepos } from "./lib/recent";
@@ -65,6 +65,8 @@ function App() {
     if (launched.current) return;
     launched.current = true;
     void launchPath()
+      // A subfolder of a saved tab's repository is that tab.
+      .then((path) => (path ? repoRoot(path).catch(() => path) : null))
       .catch(() => null)
       .then((path) => {
         const start = startingTabs(path);
