@@ -167,6 +167,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Read inside `load` without making it depend on the current repo and selection.
   const repoRef = useRef(repo);
   repoRef.current = repo;
+  const cloningRef = useRef(cloning);
+  cloningRef.current = cloning;
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
@@ -375,11 +377,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /** Opens `path` here if this tab has nothing open, else in a tab of its own. */
+  const openSeq = useRef(0);
   async function openPath(path: string) {
+    const seq = ++openSeq.current;
     // Tabs hold repository roots, so a subfolder finds its repository's tab.
     // If it isn't in a repository, opening it says so.
     const root = await repoRoot(path).catch(() => path);
-    if (route({ kind: "open", path: root }, !repo && !cloning)) void load(root);
+    // A later pick replaces this one.
+    if (seq !== openSeq.current) return;
+    if (route({ kind: "open", path: root }, !repoRef.current && !cloningRef.current)) void load(root);
   }
 
   async function chooseRepo() {
@@ -424,7 +430,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     try {
       const path = await handle.done;
       setCloning(null);
-      await load(path);
+      // A cancel that came too late to stop git still means don't open it.
+      if (!cancelled) await load(path);
     } catch (e) {
       setCloning(null);
       if (!cancelled) setError(e, { label: "Try again…", run: () => openCloneDialog(job) });

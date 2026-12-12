@@ -72,10 +72,18 @@ export function cloneRepo(
   onProgress: (progress: CloneProgress) => void,
 ): { done: Promise<string>; cancel: () => void } {
   const id = nextCloneId++;
+  // The backend sends a first message once it has the clone under `id`; a
+  // cancel sent before that would find nothing to stop, so it waits.
+  let registered = () => {};
+  const ready = new Promise<void>((resolve) => (registered = resolve));
   const channel = new Channel<CloneProgress>();
-  channel.onmessage = onProgress;
+  channel.onmessage = (progress) => {
+    registered();
+    onProgress(progress);
+  };
   const done = invoke<string>("clone_repo", { id, url, parent, name, onProgress: channel });
-  const cancel = () => void invoke("cancel_clone", { id }).catch((e) => logError(`Couldn't cancel a clone: ${e}`));
+  const cancel = () =>
+    void ready.then(() => invoke("cancel_clone", { id })).catch((e) => logError(`Couldn't cancel a clone: ${e}`));
   return { done, cancel };
 }
 

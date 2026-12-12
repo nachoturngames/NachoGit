@@ -211,6 +211,11 @@ async fn clone_repo(
 ) -> Result<String, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     clones.flags().insert(id, Arc::clone(&cancel));
+    // Tells the frontend a cancel for `id` will now be heard.
+    let _ = on_progress.send(git::clone::Progress {
+        text: "Starting…".into(),
+        percent: None,
+    });
     let result = blocking(move || {
         git::clone::clone(
             &url,

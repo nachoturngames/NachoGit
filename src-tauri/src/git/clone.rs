@@ -37,12 +37,14 @@ pub fn clone(
     if url.starts_with('-') {
         bail!("{url} isn't a repository URL");
     }
-    let (dest, existed) = check_target(parent, name)?;
+    let (dest, _) = check_target(parent, name)?;
     let name = name.trim();
     // Two clones into one folder would have the loser's cleanup delete the
-    // winner's files: claim the folder for this clone, and make a new one
-    // now, so a clone that loses the race stops here.
+    // winner's files: claim the folder for this clone, look at it again now
+    // that no other clone can be using it, and make a new one now, so a
+    // clone that loses the race stops here.
     let _claim = Claim::take(&dest)?;
+    let (dest, existed) = check_target(parent, name)?;
     if !existed {
         std::fs::create_dir(&dest).map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => taken(&dest),
