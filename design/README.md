@@ -21,6 +21,8 @@ Each folder is a canvas made from the Design type. Everything under its `project
 
 In `main-window/`, `Main.dc.html` is the whole window. It takes a `look` setting (ember, daylight, midnight, terminal, salsa or paper). The other artboards import `Main` with one look each, so a change to the layout shows up in all six.
 
+Screenshots of the real app go under `main-window/screenshots/`, one folder per design pass, as before/after pairs. Take them from `mock.html` (see `CONTRIBUTING.md`) at 1280×800 unless a shot is about window size.
+
 ## Rebuild a canvas in a new session
 
 Ask Claude to recreate the canvas from this folder. Under the hood that is:

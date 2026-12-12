@@ -14,6 +14,7 @@ import type {
   OperationStep,
   PullMode,
   RepoSnapshot,
+  UndoStep,
   WorkingStatus,
 } from "./types";
 
@@ -153,26 +154,39 @@ export function stashDrop(path: string, name: string, id: string): Promise<void>
   return invoke("stash_drop", { path, name, id });
 }
 
-/** Commits what's staged. An amend fails unless HEAD is still `expectedHead`. */
-export function commit(path: string, message: string, amend: boolean, expectedHead: string | null): Promise<void> {
+/**
+ * Commits what's staged. An amend fails unless HEAD is still `expectedHead`.
+ * This and the other changes below resolve to how to undo them, or null.
+ */
+export function commit(
+  path: string,
+  message: string,
+  amend: boolean,
+  expectedHead: string | null,
+): Promise<UndoStep | null> {
   return invoke("commit", { path, message, amend, expectedHead });
 }
 
 /** Creates a branch at `start` (HEAD when null), checking it out if asked. */
-export function createBranch(path: string, name: string, start: string | null, checkout: boolean): Promise<void> {
+export function createBranch(
+  path: string,
+  name: string,
+  start: string | null,
+  checkout: boolean,
+): Promise<UndoStep | null> {
   return invoke("create_branch", { path, name, start, checkout });
 }
 
-export function renameBranch(path: string, old: string, name: string): Promise<void> {
+export function renameBranch(path: string, old: string, name: string): Promise<UndoStep | null> {
   return invoke("rename_branch", { path, old, new: name });
 }
 
 /** Deletes a local branch. Without `force`, git refuses if it has unmerged commits. */
-export function deleteBranch(path: string, name: string, force: boolean): Promise<void> {
+export function deleteBranch(path: string, name: string, force: boolean): Promise<UndoStep | null> {
   return invoke("delete_branch", { path, name, force });
 }
 
-export function checkout(path: string, target: CheckoutTarget): Promise<void> {
+export function checkout(path: string, target: CheckoutTarget): Promise<UndoStep | null> {
   return invoke("checkout", { path, target });
 }
 
@@ -197,12 +211,32 @@ export function resolveOperation(path: string, kind: OperationKind, step: Operat
   return invoke("resolve_operation", { path, kind, step });
 }
 
+/**
+ * Reverses `step`. Fails with a message starting with STALE_UNDO if the
+ * repository has moved on since, and with UNDO_LOCAL_CHANGES if undoing a pull
+ * would overwrite uncommitted changes; `force` discards them.
+ */
+export function undoStep(path: string, step: UndoStep, force = false): Promise<void> {
+  return invoke("undo", { path, step, force });
+}
+
+/** Makes an undone `step` again. Fails as `undoStep` does. */
+export function redoStep(path: string, step: UndoStep, force = false): Promise<void> {
+  return invoke("redo", { path, step, force });
+}
+
+/** The start of the error when undo or redo finds the repository moved on. Mirrors STALE in undo.rs. */
+export const STALE_UNDO = "The repository has changed since";
+
+/** The start of the error when undo or redo would overwrite uncommitted changes. Mirrors LOCAL_CHANGES in undo.rs. */
+export const UNDO_LOCAL_CHANGES = "Uncommitted changes are in the way";
+
 /** Fetches all remotes, pruning deleted remote branches. */
 export function fetchAll(path: string): Promise<void> {
   return invoke("fetch", { path });
 }
 
-export function pull(path: string, mode: PullMode): Promise<void> {
+export function pull(path: string, mode: PullMode): Promise<UndoStep | null> {
   return invoke("pull", { path, mode });
 }
 

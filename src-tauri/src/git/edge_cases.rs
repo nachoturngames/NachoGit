@@ -12,7 +12,7 @@ use super::remote::{self, PullMode};
 use super::repo;
 use super::status::{self, ChangeKind};
 use super::test_support::{bare_remote, clone_of, commit, git, git_at, temp_repo};
-use super::{cli, index, stash};
+use super::{cli, index, stash, undo};
 
 fn head(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
@@ -582,5 +582,122 @@ fn autocrlf_checkouts_stage_by_line() {
     let st = status::read(&dir).unwrap();
     assert_eq!(st.staged.len(), 1);
     assert_eq!(st.unstaged.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- Undo and redo ----------
+
+#[test]
+fn undo_a_commit_on_a_detached_head() {
+    let dir = temp_repo("edge-undo-detached");
+    commit(&dir, "a.txt", "1\n", "first", 1_000);
+    git(&dir, &["checkout", "-q", "--detach"]);
+    let base = head(&dir);
+    fs::write(dir.join("a.txt"), "2\n").unwrap();
+    index::stage_all(&dir).unwrap();
+    let step = undo::commit(&dir, "detached", false, None)
+        .unwrap()
+        .unwrap();
+    let made = head(&dir);
+
+    undo::undo(&dir, &step, false).unwrap();
+    assert_eq!(head(&dir), base);
+    assert_eq!(git(&dir, &["branch", "--show-current"]), "");
+    // main didn't move along with HEAD.
+    assert_eq!(git(&dir, &["rev-parse", "main"]), base);
+    undo::redo(&dir, &step, false).unwrap();
+    assert_eq!(head(&dir), made);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn undo_waits_for_a_merge_in_progress() {
+    let dir = diverged("edge-undo-merge");
+    fs::write(dir.join("m.txt"), "m\n").unwrap();
+    index::stage_all(&dir).unwrap();
+    let step = undo::commit(&dir, "before merging", false, None)
+        .unwrap()
+        .unwrap();
+    let before = head(&dir);
+    cli::run(
+        &dir,
+        cli::Access::Write,
+        &["merge", "-q", "topic"],
+        None,
+        &[1],
+    )
+    .unwrap();
+
+    // Not stale, so the step stays on the stack for after the merge.
+    let err = undo::undo(&dir, &step, false).unwrap_err().to_string();
+    assert!(err.contains("a merge is in progress"), "{err}");
+    assert!(!err.starts_with(undo::STALE), "{err}");
+    assert_eq!(head(&dir), before);
+    assert!(dir.join(".git/MERGE_HEAD").exists());
+
+    // The commit that ends the merge isn't undoable: going back would lose
+    // the merge in progress.
+    fs::write(dir.join("a.txt"), "both\n").unwrap();
+    index::stage_paths(&dir, &["a.txt".into()]).unwrap();
+    assert_eq!(
+        undo::commit(&dir, "merge topic", false, None).unwrap(),
+        None
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn redo_after_git_pruned_the_commit() {
+    let dir = temp_repo("edge-undo-pruned");
+    commit(&dir, "a.txt", "1\n", "first", 1_000);
+    fs::write(dir.join("a.txt"), "2\n").unwrap();
+    index::stage_all(&dir).unwrap();
+    let step = undo::commit(&dir, "second", false, None).unwrap().unwrap();
+    undo::undo(&dir, &step, false).unwrap();
+    // What a gc does once the reflog entries have expired.
+    git(&dir, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&dir, &["gc", "-q", "--prune=now"]);
+
+    let err = undo::redo(&dir, &step, false).unwrap_err().to_string();
+    assert!(err.contains("no longer in the repository"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn undo_in_a_linked_worktree() {
+    let dir = temp_repo("edge-undo-worktree");
+    commit(&dir, "a.txt", "1\n", "first", 1_000);
+    let wt = dir.with_file_name(format!(
+        "{}-linked",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = fs::remove_dir_all(&wt);
+    git(
+        &dir,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+
+    // A commit in the worktree is undone there, leaving the main checkout be.
+    fs::write(wt.join("a.txt"), "2\n").unwrap();
+    index::stage_all(&wt).unwrap();
+    let step = undo::commit(&wt, "on side", false, None).unwrap().unwrap();
+    undo::undo(&wt, &step, false).unwrap();
+    assert_eq!(head(&wt), head(&dir));
+    assert_eq!(git(&wt, &["branch", "--show-current"]), "side");
+
+    // Undoing a branch's creation refuses while another worktree has it out.
+    let step = undo::create_branch(&dir, "shared", None, false)
+        .unwrap()
+        .unwrap();
+    git(&wt, &["switch", "-q", "shared"]);
+    let err = undo::undo(&dir, &step, false).unwrap_err().to_string();
+    assert!(err.starts_with(undo::STALE), "{err}");
+    assert!(err.contains("checked out in"), "{err}");
+    assert_eq!(
+        git(&dir, &["rev-parse", "shared"]),
+        head(&dir),
+        "the branch is still there"
+    );
+    let _ = fs::remove_dir_all(&wt);
     let _ = fs::remove_dir_all(&dir);
 }

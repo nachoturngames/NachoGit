@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { RepoSnapshot, WorkingStatus } from "../types";
+import type { RepoSnapshot, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem } from "./ContextMenu";
 import { Toolbar, type CommitSearch } from "./Toolbar";
 
@@ -24,6 +24,10 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     opening: false,
     pullMode: "default" as const,
     recent: [],
+    nextUndo: null,
+    nextRedo: null,
+    onUndo: vi.fn(),
+    onRedo: vi.fn(),
     onOpen: vi.fn(),
     onOpenPath: vi.fn(),
     onClone: vi.fn(),
@@ -77,6 +81,10 @@ describe("Toolbar commit search", () => {
         pullMode="default"
         recent={[]}
         search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
+        nextUndo={null}
+        nextRedo={null}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
@@ -178,6 +186,10 @@ describe("Toolbar stash", () => {
         pullMode="default"
         recent={[]}
         search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
+        nextUndo={null}
+        nextRedo={null}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
@@ -229,5 +241,74 @@ describe("Toolbar stash", () => {
       .filter((i) => i.disabled)
       .map((i) => i.label);
     expect(labels).toEqual(["Pop latest stash", "Apply latest stash"]);
+  });
+});
+
+describe("Toolbar undo and redo", () => {
+  const step: UndoStep = {
+    kind: "commit",
+    branch: "main",
+    before: "a".repeat(40),
+    after: "b".repeat(40),
+    amend: false,
+    summary: "Fix the build",
+  };
+
+  function renderHistory(opts: { nextUndo: UndoStep | null; nextRedo: UndoStep | null; busy?: string | null }) {
+    const handlers = { onUndo: vi.fn(), onRedo: vi.fn() };
+    render(
+      <Toolbar
+        repo={repo}
+        status={null}
+        busy={opts.busy ?? null}
+        opening={false}
+        pullMode="default"
+        recent={[]}
+        search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
+        nextUndo={opts.nextUndo}
+        nextRedo={opts.nextRedo}
+        onOpen={vi.fn()}
+        onOpenPath={vi.fn()}
+        onClone={vi.fn()}
+        onRefresh={vi.fn()}
+        onCheckoutBranch={vi.fn()}
+        onPull={vi.fn()}
+        onPullModeChange={vi.fn()}
+        onFetch={vi.fn()}
+        onPush={vi.fn()}
+        onBranch={vi.fn()}
+        onStash={vi.fn()}
+        onApplyStash={vi.fn()}
+        onMenu={vi.fn()}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it("says what it would undo, and undoes it", async () => {
+    const user = userEvent.setup();
+    const h = renderHistory({ nextUndo: step, nextRedo: null });
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toHaveAttribute("title", "Undo commit “Fix the build”");
+    await user.click(undo);
+    expect(h.onUndo).toHaveBeenCalled();
+    const redo = screen.getByRole("button", { name: "Redo" });
+    expect(redo).toBeDisabled();
+    expect(redo).toHaveAttribute("title", "Nothing to redo");
+  });
+
+  it("redoes", async () => {
+    const user = userEvent.setup();
+    const h = renderHistory({ nextUndo: null, nextRedo: step });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    expect(h.onRedo).toHaveBeenCalled();
+  });
+
+  it("waits while another operation runs", () => {
+    renderHistory({ nextUndo: step, nextRedo: step, busy: "Pushing…" });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
   });
 });

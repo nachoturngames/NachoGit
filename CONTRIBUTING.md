@@ -19,6 +19,8 @@ To build installers locally, turn off the updater bundles, which need the releas
 pnpm tauri build --config src-tauri/tauri.no-updater.conf.json
 ```
 
+To look at the UI in a plain browser, for example to take screenshots, run `pnpm dev` and open <http://localhost:1420/mock.html>. It runs the real frontend on git data recorded from a small test repository (`src/dev/fixture.json`), so it opens straight to a graph with branches, a stash and uncommitted changes. Git actions do nothing there.
+
 ## Before opening a pull request
 
 - `pnpm build` passes (TypeScript type check and frontend build)

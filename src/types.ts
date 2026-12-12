@@ -192,3 +192,40 @@ export interface CloneJob {
 
 /** What a tab is asked to show: a repository to open, or one to clone and open. */
 export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob };
+
+// Mirrors src-tauri/src/git/undo.rs.
+
+/** Where HEAD points: a branch (`id` null if it has no commits), or a commit when `branch` is null. */
+export interface HeadState {
+  branch: string | null;
+  id: string | null;
+}
+
+/** A `branch.<name>.<key>` setting, kept so a deleted branch comes back with its upstream. */
+export interface BranchConfigEntry {
+  key: string;
+  value: string;
+}
+
+/** A change NachoGit made that can be undone, as the command that made it returned it. */
+export type UndoStep =
+  | { kind: "commit"; branch: string | null; before: string | null; after: string; amend: boolean; summary: string }
+  | { kind: "checkout"; before: HeadState; after: HeadState }
+  | {
+      kind: "createBranch";
+      name: string;
+      id: string;
+      config: BranchConfigEntry[];
+      /** Where HEAD was, if the new branch was checked out too. */
+      switchedFrom: HeadState | null;
+    }
+  | { kind: "deleteBranch"; name: string; id: string; config: BranchConfigEntry[] }
+  | { kind: "renameBranch"; old: string; new: string; id: string }
+  | {
+      kind: "moveHead";
+      /** What moved the branch: "pull", "merge", "rebase". */
+      operation: string;
+      branch: string | null;
+      before: string;
+      after: string;
+    };

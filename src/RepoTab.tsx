@@ -15,12 +15,16 @@ import {
   pull,
   push,
   rebaseBranch,
+  redoStep,
   renameBranch,
   repoRoot,
   resolveOperation,
+  STALE_UNDO,
   stashApply,
   stashDrop,
   stashPush,
+  UNDO_LOCAL_CHANGES,
+  undoStep,
   workingStatus,
 } from "./api";
 import { CloneDialog } from "./components/CloneDialog";
@@ -30,6 +34,7 @@ import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
 import { OperationBanner } from "./components/OperationBanner";
+import { PanelResizer } from "./components/PanelResizer";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
@@ -42,6 +47,7 @@ import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
 import { findCommits, stepMatch } from "./lib/search";
 import { changeCount, changeKinds } from "./lib/status";
+import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -56,6 +62,7 @@ import type {
   RepoSnapshot,
   StashInfo,
   TabTarget,
+  UndoStep,
   WorkingStatus,
 } from "./types";
 
@@ -256,6 +263,18 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const repoPath = repo?.path;
   useEffect(() => setDetails(null), [repoPath]);
 
+  // Undo and redo stacks for the repository open here. Opening another
+  // repository starts them over.
+  const [history, setHistory] = useState<UndoHistory>(EMPTY_HISTORY);
+  // Read live by a confirmation's callback, which a later render may have outdated.
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  useEffect(() => setHistory(EMPTY_HISTORY), [repoPath]);
+  /** Notes a change made in `path` so it can be undone, unless the user has moved on to another repository. */
+  const record = useCallback((path: string, step: UndoStep | null | void) => {
+    if (step && path === activePath.current) setHistory((h) => recordStep(h, path, step));
+  }, []);
+
   // Re-read working tree status. Cheap, so it runs after every staging
   // action and whenever the window regains focus. If HEAD moved meanwhile
   // (a commit or checkout made outside the app), reload everything so the
@@ -386,6 +405,25 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setDiffTarget(null);
   }
 
+  // Bumped to put the cursor in the commit summary once the staging panel shows.
+  const [summaryFocus, setSummaryFocus] = useState(0);
+  useEffect(() => {
+    if (summaryFocus === 0) return;
+    // Hidden tabs keep their panels, so look only in the tab on screen.
+    document.querySelector<HTMLInputElement>(".shell:not([hidden]) .summary-field input")?.focus();
+  }, [summaryFocus]);
+
+  /** Selects the WIP row and gets ready to commit: from the row, the status bar or the sidebar. */
+  function showChanges() {
+    if (!dirty) return;
+    if (!wipSelected) {
+      setWipSelected(true);
+      setDiffTarget(null);
+    }
+    setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
+    setSummaryFocus((n) => n + 1);
+  }
+
   /** Opens `path` here if this tab has nothing open, else in a tab of its own. */
   const openSeq = useRef(0);
   async function openPath(path: string) {
@@ -459,11 +497,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
    */
   async function runGit(
     label: string,
-    op: (path: string) => Promise<void>,
+    op: (path: string) => Promise<UndoStep | null | void>,
     opts: {
       selectHead?: boolean;
       followUp?: (message: string) => AppError["action"];
       onSuccess?: () => void;
+      onError?: (message: string) => void;
     } = {},
   ) {
     const path = repo?.path;
@@ -473,9 +512,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setBusy(label);
     setError(null);
     try {
-      await op(path);
+      record(path, await op(path));
       opts.onSuccess?.();
     } catch (e) {
+      opts.onError?.(String(e));
       if (path === activePath.current) setError(e, opts.followUp?.(String(e)));
     } finally {
       // Stay busy through the reload, so nothing acts on the old state.
@@ -560,7 +600,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       onConfirm: (name, checked) =>
         withLock("Creating branch…", async () => {
           try {
-            await createBranch(path, name, at.id, checked);
+            record(path, await createBranch(path, name, at.id, checked));
           } catch (e) {
             return String(e);
           }
@@ -580,7 +620,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         if (name === ref.short) return;
         return withLock("Renaming branch…", async () => {
           try {
-            await renameBranch(path, ref.short, name);
+            record(path, await renameBranch(path, ref.short, name));
           } catch (e) {
             return String(e);
           }
@@ -601,7 +641,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       onConfirm: () =>
         withLock("Deleting branch…", async () => {
           try {
-            await deleteBranch(path, ref.short, false);
+            record(path, await deleteBranch(path, ref.short, false));
           } catch (e) {
             // Usually unmerged commits. Show git's reason and offer to force it.
             openDialog({
@@ -612,7 +652,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onConfirm: () =>
                 withLock("Deleting branch…", async () => {
                   try {
-                    await deleteBranch(path, ref.short, true);
+                    record(path, await deleteBranch(path, ref.short, true));
                   } catch (e2) {
                     return String(e2);
                   }
@@ -779,6 +819,50 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Undo and redo ----------
+
+  /**
+   * Undoes the last change, or redoes the last undone one. With `expected`,
+   * only if that's still the step next in line (a confirmation may have sat
+   * open meanwhile). `force` discards uncommitted changes in the way.
+   */
+  function undoOrRedo(direction: "undo" | "redo", force = false, expected?: UndoStep) {
+    const path = repo?.path ?? null;
+    const step = nextStep(historyRef.current, path, direction);
+    if (!path || !step || (expected && step !== expected)) return;
+    const what = describeStep(step);
+    const run = direction === "undo" ? undoStep : redoStep;
+    void runGit(`${direction === "undo" ? "Undoing" : "Redoing"} ${what}…`, (p) => run(p, step, force), {
+      selectHead: true,
+      onSuccess: () => setHistory((h) => (direction === "undo" ? afterUndo : afterRedo)(h, path, step)),
+      onError: (message) => {
+        // The repository moved on outside the app: the other steps were
+        // recorded against the old state too.
+        if (message.startsWith(STALE_UNDO)) setHistory(EMPTY_HISTORY);
+      },
+      followUp: (message) =>
+        message.startsWith(UNDO_LOCAL_CHANGES)
+          ? { label: `Discard changes and ${direction}…`, run: () => confirmForced(direction, step) }
+          : undefined,
+    });
+  }
+
+  function confirmForced(direction: "undo" | "redo", step: UndoStep) {
+    const verb = direction === "undo" ? "Undo" : "Redo";
+    openDialog({
+      title: `${verb} ${describeStep(step)} and discard changes?`,
+      message:
+        "Your uncommitted changes to tracked files are thrown away, and untracked files in the way are " +
+        "overwritten. This can't be undone.",
+      confirmLabel: `Discard and ${direction}`,
+      danger: true,
+      onConfirm: () => {
+        if (operation.current) return BUSY_MESSAGE;
+        undoOrRedo(direction, true, step);
+      },
+    });
+  }
+
   /** Shows a conflicted file's diff, with the working changes alongside. */
   function showConflict(file: string) {
     setWipSelected(true);
@@ -919,6 +1003,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           pullMode={pullMode}
           recent={recent}
           search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
+          nextUndo={nextStep(history, repo?.path ?? null, "undo")}
+          nextRedo={nextStep(history, repo?.path ?? null, "redo")}
+          onUndo={() => undoOrRedo("undo")}
+          onRedo={() => undoOrRedo("redo")}
           onOpen={chooseRepo}
           onOpenPath={openPath}
           onClone={() => openCloneDialog()}
@@ -993,6 +1081,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
               onRefDragStart={startDrag}
+              onNewBranch={() => newBranch()}
+              onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
             />
             <main className="graph">
               {diffTarget ? (
@@ -1018,6 +1108,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onRefMenu={refMenu}
                   onCommitMenu={commitMenu}
                   onRefDragStart={startDrag}
+                  onOpenChanges={showChanges}
                 />
               )}
             </main>
@@ -1030,7 +1121,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 openFile={diffTarget}
                 onOpenFile={setDiffTarget}
                 onChanged={refreshStatus}
-                onCommitted={() => load(repo.path)}
+                onCommitted={(step) => {
+                  record(repo.path, step);
+                  return load(repo.path);
+                }}
                 gitBusy={busy !== null}
                 withLock={withLock}
                 onConfirm={openDialog}
@@ -1052,7 +1146,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
               />
             )}
-            <StatusBar repo={repo} status={status} lastFetch={lastFetch} />
+            <PanelResizer />
+            <StatusBar repo={repo} status={status} lastFetch={lastFetch} onShowChanges={showChanges} />
           </>
         ) : (
           <main className="welcome">

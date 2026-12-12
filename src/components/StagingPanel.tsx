@@ -2,8 +2,9 @@ import { Fragment, useState } from "react";
 import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
+import { MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
-import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, WorkingStatus } from "../types";
+import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, UndoStep, WorkingStatus } from "../types";
 import type { DialogSpec } from "./Dialog";
 
 interface Props {
@@ -16,8 +17,8 @@ interface Props {
   onOpenFile: (target: DiffTarget) => void;
   /** Called after staging changes, so status refreshes. */
   onChanged: () => Promise<void>;
-  /** Called after a successful commit, so history reloads. */
-  onCommitted: () => Promise<void>;
+  /** Called after a successful commit with how to undo it, so history reloads. */
+  onCommitted: (step: UndoStep | null) => Promise<void>;
   /** Another git operation is running; nothing here can start. */
   gitBusy: boolean;
   /**
@@ -131,11 +132,14 @@ export function StagingPanel(props: Props) {
   }
 
   function doCommit() {
+    let step: UndoStep | null = null;
     void run(
-      () => commit(repoPath, message, amend, props.headId),
+      async () => {
+        step = await commit(repoPath, message, amend, props.headId);
+      },
       async () => {
         props.onDraftChange(EMPTY_DRAFT);
-        await props.onCommitted();
+        await props.onCommitted(step);
       },
       "Committing…",
     );
@@ -261,7 +265,7 @@ export function StagingPanel(props: Props) {
         </label>
         {error && <p className="commit-error">{error}</p>}
         {status.conflicted.length > 0 && <p className="muted">Resolve conflicts before committing.</p>}
-        <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title="⌘/Ctrl + Enter">
+        <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title={`Commit (${MOD}↵)`}>
           {busy
             ? "Working…"
             : amend

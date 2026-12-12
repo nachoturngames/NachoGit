@@ -64,6 +64,9 @@ const PATHS = {
   ),
   cloud: <path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z" />,
   folder: <path d="M3 6h6l2 2h10v11H3z" />,
+  pencil: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  back: <path d="M15 18l-6-6 6-6" />,
 };
 
 export type IconName = keyof typeof PATHS;

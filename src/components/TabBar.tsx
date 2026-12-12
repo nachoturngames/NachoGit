@@ -1,3 +1,5 @@
+import { MOD } from "../lib/platform";
+
 export interface TabSummary {
   id: number;
   label: string;
@@ -14,8 +16,6 @@ interface Props {
   onClose: (id: number) => void;
   onNew: () => void;
 }
-
-const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
 
 /** One tab per open repository, and a button for a new one. */
 export function TabBar({ tabs, activeId, onSelect, onClose, onNew }: Props) {

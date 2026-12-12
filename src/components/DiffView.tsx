@@ -12,6 +12,7 @@ import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
 import type { DiffTarget, FileDiff, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
+import { Icon } from "./Icon";
 import { TabActive } from "./TabActive";
 
 interface Props {
@@ -187,6 +188,11 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
   return (
     <div className="diff-view">
       <header className="diff-header">
+        <button className="diff-back" onClick={onClose} title="Back to the commit graph (Esc)">
+          <Icon name="back" size={14} strokeWidth={2.2} />
+          Graph
+          <kbd>Esc</kbd>
+        </button>
         <div className="diff-title">
           <span className="diff-path" title={target.file}>
             {target.oldFile && <span className="muted">{target.oldFile} → </span>}
@@ -204,9 +210,6 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
             {verb} file
           </button>
         )}
-        <button className="icon-btn" onClick={onClose} title="Close (Esc)">
-          ✕
-        </button>
       </header>
 
       <div className="diff-body">
