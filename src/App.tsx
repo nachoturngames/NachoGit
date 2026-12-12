@@ -4,6 +4,7 @@ import "./App.css";
 import { launchPath, repoRoot } from "./api";
 import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { IS_MAC } from "./lib/platform";
 import { recentRepos } from "./lib/recent";
 import { savedTabs, saveTabs } from "./lib/tabs";
 import { RepoTab, type TabInfo } from "./RepoTab";
@@ -43,8 +44,6 @@ function startingTabs(launch: string | null): { tabs: Tab[]; active: Tab } {
   }
   return { tabs, active: active ?? tabs[0] };
 }
-
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 function modalOpen(): boolean {
   return document.querySelector('[aria-modal="true"]') !== null;

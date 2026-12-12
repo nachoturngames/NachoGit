@@ -81,7 +81,8 @@ code,
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 320px;
+  /* PanelResizer sets --details-w. */
+  grid-template-columns: 220px minmax(0, 1fr) min(var(--details-w, 320px), 50vw);
   grid-template-rows: 52px auto minmax(0, 1fr) 26px;
   grid-template-areas:
     "toolbar toolbar toolbar"
@@ -106,6 +107,7 @@ code,
 
 .toolbar {
   grid-area: toolbar;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -156,7 +158,8 @@ code,
 }
 
 .picker-value {
-  min-width: 0;
+  /* Shrinks before the label does, but always shows a little of the name. */
+  min-width: 3em;
   max-width: 180px;
   overflow: hidden;
   white-space: nowrap;
@@ -238,6 +241,15 @@ code,
 .search-count {
   flex-shrink: 0;
   font-size: 11px;
+}
+
+.search-key,
+.search .icon {
+  flex-shrink: 0;
+}
+
+.search:focus-within .search-key {
+  display: none;
 }
 
 /* ---------- Status bar ---------- */
@@ -327,16 +339,38 @@ code,
 }
 
 .sidebar-scroll {
+  position: relative;
   flex: 1;
   overflow: auto;
-  padding-bottom: 12px;
+}
+
+/* Room after the last item. Padding on the scroller would lift the bottom-pinned headers. */
+.sidebar-scroll::after {
+  content: "";
+  display: block;
+  height: 12px;
 }
 
 .section-head {
   display: flex;
   align-items: center;
+}
+
+/* Top-level headers stack at the sidebar's top and bottom edges; Sidebar.tsx sets the offsets. */
+.section-head.pinned {
+  position: sticky;
+  z-index: 2;
+  height: 28px;
+  background: var(--panel);
+}
+
+.section-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
   gap: 6px;
-  width: 100%;
+  min-width: 0;
+  height: 100%;
   padding: 6px 10px;
   border: none;
   background: none;
@@ -344,7 +378,38 @@ code,
   text-align: left;
 }
 
-.section:not(.nested) > .section-head .section-title {
+.section-head.pinned .section-toggle:hover .section-title {
+  color: var(--text);
+}
+
+.section-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.section-action:hover:not(:disabled),
+.section-action:focus-visible {
+  background: var(--hover);
+  color: var(--brand);
+  outline: none;
+}
+
+.section-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.section-head.pinned .section-title {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
@@ -352,8 +417,8 @@ code,
   color: var(--muted);
 }
 
-.section.nested > .section-head {
-  padding-left: 22px;
+.section.nested > .section-head .section-toggle {
+  padding: 4px 10px 4px 22px;
 }
 
 .chevron {
@@ -380,8 +445,18 @@ code,
   cursor: pointer;
 }
 
-.section.nested .item {
-  padding-left: 40px;
+/* Folder trees indent by depth; Sidebar.tsx sets --depth on each level. */
+.tree .item {
+  padding-left: calc(28px + var(--depth, 0) * 14px);
+}
+
+.item.folder .item-icon {
+  color: var(--muted);
+}
+
+.item-check {
+  display: inline-flex;
+  color: var(--brand);
 }
 
 .item:hover:not(:disabled) {
@@ -575,11 +650,21 @@ code,
 
 .ref-more {
   flex-shrink: 0;
-  padding: 0 5px;
+  padding: 0 6px;
+  border: none;
   border-radius: 8px;
   background: #2a2e35;
   color: var(--muted);
   font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.ref-more:hover,
+.ref-more:focus-visible {
+  background: #343944;
+  color: var(--text);
+  outline: none;
 }
 
 /* ---------- Details ---------- */
@@ -703,10 +788,43 @@ code,
 
 /* ---------- WIP row ---------- */
 
-.commit-row.wip .wip-label {
+.commit-row.wip {
+  background: rgb(245 184 46 / 0.06);
+  cursor: pointer;
+}
+
+.commit-row.wip:hover {
+  background: rgb(245 184 46 / 0.11);
+}
+
+.commit-row.wip.selected {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+/* The WIP row has no author, date or id, so its text takes those columns too. */
+.commit-row.wip .summary {
+  grid-column: 3 / -1;
+  display: flex;
+  align-items: center;
+}
+
+.wip-icon {
+  display: inline-flex;
   margin-right: 6px;
-  font-style: italic;
-  color: var(--muted);
+  color: var(--brand);
+}
+
+.commit-row.wip .wip-label {
+  margin-right: 8px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wip-hint {
+  margin-left: 6px;
+  color: var(--brand);
+  font-size: 12px;
 }
 
 .wip-chip {
@@ -1009,16 +1127,29 @@ code,
   font-size: 12px;
 }
 
-.icon-btn {
-  padding: 2px 8px;
+.diff-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 8px 0 6px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: none;
+  border-radius: 6px;
+  background: var(--bg);
   cursor: pointer;
 }
 
-.icon-btn:hover {
+.diff-back:hover {
   background: var(--hover);
+}
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--muted);
+  font: 10px/14px var(--mono);
 }
 
 .diff-body {
@@ -1727,4 +1858,166 @@ button.danger {
   padding: 6px 12px;
   border-radius: 4px;
   color: var(--text);
+}
+
+/* ---------- Ref popover ---------- */
+
+.ref-popover {
+  position: fixed;
+  z-index: 30;
+  min-width: 180px;
+  max-width: 320px;
+  max-height: min(360px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--toolbar);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+}
+
+.ref-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-popover-item:hover,
+.ref-popover-item:focus-visible {
+  background: var(--selected);
+  outline: none;
+}
+
+.ref-popover-item.remote .item-label {
+  font-style: italic;
+}
+
+.ref-popover-item.head {
+  font-weight: 700;
+}
+
+.ref-popover-hint {
+  position: sticky;
+  bottom: -4px;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--border);
+  margin: 4px -4px -4px;
+  background: var(--toolbar);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---------- Side panel resizing ---------- */
+
+.panel-resizer {
+  grid-area: details;
+  justify-self: start;
+  z-index: 4;
+  width: 6px;
+  margin-left: -3px;
+  cursor: col-resize;
+}
+
+.panel-resizer:hover,
+body.resizing .panel-resizer {
+  background: var(--brand);
+  opacity: 0.5;
+}
+
+body.resizing {
+  cursor: col-resize;
+}
+
+/* ---------- Status bar changes button ---------- */
+
+.status-changes {
+  padding: 0 6px;
+  margin: 0 -6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-changes:hover,
+.status-changes:focus-visible {
+  background: var(--hover);
+  color: var(--brand);
+  outline: none;
+}
+
+/* ---------- Toolbar at smaller widths ---------- */
+
+/* An empty tab has nothing for these to act on. */
+.shell.no-repo .actions {
+  display: none;
+}
+
+/* Labels hidden below stay in the accessibility tree, so buttons keep their names. */
+@container (max-width: 1180px) {
+  .picker {
+    position: relative;
+  }
+
+  /* An empty tab keeps "Repository", since "None" alone says little. */
+  .shell:not(.no-repo) .picker-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Search folds to its icon until it's clicked, focused with the shortcut, or holds a query. */
+  .search {
+    flex: 0 0 34px;
+    min-width: 34px;
+    gap: 0;
+    padding: 0 9px;
+    cursor: text;
+  }
+
+  .search .search-key {
+    display: none;
+  }
+
+  .search:focus-within,
+  .search:has(input:not(:placeholder-shown)) {
+    flex: 0 1 200px;
+    min-width: 150px;
+    gap: 6px;
+  }
+}
+
+@container (max-width: 940px) {
+  /* Action buttons keep their icons and counts; their words become tooltips. */
+  .actions .tool > span:not([class]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .actions .tool {
+    position: relative;
+    padding: 0 8px;
+  }
+}
+
+@container (max-width: 760px) {
+  .brand-mark .brand {
+    display: none;
+  }
 }

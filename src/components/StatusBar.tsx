@@ -7,10 +7,12 @@ interface Props {
   status: WorkingStatus | null;
   /** When this session last fetched or pulled, in ms; null if it hasn't. */
   lastFetch: number | null;
+  /** Shows the working changes, ready to commit. */
+  onShowChanges: () => void;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
-export function StatusBar({ repo, status, lastFetch }: Props) {
+export function StatusBar({ repo, status, lastFetch, onShowChanges }: Props) {
   // Re-render each minute so "Fetched 3 minutes ago" stays true.
   const [, tick] = useState(0);
   useEffect(() => {
@@ -42,7 +44,13 @@ export function StatusBar({ repo, status, lastFetch }: Props) {
       </span>
       <span>{tracking}</span>
       <span>
-        {unstaged} unstaged · {staged} staged
+        {unstaged + staged > 0 ? (
+          <button className="status-changes" onClick={onShowChanges} title="Show your changes, ready to commit">
+            {unstaged} unstaged · {staged} staged
+          </button>
+        ) : (
+          "No changes"
+        )}
       </span>
       <span className="status-spacer" />
       <span>{lastFetch === null ? "Not fetched this session" : `Fetched ${relativeTime(lastFetch / 1000)}`}</span>

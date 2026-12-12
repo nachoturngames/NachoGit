@@ -6,6 +6,8 @@ export const ROW_H = 30;
 export const LANE_W = 20;
 export const GRAPH_PAD = 10;
 const NODE_R = 8;
+/** The working-changes node: the brand amber (`--brand` in App.css). */
+const WIP_COLOR = "#f5b82e";
 const MERGE_R = 4;
 const LINE_W = 2;
 
@@ -131,11 +133,19 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
       ctx.lineTo(x, Math.min(y(o.wip.headRow), o.displayEnd * ROW_H) - NODE_R);
       ctx.stroke();
     }
+    // A solid amber ring, so the row reads as live work rather than a
+    // placeholder.
+    ctx.setLineDash([]);
     ctx.fillStyle = "#1b1d21";
+    ctx.strokeStyle = WIP_COLOR;
     ctx.beginPath();
     ctx.arc(x, yw, NODE_R, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = WIP_COLOR;
+    ctx.beginPath();
+    ctx.arc(x, yw, NODE_R / 3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   } else if (o.wip && o.wip.headRow >= 0 && y(o.wip.headRow) > 0) {
     // Scrolled past the WIP row but HEAD is still below: keep the dashed line.

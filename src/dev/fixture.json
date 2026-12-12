@@ -1,0 +1,760 @@
+{
+  "details:1778027fdba21d07a31c634ec78949ed9bd9d208": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "login.ts", "status": "added" }],
+    "id": "1778027fdba21d07a31c634ec78949ed9bd9d208",
+    "message": "Merge feature/login",
+    "parents": ["8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac", "98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba"]
+  },
+  "details:2fec2a4cb5efdc8150ea25ff3350d3111a8ed7f4": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "2fec2a4cb5efdc8150ea25ff3350d3111a8ed7f4",
+    "message": "Add part 3 of README",
+    "parents": ["a7767f3709285d5aeae61af68c7457df495af14f"]
+  },
+  "details:5476e3d47bdd7347ea736efdf558799271717662": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "signup.ts", "status": "added" }],
+    "id": "5476e3d47bdd7347ea736efdf558799271717662",
+    "message": "Signup step 1",
+    "parents": ["8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac"]
+  },
+  "details:647150e6ddef169a64785d3389d450f5929085a2": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "signup.ts", "status": "modified" }],
+    "id": "647150e6ddef169a64785d3389d450f5929085a2",
+    "message": "Signup step 2",
+    "parents": ["5476e3d47bdd7347ea736efdf558799271717662"]
+  },
+  "details:711ec9e716f13c1e77725f40b08ddff61dd3beea": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "added" }],
+    "id": "711ec9e716f13c1e77725f40b08ddff61dd3beea",
+    "message": "Add part 1 of README",
+    "parents": []
+  },
+  "details:8a1a57695888156a3a8b07a4f7eb66c56d868709": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "login.ts", "status": "modified" }],
+    "id": "8a1a57695888156a3a8b07a4f7eb66c56d868709",
+    "message": "Login step 2",
+    "parents": ["e8fe4fb21ea8f9a32803669385202118f2a5b835"]
+  },
+  "details:8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac",
+    "message": "Add part 6 of README",
+    "parents": ["9305f727fdb81641335c39ab01085f897f097d62"]
+  },
+  "details:9305f727fdb81641335c39ab01085f897f097d62": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "9305f727fdb81641335c39ab01085f897f097d62",
+    "message": "Add part 5 of README",
+    "parents": ["b98f2ac92e4074f71d3666ed522754b3a5efa12a"]
+  },
+  "details:98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "login.ts", "status": "modified" }],
+    "id": "98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba",
+    "message": "Login step 3",
+    "parents": ["8a1a57695888156a3a8b07a4f7eb66c56d868709"]
+  },
+  "details:a7767f3709285d5aeae61af68c7457df495af14f": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "a7767f3709285d5aeae61af68c7457df495af14f",
+    "message": "Add part 2 of README",
+    "parents": ["711ec9e716f13c1e77725f40b08ddff61dd3beea"]
+  },
+  "details:b98f2ac92e4074f71d3666ed522754b3a5efa12a": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "b98f2ac92e4074f71d3666ed522754b3a5efa12a",
+    "message": "Add part 4 of README",
+    "parents": ["2fec2a4cb5efdc8150ea25ff3350d3111a8ed7f4"]
+  },
+  "details:dc67b1cd969a1a82cc814ec9b72933bf430b0a64": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "README.md", "status": "modified" }],
+    "id": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+    "message": "Polish README",
+    "parents": ["1778027fdba21d07a31c634ec78949ed9bd9d208"]
+  },
+  "details:e8fe4fb21ea8f9a32803669385202118f2a5b835": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [{ "oldPath": null, "path": "login.ts", "status": "added" }],
+    "id": "e8fe4fb21ea8f9a32803669385202118f2a5b835",
+    "message": "Login step 1",
+    "parents": ["8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac"]
+  },
+  "diff:1778027fdba21d07a31c634ec78949ed9bd9d208:login.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1,3 @@",
+        "id": "7686d6888f0c48ef",
+        "lines": [
+          { "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "login 1" },
+          { "kind": "add", "newNo": 2, "noNewline": false, "oldNo": null, "text": "login 2" },
+          { "kind": "add", "newNo": 3, "noNewline": false, "oldNo": null, "text": "login 3" }
+        ],
+        "newLines": 3,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "login.ts",
+    "truncated": false
+  },
+  "diff:2fec2a4cb5efdc8150ea25ff3350d3111a8ed7f4:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1,2 +1,3 @@",
+        "id": "4a9410515f41da95",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "line 1" },
+          { "kind": "context", "newNo": 2, "noNewline": false, "oldNo": 2, "text": "line 2" },
+          { "kind": "add", "newNo": 3, "noNewline": false, "oldNo": null, "text": "line 3" }
+        ],
+        "newLines": 3,
+        "newStart": 1,
+        "oldLines": 2,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:5476e3d47bdd7347ea736efdf558799271717662:signup.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "4390801d6e8d8642",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "signup 1" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "signup.ts",
+    "truncated": false
+  },
+  "diff:647150e6ddef169a64785d3389d450f5929085a2:signup.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1 +1,2 @@",
+        "id": "72bac692c9bba39f",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "signup 1" },
+          { "kind": "add", "newNo": 2, "noNewline": false, "oldNo": null, "text": "signup 2" }
+        ],
+        "newLines": 2,
+        "newStart": 1,
+        "oldLines": 1,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "signup.ts",
+    "truncated": false
+  },
+  "diff:711ec9e716f13c1e77725f40b08ddff61dd3beea:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "7adfd0ba94f05530",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "line 1" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:8a1a57695888156a3a8b07a4f7eb66c56d868709:login.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1 +1,2 @@",
+        "id": "60fe5ee9af83b649",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "login 1" },
+          { "kind": "add", "newNo": 2, "noNewline": false, "oldNo": null, "text": "login 2" }
+        ],
+        "newLines": 2,
+        "newStart": 1,
+        "oldLines": 1,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "login.ts",
+    "truncated": false
+  },
+  "diff:8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -3,3 +3,4 @@ line 2",
+        "id": "4c0dfc5a9799b205",
+        "lines": [
+          { "kind": "context", "newNo": 3, "noNewline": false, "oldNo": 3, "text": "line 3" },
+          { "kind": "context", "newNo": 4, "noNewline": false, "oldNo": 4, "text": "line 4" },
+          { "kind": "context", "newNo": 5, "noNewline": false, "oldNo": 5, "text": "line 5" },
+          { "kind": "add", "newNo": 6, "noNewline": false, "oldNo": null, "text": "line 6" }
+        ],
+        "newLines": 4,
+        "newStart": 3,
+        "oldLines": 3,
+        "oldStart": 3
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:9305f727fdb81641335c39ab01085f897f097d62:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -2,3 +2,4 @@ line 1",
+        "id": "9d3d266354d5a5e6",
+        "lines": [
+          { "kind": "context", "newNo": 2, "noNewline": false, "oldNo": 2, "text": "line 2" },
+          { "kind": "context", "newNo": 3, "noNewline": false, "oldNo": 3, "text": "line 3" },
+          { "kind": "context", "newNo": 4, "noNewline": false, "oldNo": 4, "text": "line 4" },
+          { "kind": "add", "newNo": 5, "noNewline": false, "oldNo": null, "text": "line 5" }
+        ],
+        "newLines": 4,
+        "newStart": 2,
+        "oldLines": 3,
+        "oldStart": 2
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba:login.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1,2 +1,3 @@",
+        "id": "fab142a54e3b09d6",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "login 1" },
+          { "kind": "context", "newNo": 2, "noNewline": false, "oldNo": 2, "text": "login 2" },
+          { "kind": "add", "newNo": 3, "noNewline": false, "oldNo": null, "text": "login 3" }
+        ],
+        "newLines": 3,
+        "newStart": 1,
+        "oldLines": 2,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "login.ts",
+    "truncated": false
+  },
+  "diff:a7767f3709285d5aeae61af68c7457df495af14f:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1 +1,2 @@",
+        "id": "f9771331dc6a13f7",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "line 1" },
+          { "kind": "add", "newNo": 2, "noNewline": false, "oldNo": null, "text": "line 2" }
+        ],
+        "newLines": 2,
+        "newStart": 1,
+        "oldLines": 1,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:b98f2ac92e4074f71d3666ed522754b3a5efa12a:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -1,3 +1,4 @@",
+        "id": "51db21c683a19fb1",
+        "lines": [
+          { "kind": "context", "newNo": 1, "noNewline": false, "oldNo": 1, "text": "line 1" },
+          { "kind": "context", "newNo": 2, "noNewline": false, "oldNo": 2, "text": "line 2" },
+          { "kind": "context", "newNo": 3, "noNewline": false, "oldNo": 3, "text": "line 3" },
+          { "kind": "add", "newNo": 4, "noNewline": false, "oldNo": null, "text": "line 4" }
+        ],
+        "newLines": 4,
+        "newStart": 1,
+        "oldLines": 3,
+        "oldStart": 1
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:dc67b1cd969a1a82cc814ec9b72933bf430b0a64:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -4,3 +4,4 @@ line 3",
+        "id": "e3eb6188fb824526",
+        "lines": [
+          { "kind": "context", "newNo": 4, "noNewline": false, "oldNo": 4, "text": "line 4" },
+          { "kind": "context", "newNo": 5, "noNewline": false, "oldNo": 5, "text": "line 5" },
+          { "kind": "context", "newNo": 6, "noNewline": false, "oldNo": 6, "text": "line 6" },
+          { "kind": "add", "newNo": 7, "noNewline": false, "oldNo": null, "text": "more" }
+        ],
+        "newLines": 4,
+        "newStart": 4,
+        "oldLines": 3,
+        "oldStart": 4
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:e8fe4fb21ea8f9a32803669385202118f2a5b835:login.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "47b1fa84888a7849",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "login 1" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "login.ts",
+    "truncated": false
+  },
+  "snapshot": {
+    "commits": [
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "647150e6ddef169a64785d3389d450f5929085a2",
+        "merge": false,
+        "summary": "Signup step 2",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "5476e3d47bdd7347ea736efdf558799271717662",
+        "merge": false,
+        "summary": "Signup step 1",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 1,
+        "color": 1,
+        "id": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+        "merge": false,
+        "summary": "Polish README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 1,
+        "color": 1,
+        "id": "1778027fdba21d07a31c634ec78949ed9bd9d208",
+        "merge": true,
+        "summary": "Merge feature/login",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 2,
+        "color": 2,
+        "id": "98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba",
+        "merge": false,
+        "summary": "Login step 3",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 2,
+        "color": 2,
+        "id": "8a1a57695888156a3a8b07a4f7eb66c56d868709",
+        "merge": false,
+        "summary": "Login step 2",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 2,
+        "color": 2,
+        "id": "e8fe4fb21ea8f9a32803669385202118f2a5b835",
+        "merge": false,
+        "summary": "Login step 1",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac",
+        "merge": false,
+        "summary": "Add part 6 of README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "9305f727fdb81641335c39ab01085f897f097d62",
+        "merge": false,
+        "summary": "Add part 5 of README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "b98f2ac92e4074f71d3666ed522754b3a5efa12a",
+        "merge": false,
+        "summary": "Add part 4 of README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "2fec2a4cb5efdc8150ea25ff3350d3111a8ed7f4",
+        "merge": false,
+        "summary": "Add part 3 of README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "a7767f3709285d5aeae61af68c7457df495af14f",
+        "merge": false,
+        "summary": "Add part 2 of README",
+        "time": 1797110271
+      },
+      {
+        "author": "Ada Lovelace",
+        "col": 0,
+        "color": 0,
+        "id": "711ec9e716f13c1e77725f40b08ddff61dd3beea",
+        "merge": false,
+        "summary": "Add part 1 of README",
+        "time": 1797110271
+      }
+    ],
+    "graph": {
+      "bends": [3, 1, 2, 2, 6, 1, 0, 1, 6, 2, 0, 2],
+      "runs": [0, 0, 12, 0, 1, 2, 6, 1, 2, 4, 6, 2],
+      "width": 3
+    },
+    "headBranch": "main",
+    "headId": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+    "name": "demo",
+    "path": "/home/ada/demo",
+    "refs": [
+      {
+        "kind": "local",
+        "name": "refs/heads/feature/login",
+        "short": "feature/login",
+        "target": "98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/feature/signup",
+        "short": "feature/signup",
+        "target": "647150e6ddef169a64785d3389d450f5929085a2"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/fix/crash-on-open",
+        "short": "fix/crash-on-open",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/main",
+        "short": "main",
+        "target": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-01",
+        "short": "many/branch-01",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-02",
+        "short": "many/branch-02",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-03",
+        "short": "many/branch-03",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-04",
+        "short": "many/branch-04",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-05",
+        "short": "many/branch-05",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-06",
+        "short": "many/branch-06",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-07",
+        "short": "many/branch-07",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-08",
+        "short": "many/branch-08",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-09",
+        "short": "many/branch-09",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-10",
+        "short": "many/branch-10",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-11",
+        "short": "many/branch-11",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/many/branch-12",
+        "short": "many/branch-12",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "local",
+        "name": "refs/heads/release/0.2",
+        "short": "release/0.2",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "remote",
+        "name": "refs/remotes/origin/feature/signup",
+        "short": "origin/feature/signup",
+        "target": "647150e6ddef169a64785d3389d450f5929085a2"
+      },
+      {
+        "kind": "remote",
+        "name": "refs/remotes/origin/main",
+        "short": "origin/main",
+        "target": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64"
+      },
+      {
+        "kind": "remote",
+        "name": "refs/remotes/origin/release/0.2",
+        "short": "origin/release/0.2",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      },
+      {
+        "kind": "tag",
+        "name": "refs/tags/v0.1.0",
+        "short": "v0.1.0",
+        "target": "8d1080d6ec5e2d4d81e8065eae4502dcc5aa74ac"
+      },
+      {
+        "kind": "tag",
+        "name": "refs/tags/v0.2.0",
+        "short": "v0.2.0",
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+      }
+    ],
+    "stashes": [
+      {
+        "id": "22b51c9e625371c686c556f8466efde8274620f7",
+        "message": "On main: WIP on login tweaks",
+        "name": "stash@{0}"
+      }
+    ]
+  },
+  "status": {
+    "ahead": 0,
+    "behind": 0,
+    "conflicted": [],
+    "headBranch": "main",
+    "headId": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+    "staged": [{ "oldPath": null, "path": "staged.txt", "status": "added" }],
+    "unstaged": [
+      { "oldPath": null, "path": "README.md", "status": "modified" },
+      { "oldPath": null, "path": "notes.md", "status": "untracked" },
+      { "oldPath": null, "path": "signup.ts", "status": "untracked" }
+    ],
+    "upstream": "origin/main"
+  },
+  "wdiff:staged:staged.txt": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "5e2929878712d95b",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "x" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "staged.txt",
+    "truncated": false
+  },
+  "wdiff:unstaged:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -5,3 +5,4 @@ line 4",
+        "id": "8f1f2919c9ef9632",
+        "lines": [
+          { "kind": "context", "newNo": 5, "noNewline": false, "oldNo": 5, "text": "line 5" },
+          { "kind": "context", "newNo": 6, "noNewline": false, "oldNo": 6, "text": "line 6" },
+          { "kind": "context", "newNo": 7, "noNewline": false, "oldNo": 7, "text": "more" },
+          { "kind": "add", "newNo": 8, "noNewline": false, "oldNo": null, "text": "unstaged change" }
+        ],
+        "newLines": 4,
+        "newStart": 5,
+        "oldLines": 3,
+        "oldStart": 5
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "wdiff:untracked:notes.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "6dd9ec26e159f249",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "new file" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "notes.md",
+    "truncated": false
+  },
+  "wdiff:untracked:signup.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "d25547785e0076e7",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "staged" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "signup.ts",
+    "truncated": false
+  }
+}
