@@ -2,6 +2,9 @@
 reviews:
   auto_review:
     enabled: true
+    # Review a PR once, when it's opened, not again on every push. Comment
+    # "@coderabbitai review" on a PR to ask for another.
+    auto_incremental_review: false
     # Review pull requests into any branch, so each PR in a stack gets its own
     # review, not only the one into main.
     base_branches:
