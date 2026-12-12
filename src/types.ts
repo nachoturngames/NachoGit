@@ -150,3 +150,20 @@ export interface HunkPick {
 export type DiffTarget =
   | { kind: "working"; file: string; oldFile: string | null; source: DiffSource }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
+
+/** What git last reported while cloning. */
+export interface CloneProgress {
+  /** Git's progress line, such as "Receiving objects:  45% (450/1000)". */
+  text: string;
+  percent: number | null;
+}
+
+/** A repository to clone: `url` into a new folder `name` inside `parent`. */
+export interface CloneJob {
+  url: string;
+  parent: string;
+  name: string;
+}
+
+/** What a tab is asked to show: a repository to open, or one to clone and open. */
+export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob };

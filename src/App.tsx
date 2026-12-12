@@ -1,818 +1,217 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
-import {
-  checkout,
-  commitDetails,
-  createBranch,
-  deleteBranch,
-  fetchAll,
-  INTERNAL_ERROR,
-  launchPath,
-  logError,
-  openLogFolder,
-  openRepo,
-  pickRepoFolder,
-  pull,
-  push,
-  renameBranch,
-  stashApply,
-  stashDrop,
-  stashPush,
-  workingStatus,
-} from "./api";
-import { CommitGraph } from "./components/CommitGraph";
-import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
-import { DetailsPanel } from "./components/DetailsPanel";
-import { Dialog, type DialogSpec } from "./components/Dialog";
-import { DiffView } from "./components/DiffView";
-import { Sidebar } from "./components/Sidebar";
-import { StatusBar } from "./components/StatusBar";
-import { StagingPanel } from "./components/StagingPanel";
-import { Toolbar } from "./components/Toolbar";
+import { launchPath, repoRoot } from "./api";
+import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
-import { shortId } from "./lib/format";
-import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
-import { findCommits, stepMatch } from "./lib/search";
-import { changeCount, changeKinds } from "./lib/status";
-import type {
-  CheckoutTarget,
-  CommitDetails,
-  CommitRow,
-  DiffTarget,
-  PullMode,
-  RefInfo,
-  RepoSnapshot,
-  StashInfo,
-  WorkingStatus,
-} from "./types";
+import { recentRepos } from "./lib/recent";
+import { savedTabs, saveTabs } from "./lib/tabs";
+import { RepoTab, type TabInfo } from "./RepoTab";
+import type { TabTarget } from "./types";
 
-/** An error to show in the banner, with an optional follow-up such as "Force push…". */
-interface AppError {
-  message: string;
-  action?: { label: string; run: () => void };
+interface Tab {
+  id: number;
+  /** What the tab was opened for. */
+  initial: TabTarget | null;
+  info: TabInfo;
 }
 
-const PULL_MODE_KEY = "nachogit.pullMode";
+let nextTabId = 1;
 
-function savedPullMode(): PullMode {
-  try {
-    const saved = localStorage.getItem(PULL_MODE_KEY);
-    if (saved === "default" || saved === "ff-only" || saved === "merge" || saved === "rebase") return saved;
-  } catch {
-    // Storage blocked: use the default.
+function makeTab(initial: TabTarget | null): Tab {
+  const path = initial?.kind === "open" ? initial.path : null;
+  const label = path
+    ? (path.split(/[\\/]/).pop() ?? path)
+    : initial?.kind === "clone"
+      ? `Cloning ${initial.job.name}…`
+      : "New tab";
+  return { id: nextTabId++, initial, info: { path, label, busy: null } };
+}
+
+/** The tabs to start with: those open last time, plus the repository given on the command line. */
+function startingTabs(launch: string | null): { tabs: Tab[]; active: Tab } {
+  const saved = savedTabs();
+  const tabs = saved.paths.map((path) => makeTab({ kind: "open", path }));
+  let active = tabs[saved.active];
+  if (launch) {
+    active = tabs.find((t) => t.info.path === launch) ?? makeTab({ kind: "open", path: launch });
+    if (!tabs.includes(active)) tabs.push(active);
+  } else if (tabs.length === 0) {
+    const last = recentRepos()[0];
+    active = makeTab(last ? { kind: "open", path: last } : null);
+    tabs.push(active);
   }
-  return "default";
+  return { tabs, active: active ?? tabs[0] };
 }
 
-/** A rejected push that a force push could get past (git's ref status, or its usual hint). */
-function looksRejected(message: string): boolean {
-  return /\[rejected\]|non-fast-forward|fetch first|stale info/.test(message);
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+function modalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"]') !== null;
 }
 
-function checkoutTarget(ref: RefInfo): CheckoutTarget {
-  if (ref.kind === "local") return { kind: "local", name: ref.short };
-  if (ref.kind === "remote") return { kind: "remote", name: ref.short };
-  return { kind: "detached", target: ref.name };
-}
-
-const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 function App() {
-  const [repo, setRepo] = useState<RepoSnapshot | null>(null);
-  const [opening, setOpening] = useState<string | null>(null);
-  const [error, setErrorState] = useState<AppError | null>(null);
-  const setError = useCallback((e: unknown, action?: AppError["action"]) => {
-    if (e === null) return setErrorState(null);
-    const message = String(e);
-    // A bug in NachoGit rather than a git error: point at the log to report it with.
-    if (!action && message.startsWith(INTERNAL_ERROR))
-      action = {
-        label: "Open log folder",
-        run: () => void openLogFolder().catch((err) => logError(`Couldn't open the log folder: ${err}`)),
-      };
-    setErrorState({ message, action });
-  }, []);
-  const [busy, setBusy] = useState<string | null>(null);
-  // The running git operation, read live: callbacks kept from an earlier
-  // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
-  const operation = useRef<symbol | null>(null);
-  // When this session last fetched or pulled, for the status bar.
-  const [lastFetch, setLastFetch] = useState<number | null>(null);
-  const [query, setQuery] = useState("");
-  const [matchPos, setMatchPos] = useState(-1);
-  const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [menu, setMenu] = useState<MenuSpec | null>(null);
-  const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
-  const [recent, setRecent] = useState<string[]>(recentRepos);
+  const [tabs, setTabs] = useState<Tab[] | null>(null);
+  const [activeId, setActiveId] = useState(0);
+  // Read by callbacks that must see the tabs as they are now.
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
 
-  // Selected commit index (-1 for none), or the WIP row when `wipSelected`.
-  const [selected, setSelected] = useState(-1);
-  const [wipSelected, setWipSelected] = useState(false);
-  // Commit index to scroll to; -1 means the WIP row.
-  // `focus: false` scrolls without moving keyboard focus to the graph (commit search keeps it).
-  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(null);
-  const [status, setStatus] = useState<WorkingStatus | null>(null);
-  const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
-  const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
-  const [details, setDetails] = useState<CommitDetails | null>(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  const [detailsError, setDetailsError] = useState<string | null>(null);
-
-  const rowById = useMemo(() => {
-    const map = new Map<string, number>();
-    repo?.commits.forEach((c, i) => map.set(c.id, i));
-    return map;
-  }, [repo]);
-
-  // Read inside `load` without making it depend on the current repo and selection.
-  const repoRef = useRef(repo);
-  repoRef.current = repo;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
-
-  // Only the newest `load` may apply its result, so a slow open can't replace
-  // a repository chosen after it.
-  const loadSeq = useRef(0);
-  // The repository the user last chose to open. An operation that finishes
-  // after they've moved on mustn't reload or report on its old repository.
-  const activePath = useRef<string | null>(null);
-
-  // `quiet` reloads after an operation: no "Opening…" overlay, and the
-  // operation's own error, if any, stays up.
-  const load = useCallback(
-    async (path: string, keepSelection = false, quiet = false) => {
-      if (quiet && path !== activePath.current) return;
-      if (!quiet) activePath.current = path;
-      const seq = ++loadSeq.current;
-      if (!quiet) {
-        setOpening(path);
-        setError(null);
-      }
-      try {
-        const snap = await openRepo(path);
-        if (seq !== loadSeq.current) return;
-        const prev = repoRef.current;
-        const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
-        const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
-        const headRow = snap.headId ? snap.commits.findIndex((c) => c.id === snap.headId) : -1;
-        const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
-
-        const snapStatus = await workingStatus(snap.path).catch(() => null);
-        if (seq !== loadSeq.current) return;
-
-        if (prev?.path !== snap.path) {
-          setDraft(EMPTY_DRAFT);
-        } else if (prev.headId !== snap.headId) {
-          // An amend draft was made for the old HEAD and may hold its message.
-          setDraft((d) => (d.amend ? withoutAmend(d) : d));
-        }
-        // The backend resolves subfolders and symlinks to the repository root,
-        // which is the path operations will report under.
-        if (!quiet) activePath.current = snap.path;
-        setRecent(rememberRepo(snap.path));
-        setRepo(snap);
-        setStatus(snapStatus);
-        setSelected(next);
-        setWipSelected(false);
-        setDiffTarget(null);
-        if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
-      } catch (e) {
-        if (seq === loadSeq.current) {
-          setError(e);
-          // The open failed, so the repository on screen is still the active one.
-          if (!quiet) activePath.current = repoRef.current?.path ?? null;
-        }
-      } finally {
-        if (seq === loadSeq.current) setOpening(null);
-      }
-    },
-    [setError],
-  );
-
-  // On launch, open the repository given on the command line, or else the
-  // last one used. Runs once, even under StrictMode.
+  // Runs once, even under StrictMode.
   const launched = useRef(false);
   useEffect(() => {
     if (launched.current) return;
     launched.current = true;
     void launchPath()
+      // A subfolder of a saved tab's repository is that tab.
+      .then((path) => (path ? repoRoot(path).catch(() => path) : null))
       .catch(() => null)
       .then((path) => {
-        const target = path ?? recentRepos()[0];
-        if (target) void load(target);
+        const start = startingTabs(path);
+        setTabs(start.tabs);
+        setActiveId(start.active.id);
       });
-  }, [load]);
+  }, []);
 
-  // Another repository's details would show stale parents until the fetch lands.
-  const repoPath = repo?.path;
-  useEffect(() => setDetails(null), [repoPath]);
-
-  // Re-read working tree status. Cheap, so it runs after every staging
-  // action and whenever the window regains focus. If HEAD moved meanwhile
-  // (a commit or checkout made outside the app), reload everything so the
-  // branch, graph and amend target are current.
-  const refreshStatus = useCallback(async () => {
-    const path = repoRef.current?.path;
-    if (!path) return;
-    try {
-      const s = await workingStatus(path);
-      const current = repoRef.current;
-      if (current?.path !== path) return;
-      if (s.headId !== current.headId || s.headBranch !== current.headBranch) {
-        await load(path, true);
-      } else {
-        setStatus(s);
-      }
-    } catch (e) {
-      setError(e);
-    }
-  }, [load, setError]);
-
+  // Remember the open repositories for next time.
   useEffect(() => {
-    const onFocus = () => void refreshStatus();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refreshStatus]);
+    if (!tabs) return;
+    const open = tabs.filter((t) => t.info.path !== null);
+    saveTabs({
+      paths: open.map((t) => t.info.path as string),
+      active: Math.max(
+        0,
+        open.findIndex((t) => t.id === activeId),
+      ),
+    });
+  }, [tabs, activeId]);
 
-  const dirty = changeCount(status) > 0;
-  // Once everything is committed or discarded, the WIP row goes away.
-  useEffect(() => {
-    if (!dirty && wipSelected) {
-      setWipSelected(false);
-      setDiffTarget((t) => (t?.kind === "working" ? null : t));
-    }
-  }, [dirty, wipSelected]);
+  /** Adds a tab for `target` after `afterId` and shows it. */
+  const addTab = useCallback((target: TabTarget | null, afterId?: number) => {
+    const tab = makeTab(target);
+    setTabs((ts) => {
+      if (!ts) return ts;
+      const at = ts.findIndex((t) => t.id === afterId);
+      return at < 0 ? [...ts, tab] : [...ts.slice(0, at + 1), tab, ...ts.slice(at + 1)];
+    });
+    setActiveId(tab.id);
+  }, []);
 
-  // Fetch details for the selected commit, ignoring responses that arrive
-  // after the selection has moved on.
-  const selectedId = repo && !wipSelected && selected >= 0 ? repo.commits[selected]?.id : undefined;
-  useEffect(() => {
-    if (!repo || !selectedId) {
-      setDetails(null);
-      setDetailsLoading(false);
-      setDetailsError(null);
-      return;
-    }
-    let current = true;
-    setDetailsLoading(true);
-    setDetailsError(null);
-    const timer = setTimeout(() => {
-      commitDetails(repo.path, selectedId)
-        .then((d) => current && setDetails(d))
-        .catch((e) => current && setDetailsError(String(e)))
-        .finally(() => current && setDetailsLoading(false));
-    }, 60); // Holding an arrow key shouldn't fire a request per row.
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [repo, selectedId]);
-
-  const jumpTo = useCallback(
-    (commitId: string, focus = true) => {
-      const row = rowById.get(commitId);
-      if (row === undefined) return;
-      setSelected(row);
-      setWipSelected(false);
-      setDiffTarget(null);
-      setScrollRequest({ index: row, nonce: Date.now(), focus });
-    },
-    [rowById],
-  );
-
-  // Commit search: matches a message or author, or the start of an id.
-  const matches = useMemo(() => (repo ? findCommits(repo.commits, query) : []), [repo, query]);
-
-  function searchFor(q: string) {
-    setQuery(q);
-    setMatchPos(-1);
-  }
-
-  function stepToMatch(direction: 1 | -1) {
-    const next = stepMatch(matchPos, direction, matches.length);
-    if (!repo || next < 0) return;
-    setMatchPos(next);
-    jumpTo(repo.commits[matches[next]].id, false);
-  }
-
-  useEffect(() => searchFor(""), [repoPath]);
-
-  const offset = dirty ? 1 : 0;
-  const displaySelected = wipSelected ? 0 : selected >= 0 ? selected + offset : -1;
-
-  function selectDisplayRow(row: number) {
-    const toWip = offset === 1 && row === 0;
-    const commitIndex = row - offset;
-    if (toWip === wipSelected && (toWip || commitIndex === selected)) return;
-    setWipSelected(toWip);
-    if (!toWip) setSelected(commitIndex);
-    setDiffTarget(null);
-  }
-
-  async function chooseRepo() {
-    const path = await pickRepoFolder();
-    if (path) await load(path);
-  }
-
-  // ---------- Branches, fetch, pull and push ----------
-
-  /**
-   * Runs a git operation with a busy label, then reloads the repository,
-   * even after a failure: a failed pull can still leave new commits or
-   * conflicts behind. `followUp` can offer a next step for the error.
-   */
-  async function runGit(
-    label: string,
-    op: (path: string) => Promise<void>,
-    opts: {
-      selectHead?: boolean;
-      followUp?: (message: string) => AppError["action"];
-      onSuccess?: () => void;
-    } = {},
-  ) {
-    const path = repo?.path;
-    if (!path || operation.current) return;
-    const token = Symbol(label);
-    operation.current = token;
-    setBusy(label);
-    setError(null);
-    try {
-      await op(path);
-      opts.onSuccess?.();
-    } catch (e) {
-      if (path === activePath.current) setError(e, opts.followUp?.(String(e)));
-    } finally {
-      // Stay busy through the reload, so nothing acts on the old state.
-      try {
-        await load(path, !opts.selectHead, true);
-      } finally {
-        if (operation.current === token) {
-          operation.current = null;
-          setBusy(null);
+  const route = useCallback(
+    (fromId: number, target: TabTarget, empty: boolean): boolean => {
+      const list = tabsRef.current ?? [];
+      if (target.kind === "open") {
+        // One tab per repository: switch to the one that has it.
+        const existing = list.find((t) => t.info.path === target.path);
+        if (existing) {
+          setActiveId(existing.id);
+          return false;
         }
       }
-    }
-  }
+      if (empty) return true;
+      addTab(target, fromId);
+      return false;
+    },
+    [addTab],
+  );
 
-  /**
-   * Runs a dialog's git change under the same lock as runGit, held through
-   * its reload. Returns the dialog's error, or a note that another operation
-   * is still running.
-   */
-  async function withLock(label: string, change: () => Promise<string | void>): Promise<string | void> {
-    if (operation.current) return BUSY_MESSAGE;
-    const token = Symbol(label);
-    operation.current = token;
-    setBusy(label);
-    try {
-      return await change();
-    } finally {
-      if (operation.current === token) {
-        operation.current = null;
-        setBusy(null);
+  const updateInfo = useCallback((id: number, info: TabInfo) => {
+    setTabs((ts) => {
+      const at = ts?.findIndex((t) => t.id === id) ?? -1;
+      if (!ts || at < 0) return ts;
+      const old = ts[at].info;
+      if (old.path === info.path && old.label === info.label && old.busy === info.busy) return ts;
+      const next = [...ts];
+      next[at] = { ...ts[at], info };
+      return next;
+    });
+  }, []);
+
+  const closeTab = useCallback((id: number) => {
+    const list = tabsRef.current;
+    const at = list?.findIndex((t) => t.id === id) ?? -1;
+    if (!list || at < 0 || list[at].info.busy) return;
+    // Closing the last tab leaves an empty one.
+    const fresh = makeTab(null);
+    // From the latest tabs, not `list`, which may predate a tab's last report.
+    setTabs((ts) => {
+      const rest = ts?.filter((t) => t.id !== id) ?? [];
+      return rest.length > 0 ? rest : [fresh];
+    });
+    if (activeRef.current === id) {
+      const rest = list.filter((t) => t.id !== id);
+      setActiveId((rest[at] ?? rest[at - 1] ?? fresh).id);
+    }
+  }, []);
+
+  // The macOS menu's New Tab and Close Tab, whose shortcuts the menu takes.
+  useEffect(() => {
+    const stop = listen<string>("menu", (e) => {
+      if (!tabsRef.current || modalOpen()) return;
+      if (e.payload === "new-tab") addTab(null);
+      else if (e.payload === "close-tab") closeTab(activeRef.current);
+    });
+    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
+  }, [addTab, closeTab]);
+
+  // Keyboard: new, close and switch tabs. Not while a dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const list = tabsRef.current;
+      if (!list || modalOpen()) return;
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      const at = list.findIndex((t) => t.id === activeRef.current);
+      let next: Tab | undefined;
+      if (e.ctrlKey && e.key === "Tab") {
+        next = list[(at + (e.shiftKey ? list.length - 1 : 1)) % list.length];
+      } else if (mod && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+        // As in browsers, 9 is the last tab.
+        next = e.key === "9" ? list[list.length - 1] : list[Number(e.key) - 1];
+      } else if (IS_MAC && mod && /^[tw]$/i.test(e.key)) {
+        // The menu has these.
+        return;
+      } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        addTab(null);
+        return;
+      } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        closeTab(activeRef.current);
+        return;
+      } else {
+        return;
       }
-    }
-  }
-
-  /** Closes `spec` only if it's still the open dialog, so a dialog can open the next one. */
-  const closeDialog = (spec: DialogSpec) => setDialog((d) => (d === spec ? null : d));
-
-  function openDialog(spec: DialogSpec) {
-    setMenu(null);
-    setDialog(spec);
-  }
-
-  function checkoutRef(ref: RefInfo) {
-    const headBranch = status?.headBranch ?? repo?.headBranch;
-    if (ref.kind === "local" && ref.short === headBranch) return;
-    void runGit(`Checking out ${ref.short}…`, (path) => checkout(path, checkoutTarget(ref)), { selectHead: true });
-  }
-
-  function checkoutCommit(c: CommitRow) {
-    void runGit(`Checking out ${shortId(c.id)}…`, (path) => checkout(path, { kind: "detached", target: c.id }), {
-      selectHead: true,
-    });
-  }
-
-  /** Asks for a name and creates a branch at `start`: the selected commit by default, else HEAD. */
-  function newBranch(start?: { id: string; label: string }) {
-    if (!repo) return;
-    const at =
-      start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected]
-        ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
-        : repo.headId
-          ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
-          : null);
-    if (!at) return;
-    const path = repo.path;
-    openDialog({
-      title: "Create branch",
-      message: (
-        <>
-          Starting at <code>{at.label}</code>
-        </>
-      ),
-      input: { value: "", placeholder: "Branch name" },
-      checkbox: { label: "Check out the new branch", checked: true },
-      confirmLabel: "Create",
-      onConfirm: (name, checked) =>
-        withLock("Creating branch…", async () => {
-          try {
-            await createBranch(path, name, at.id, checked);
-          } catch (e) {
-            return String(e);
-          }
-          await load(path, !checked, true);
-        }),
-    });
-  }
-
-  function renameRef(ref: RefInfo) {
-    if (!repo) return;
-    const path = repo.path;
-    openDialog({
-      title: `Rename ${ref.short}`,
-      input: { value: ref.short },
-      confirmLabel: "Rename",
-      onConfirm: async (name) => {
-        if (name === ref.short) return;
-        return withLock("Renaming branch…", async () => {
-          try {
-            await renameBranch(path, ref.short, name);
-          } catch (e) {
-            return String(e);
-          }
-          await load(path, true, true);
-        });
-      },
-    });
-  }
-
-  function deleteRef(ref: RefInfo) {
-    if (!repo) return;
-    const path = repo.path;
-    const spec: DialogSpec = {
-      title: `Delete ${ref.short}?`,
-      message: "Deletes the local branch only. Branches on remotes stay as they are.",
-      confirmLabel: "Delete",
-      danger: true,
-      onConfirm: () =>
-        withLock("Deleting branch…", async () => {
-          try {
-            await deleteBranch(path, ref.short, false);
-          } catch (e) {
-            // Usually unmerged commits. Show git's reason and offer to force it.
-            openDialog({
-              title: `${ref.short} wasn't deleted`,
-              message: <pre className="git-output">{String(e)}</pre>,
-              confirmLabel: "Delete anyway",
-              danger: true,
-              onConfirm: () =>
-                withLock("Deleting branch…", async () => {
-                  try {
-                    await deleteBranch(path, ref.short, true);
-                  } catch (e2) {
-                    return String(e2);
-                  }
-                  await load(path, true, true);
-                }),
-            });
-            return;
-          }
-          await load(path, true, true);
-        }),
+      e.preventDefault();
+      if (next) setActiveId(next.id);
     };
-    openDialog(spec);
-  }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [addTab, closeTab]);
 
-  function doFetch() {
-    void runGit("Fetching…", fetchAll, { onSuccess: () => setLastFetch(Date.now()) });
-  }
-
-  function doPull(mode: PullMode) {
-    void runGit("Pulling…", (path) => pull(path, mode), { onSuccess: () => setLastFetch(Date.now()) });
-  }
-
-  function changePullMode(mode: PullMode) {
-    setPullMode(mode);
-    try {
-      localStorage.setItem(PULL_MODE_KEY, mode);
-    } catch {
-      // Not remembered; fine.
-    }
-  }
-
-  function doPush() {
-    void runGit("Pushing…", (path) => push(path, false, null), {
-      followUp: (message) => (looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined),
-    });
-  }
-
-  function confirmForcePush() {
-    const branch = status?.headBranch ?? repo?.headBranch;
-    if (!branch) return;
-    openDialog({
-      title: `Force push ${branch}?`,
-      message: (
-        <>
-          Replaces the branch that <code>{branch}</code> pushes to with your local one, dropping commits there that
-          aren't in yours. It uses <code>--force-with-lease</code>, so it still refuses if the remote has commits you
-          haven't fetched.
-        </>
-      ),
-      confirmLabel: "Force push",
-      danger: true,
-      onConfirm: () => {
-        if (operation.current) return BUSY_MESSAGE;
-        // Pushes only if this is still the checked-out branch.
-        void runGit("Force pushing…", (path) => push(path, true, branch));
-      },
-    });
-  }
-
-  // ---------- Stashes ----------
-
-  function stashChanges() {
-    if (!repo) return;
-    const path = repo.path;
-    openDialog({
-      title: "Stash changes",
-      message: "Saves your staged and unstaged changes, then resets the working tree to the last commit.",
-      input: { value: "", placeholder: "Message (optional)", optional: true },
-      checkbox: { label: "Include untracked files", checked: true },
-      confirmLabel: "Stash",
-      onConfirm: (message, untracked) =>
-        withLock("Stashing…", async () => {
-          try {
-            await stashPush(path, message, untracked);
-          } catch (e) {
-            // Git may have changed something before it failed.
-            await load(path, true, true);
-            return String(e);
-          }
-          await load(path, true, true);
-        }),
-    });
-  }
-
-  function applyStash(stash: StashInfo, pop: boolean) {
-    void runGit(pop ? "Popping stash…" : "Applying stash…", (path) => stashApply(path, stash.name, stash.id, pop));
-  }
-
-  function dropStash(stash: StashInfo) {
-    if (!repo) return;
-    const path = repo.path;
-    openDialog({
-      title: `Drop ${stash.name}?`,
-      message: (
-        <>
-          Deletes the stash <q>{stash.message}</q> and the changes in it. This can't be undone.
-        </>
-      ),
-      confirmLabel: "Drop",
-      danger: true,
-      onConfirm: () =>
-        withLock("Dropping stash…", async () => {
-          try {
-            await stashDrop(path, stash.name, stash.id);
-          } catch (e) {
-            return String(e);
-          }
-          await load(path, true, true);
-        }),
-    });
-  }
-
-  function stashMenu(e: React.MouseEvent, stash: StashInfo) {
-    e.preventDefault();
-    const idle = busy === null;
-    setMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        { label: "Apply", disabled: !idle, onSelect: () => applyStash(stash, false) },
-        { label: "Pop (apply, then drop)", disabled: !idle, onSelect: () => applyStash(stash, true) },
-        "separator",
-        { label: "Drop…", danger: true, disabled: !idle, onSelect: () => dropStash(stash) },
-      ],
-    });
-  }
-
-  function refMenu(e: React.MouseEvent, ref: RefInfo) {
-    e.preventDefault();
-    const headBranch = status?.headBranch ?? repo?.headBranch;
-    const isHead = ref.kind === "local" && ref.short === headBranch;
-    const items: MenuItem[] = [
-      {
-        label:
-          ref.kind === "remote"
-            ? `Check out ${ref.short.slice(ref.short.indexOf("/") + 1)}`
-            : ref.kind === "tag"
-              ? "Check out (detached HEAD)"
-              : "Check out",
-        disabled: isHead,
-        onSelect: () => checkoutRef(ref),
-      },
-      { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
-    ];
-    if (ref.kind === "local") {
-      items.push({ label: "Rename…", onSelect: () => renameRef(ref) }, "separator", {
-        label: "Delete…",
-        danger: true,
-        disabled: isHead,
-        title: isHead ? "Check out another branch first" : undefined,
-        onSelect: () => deleteRef(ref),
-      });
-    }
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  }
-
-  function commitMenu(e: React.MouseEvent, index: number) {
-    e.preventDefault();
-    const c = repo?.commits[index];
-    if (!repo || !c) return;
-    const headBranch = status?.headBranch ?? repo.headBranch;
-    const here = repo.refs.filter((r) => r.target === c.id && r.kind !== "tag");
-    const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
-    // A remote branch with a local branch of the same name here would just
-    // switch to that local branch, so list it once.
-    const refs = here.filter((r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)));
-    const items: MenuItem[] = [
-      { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
-      ...refs
-        .filter((r) => !(r.kind === "local" && r.short === headBranch))
-        .map((r) => ({ label: `Check out ${r.short}`, onSelect: () => checkoutRef(r) })),
-      {
-        label: "Check out this commit (detached HEAD)",
-        disabled: c.id === repo.headId && !headBranch,
-        onSelect: () => checkoutCommit(c),
-      },
-    ];
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  }
-
+  if (!tabs) return null;
   return (
-    <div className={`shell${repo ? "" : " no-repo"}`}>
-      <Toolbar
-        repo={repo}
-        status={status}
-        busy={busy}
-        opening={opening !== null}
-        pullMode={pullMode}
-        recent={recent}
-        search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
-        onOpen={chooseRepo}
-        onOpenPath={(p) => void load(p)}
-        onCheckoutBranch={(name) => {
-          const ref = repo?.refs.find((r) => r.kind === "local" && r.short === name);
-          if (ref) checkoutRef(ref);
-        }}
-        onRefresh={() => repo && void load(repo.path, true)}
-        onPull={doPull}
-        onPullModeChange={changePullMode}
-        onFetch={doFetch}
-        onPush={doPush}
-        onBranch={() => newBranch()}
-        onStash={stashChanges}
-        onApplyStash={applyStash}
-        onMenu={setMenu}
+    <div className="app">
+      <TabBar
+        tabs={tabs.map((t) => ({ id: t.id, ...t.info }))}
+        activeId={activeId}
+        onSelect={setActiveId}
+        onClose={closeTab}
+        onNew={() => addTab(null)}
       />
-
-      {error && (
-        <div className="error-banner" role="alert">
-          <pre className="git-output">{error.message}</pre>
-          <div className="banner-actions">
-            {error.action && (
-              <button
-                className="link"
-                disabled={busy !== null}
-                onClick={() => {
-                  const run = error.action?.run;
-                  setError(null);
-                  run?.();
-                }}
-              >
-                {error.action.label}
-              </button>
-            )}
-            <button className="link" onClick={() => setError(null)}>
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
-      {/* Shares the banner row, so it hides while an error is up. It stays
-          mounted so a download in progress or a "Later" isn't lost. */}
-      <UpdateBanner hidden={error !== null} />
-
-      {repo ? (
-        <>
-          <Sidebar
-            repo={repo}
-            headBranch={status?.headBranch ?? repo.headBranch}
-            ahead={status?.ahead ?? 0}
-            onJump={jumpTo}
-            onCheckout={checkoutRef}
-            onRefMenu={refMenu}
-            onStashMenu={stashMenu}
-          />
-          <main className="graph">
-            {diffTarget ? (
-              <DiffView
-                repoPath={repo.path}
-                target={diffTarget}
-                onClose={() => setDiffTarget(null)}
-                onChanged={refreshStatus}
-                gitBusy={busy !== null}
-                withLock={withLock}
-                onConfirm={openDialog}
-              />
-            ) : repo.commits.length === 0 && !dirty ? (
-              <p className="empty muted">This repository has no commits yet.</p>
-            ) : (
-              <CommitGraph
-                repo={repo}
-                wip={dirty && status ? changeKinds(status) : null}
-                selected={displaySelected}
-                onSelect={selectDisplayRow}
-                scrollRequest={scrollRequest && { ...scrollRequest, index: scrollRequest.index + offset }}
-                onCheckoutRef={checkoutRef}
-                onRefMenu={refMenu}
-                onCommitMenu={commitMenu}
-              />
-            )}
-          </main>
-          {wipSelected && status ? (
-            <StagingPanel
-              repoPath={repo.path}
-              headId={repo.headId}
-              headBranch={repo.headBranch}
-              status={status}
-              openFile={diffTarget}
-              onOpenFile={setDiffTarget}
-              onChanged={refreshStatus}
-              onCommitted={() => load(repo.path)}
-              gitBusy={busy !== null}
-              withLock={withLock}
-              onConfirm={openDialog}
-              onDiscarded={(files) =>
-                setDiffTarget((t) => (t?.kind === "working" && files.includes(t.file) ? null : t))
-              }
-              draft={draft}
-              onDraftChange={setDraft}
-            />
-          ) : (
-            <DetailsPanel
-              details={details}
-              loading={detailsLoading}
-              error={detailsError}
-              onJump={jumpTo}
-              openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
-              onOpenFile={(f) =>
-                selectedId && setDiffTarget({ kind: "commit", id: selectedId, file: f.path, oldFile: f.oldPath })
-              }
-            />
-          )}
-          <StatusBar repo={repo} status={status} lastFetch={lastFetch} />
-        </>
-      ) : (
-        <main className="welcome">
-          <h1>
-            Nacho <span className="brand">average</span> Git client.
-          </h1>
-          <button className="primary" onClick={chooseRepo} disabled={opening !== null}>
-            Open a repository
-          </button>
-          {recent.length > 0 && (
-            <div className="recent">
-              <h2>Recent</h2>
-              <ul>
-                {recent.map((p) => (
-                  <li key={p}>
-                    <button className="recent-open" onClick={() => load(p)} disabled={opening !== null}>
-                      <span className="recent-name">{p.split(/[\\/]/).pop()}</span>
-                      <span className="muted">{p}</span>
-                    </button>
-                    <button className="link" onClick={() => setRecent(forgetRepo(p))} title="Remove from list">
-                      ✕
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </main>
-      )}
-
-      {dialog && <Dialog key={dialog.title} spec={dialog} onClose={() => closeDialog(dialog)} />}
-      {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
-
-      {opening && (
-        <div className="loading-overlay">
-          <div className="loading-card">Opening {opening.split(/[\\/]/).pop()}…</div>
-        </div>
-      )}
+      {/* Once for the whole window. It stays mounted so a download in
+          progress or a "Later" isn't lost. */}
+      <UpdateBanner />
+      {tabs.map((t) => (
+        <RepoTab
+          key={t.id}
+          initial={t.initial}
+          active={t.id === activeId}
+          route={(target, empty) => route(t.id, target, empty)}
+          onInfo={(info) => updateInfo(t.id, info)}
+        />
+      ))}
     </div>
   );
 }

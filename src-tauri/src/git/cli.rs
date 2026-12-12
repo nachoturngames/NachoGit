@@ -83,7 +83,16 @@ pub fn run(
     stdin: Option<&[u8]>,
     ok_codes: &[i32],
 ) -> Result<Vec<u8>> {
-    run_with(dir, access, args, stdin, ok_codes, None, false)
+    run_with(
+        dir,
+        access,
+        args,
+        Opts {
+            stdin,
+            ok_codes,
+            ..Opts::default()
+        },
+    )
 }
 
 /// Runs a read-only git command that must succeed.
@@ -122,7 +131,15 @@ pub fn path_batches<'a>(paths: &'a [&'a str]) -> Vec<&'a [&'a str]> {
 /// Runs a git command that changes the repository, with its messages in
 /// English whatever the user's language, for output that is parsed.
 pub fn write_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    run_with(dir, Access::Write, args, None, &[], None, true)
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            untranslated: true,
+            ..Opts::default()
+        },
+    )
 }
 
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
@@ -137,23 +154,86 @@ pub fn network_with_timeout(
     args: &[&str],
     idle: Duration,
 ) -> Result<Vec<u8>> {
-    // Progress output is what shows a slow transfer is still moving.
-    let mut args = args.to_vec();
-    if matches!(args.first(), Some(&("fetch" | "pull" | "push"))) {
-        args.insert(1, "--progress");
-    }
-    run_with(dir, access, &args, None, &[], Some(idle), false)
+    run_with(
+        dir,
+        access,
+        &with_progress(args),
+        Opts {
+            idle: Some(idle),
+            ..Opts::default()
+        },
+    )
 }
 
-fn run_with(
+/// Progress output is what shows a slow transfer is still moving.
+fn with_progress<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut args = args.to_vec();
+    if matches!(args.first(), Some(&("fetch" | "pull" | "push" | "clone"))) {
+        args.insert(1, "--progress");
+    }
+    args
+}
+
+/// Runs a git command that talks to a remote, like [`network`], calling
+/// `watch` about every 50 ms with the end of what git has written to stderr
+/// (its progress) if that grew since, or else with nothing. When `watch`
+/// returns false, git is stopped and the result is a [`Cancelled`] error.
+pub fn network_watched(
     dir: &Path,
     access: Access,
     args: &[&str],
-    stdin: Option<&[u8]>,
-    ok_codes: &[i32],
-    idle: Option<Duration>,
-    untranslated: bool,
+    watch: Watch<'_>,
 ) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        access,
+        &with_progress(args),
+        Opts {
+            idle: Some(NETWORK_IDLE_TIMEOUT),
+            watch: Some(watch),
+            ..Opts::default()
+        },
+    )
+}
+
+/// The error from a command its watcher stopped.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Sees the end of a command's stderr as it runs; see [`network_watched`].
+pub type Watch<'a> = &'a mut dyn FnMut(&[u8]) -> bool;
+
+/// How [`run_with`] runs a command.
+#[derive(Default)]
+struct Opts<'a> {
+    /// Fed to git's stdin.
+    stdin: Option<&'a [u8]>,
+    /// Exit codes besides 0 that count as success.
+    ok_codes: &'a [i32],
+    /// Stops git once it has been quiet this long.
+    idle: Option<Duration>,
+    /// Runs git in the C locale, for output that is parsed.
+    untranslated: bool,
+    /// Needs `idle`.
+    watch: Option<Watch<'a>>,
+}
+
+fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
+    let Opts {
+        stdin,
+        ok_codes,
+        idle,
+        untranslated,
+        watch,
+    } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
@@ -195,13 +275,17 @@ fn run_with(
     let stdout = drain(child.stdout.take(), &last_output, started);
     let stderr = drain(child.stderr.take(), &last_output, started);
 
-    let timed_out = match idle {
+    let ended = match idle {
         None => {
             child.wait().context("git didn't finish")?;
-            false
+            Ended::Exited
         }
-        Some(idle) => wait_or_stop(&mut child, idle, &last_output, started)?,
+        Some(idle) => {
+            let watched = watch.zip(stderr.as_ref().map(|r| Arc::clone(&r.out)));
+            wait_or_stop(&mut child, idle, &last_output, started, watched)?
+        }
     };
+    let timed_out = ended == Ended::Quiet;
     let status = child.wait().context("git didn't finish")?;
     let deadline = Instant::now() + PIPE_GRACE;
     let stdout = finish(stdout, deadline)?;
@@ -211,6 +295,10 @@ fn run_with(
     let logged = loggable(args);
     let code = status.code().unwrap_or(-1);
     let elapsed = started.elapsed();
+    if ended == Ended::Stopped {
+        log::info!("git {logged} was cancelled after {elapsed:.1?}");
+        return Err(Cancelled.into());
+    }
     if timed_out {
         let quiet = idle.unwrap_or_default().as_secs();
         log::warn!("git {logged} stopped after {quiet}s without output");
@@ -332,22 +420,53 @@ fn loggable(args: &[&str]) -> String {
     format!("{args:?}")
 }
 
+/// How a command that may be stopped ended.
+#[derive(PartialEq, Eq)]
+enum Ended {
+    Exited,
+    /// Stopped for going quiet too long.
+    Quiet,
+    /// Stopped because its watcher asked.
+    Stopped,
+}
+
+/// How much of the end of stderr a watcher is shown.
+const WATCHED_TAIL: usize = 4096;
+
 /// Waits for `child`, stopping it and everything it started once it has been
-/// quiet for `idle`. Returns whether it had to be stopped.
+/// quiet for `idle`, or once `watched`'s watcher, shown the end of stderr as
+/// it grows, returns false.
 fn wait_or_stop(
     child: &mut Child,
     idle: Duration,
     last_output: &AtomicU64,
     started: Instant,
-) -> Result<bool> {
+    mut watched: Option<(Watch<'_>, Arc<Mutex<Vec<u8>>>)>,
+) -> Result<Ended> {
+    let mut seen = usize::MAX;
     loop {
         if child.try_wait().context("git didn't finish")?.is_some() {
-            return Ok(false);
+            return Ok(Ended::Exited);
+        }
+        if let Some((watch, stderr)) = watched.as_mut() {
+            let tail = {
+                let out = lock(stderr);
+                (out.len() != seen).then(|| {
+                    seen = out.len();
+                    out[out.len().saturating_sub(WATCHED_TAIL)..].to_vec()
+                })
+            };
+            // Asked even when nothing new was written, so cancelling works
+            // while git is quiet.
+            if !watch(tail.as_deref().unwrap_or_default()) {
+                stop_tree(child);
+                return Ok(Ended::Stopped);
+            }
         }
         let quiet_since = Duration::from_millis(last_output.load(Ordering::Relaxed));
         if started.elapsed().saturating_sub(quiet_since) >= idle {
             stop_tree(child);
-            return Ok(true);
+            return Ok(Ended::Quiet);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -415,6 +534,7 @@ fn clean_progress(stderr: &str) -> String {
         "Checking connectivity",
         "Updating files:",
         "Checking objects:",
+        "Cloning into ",
     ];
     stderr
         .lines()

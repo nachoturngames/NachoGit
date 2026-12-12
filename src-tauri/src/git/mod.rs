@@ -2,6 +2,7 @@
 
 pub mod branch;
 pub mod cli;
+pub mod clone;
 pub mod diff;
 pub mod graph;
 pub mod index;

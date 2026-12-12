@@ -26,6 +26,7 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     recent: [],
     onOpen: vi.fn(),
     onOpenPath: vi.fn(),
+    onClone: vi.fn(),
     onRefresh: vi.fn(),
     onCheckoutBranch: vi.fn(),
     onPull: vi.fn(),
@@ -78,6 +79,7 @@ describe("Toolbar commit search", () => {
         search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
+        onClone={vi.fn()}
         onRefresh={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onPull={vi.fn()}
@@ -177,6 +179,7 @@ describe("Toolbar stash", () => {
         search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
+        onClone={vi.fn()}
         onRefresh={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onPull={vi.fn()}
