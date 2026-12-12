@@ -131,7 +131,7 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
 
 /// This worktree's own git directory, where git keeps a stopped merge or
 /// rebase (a linked worktree has one of its own).
-fn git_dir(dir: &Path) -> Result<PathBuf> {
+pub(super) fn git_dir(dir: &Path) -> Result<PathBuf> {
     let out = cli::read(dir, &["rev-parse", "--absolute-git-dir"])?;
     let path = String::from_utf8_lossy(&out)
         .trim_end_matches(['\r', '\n'])

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MergeOutcome, RefInfo, RepoSnapshot, WorkingStatus } from "./types";
+import type { Integration, MergeOutcome, RefInfo, RepoSnapshot, WorkingStatus } from "./types";
 
 const refs: RefInfo[] = [
   { name: "refs/heads/main", short: "main", kind: "local", target: "c2" },
@@ -36,11 +36,12 @@ const merging: WorkingStatus = {
 };
 
 const workingStatus = vi.fn<(path: string) => Promise<WorkingStatus>>(() => Promise.resolve(clean));
-const mergeBranch = vi.fn<(...args: unknown[]) => Promise<MergeOutcome>>(() => Promise.resolve({ kind: "merged" }));
-const rebaseBranch = vi.fn<(...args: unknown[]) => Promise<MergeOutcome>>(() => Promise.resolve({ kind: "rebased" }));
-const resolveOperation = vi.fn<(...args: unknown[]) => Promise<MergeOutcome>>(() =>
-  Promise.resolve({ kind: "merged" }),
-);
+/** What a merge, rebase or step of one returns, with nothing to undo. */
+const done = (kind: Exclude<MergeOutcome["kind"], "conflicts">): Integration => ({ outcome: { kind }, step: null });
+const mergeBranch = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Promise.resolve(done("merged")));
+const rebaseBranch = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Promise.resolve(done("rebased")));
+const resolveOperation = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Promise.resolve(done("merged")));
+const undoStep = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 vi.mock("./api", () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
@@ -48,6 +49,9 @@ vi.mock("./api", () => ({
   mergeBranch,
   rebaseBranch,
   resolveOperation,
+  undoStep,
+  STALE_UNDO: "The repository has changed since",
+  UNDO_LOCAL_CHANGES: "Uncommitted changes are in the way",
   commitDetails: () => new Promise(() => {}),
   logError: vi.fn(),
 }));
@@ -107,6 +111,28 @@ describe("dragging a branch onto another", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("makes the merge undoable", async () => {
+    const user = userEvent.setup();
+    const step = {
+      kind: "moveHead" as const,
+      operation: "merge",
+      branch: "main",
+      before: "c2",
+      after: "c3",
+      switchedFrom: null,
+    };
+    mergeBranch.mockResolvedValueOnce({ outcome: { kind: "merged" }, step });
+    const { item } = await openTab();
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toBeDisabled();
+    drag(item("feature"), item("main"));
+    await user.click(await screen.findByRole("menuitem", { name: "Merge feature into main" }));
+    await waitFor(() => expect(undo).toBeEnabled());
+    expect(undo).toHaveAttribute("title", expect.stringContaining("Undo merge into main"));
+    await user.click(undo);
+    expect(undoStep).toHaveBeenCalledWith("/repo", step, false);
+  });
+
   it("rebases from the drop menu", async () => {
     const user = userEvent.setup();
     const { item } = await openTab();
@@ -149,7 +175,7 @@ describe("dragging a branch onto another", () => {
 
   it("says so when there was nothing to merge", async () => {
     const user = userEvent.setup();
-    mergeBranch.mockResolvedValueOnce({ kind: "up-to-date" });
+    mergeBranch.mockResolvedValueOnce(done("up-to-date"));
     const { item } = await openTab();
     drag(item("feature"), item("main"));
     await user.click(await screen.findByRole("menuitem", { name: "Merge feature into main" }));
