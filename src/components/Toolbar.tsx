@@ -1,5 +1,6 @@
 import { changeCount } from "../lib/status";
-import type { PullMode, RepoSnapshot, StashInfo, WorkingStatus } from "../types";
+import { historyTitle } from "../lib/undo";
+import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
 
@@ -29,6 +30,11 @@ interface Props {
   pullMode: PullMode;
   recent: string[];
   search: CommitSearch;
+  /** The steps Undo and Redo would take back or make again, if any. */
+  nextUndo: UndoStep | null;
+  nextRedo: UndoStep | null;
+  onUndo: () => void;
+  onRedo: () => void;
   onOpen: () => void;
   onOpenPath: (path: string) => void;
   onClone: () => void;
@@ -175,11 +181,21 @@ export function Toolbar(props: Props) {
       )}
 
       <nav className="actions" aria-label="Repository actions">
-        <button className="tool" disabled title="Coming soon">
+        <button
+          className="tool"
+          onClick={props.onUndo}
+          disabled={!idle || !props.nextUndo}
+          title={historyTitle("undo", props.nextUndo)}
+        >
           <Icon name="undo" />
           <span>Undo</span>
         </button>
-        <button className="tool" disabled title="Coming soon">
+        <button
+          className="tool"
+          onClick={props.onRedo}
+          disabled={!idle || !props.nextRedo}
+          title={historyTitle("redo", props.nextRedo)}
+        >
           <Icon name="redo" />
           <span>Redo</span>
         </button>

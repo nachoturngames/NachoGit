@@ -10,6 +10,7 @@ use git::diff::{DiffSource, FileDiff, HunkPick};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
+use git::undo::Step;
 
 /// Runs blocking git work off the async runtime and turns errors into
 /// messages the frontend can show. A panic in the work becomes an error too,
@@ -143,8 +144,8 @@ async fn commit(
     message: String,
     amend: bool,
     expected_head: Option<String>,
-) -> Result<(), String> {
-    blocking(move || git::index::commit(&path, &message, amend, expected_head.as_deref())).await
+) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::commit(&path, &message, amend, expected_head.as_deref())).await
 }
 
 #[tauri::command]
@@ -153,23 +154,36 @@ async fn create_branch(
     name: String,
     start: Option<String>,
     checkout: bool,
-) -> Result<(), String> {
-    blocking(move || git::branch::create(&path, &name, start.as_deref(), checkout)).await
+) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::create_branch(&path, &name, start.as_deref(), checkout)).await
 }
 
 #[tauri::command]
-async fn rename_branch(path: PathBuf, old: String, new: String) -> Result<(), String> {
-    blocking(move || git::branch::rename(&path, &old, &new)).await
+async fn rename_branch(path: PathBuf, old: String, new: String) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::rename_branch(&path, &old, &new)).await
 }
 
 #[tauri::command]
-async fn delete_branch(path: PathBuf, name: String, force: bool) -> Result<(), String> {
-    blocking(move || git::branch::delete(&path, &name, force)).await
+async fn delete_branch(path: PathBuf, name: String, force: bool) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::delete_branch(&path, &name, force)).await
 }
 
 #[tauri::command]
-async fn checkout(path: PathBuf, target: CheckoutTarget) -> Result<(), String> {
-    blocking(move || git::branch::checkout(&path, &target)).await
+async fn checkout(path: PathBuf, target: CheckoutTarget) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::checkout(&path, &target)).await
+}
+
+/// Reverses a step an earlier command returned, if the repository is still as
+/// that left it. `force` lets a pull be undone over uncommitted changes.
+#[tauri::command]
+async fn undo(path: PathBuf, step: Step, force: bool) -> Result<(), String> {
+    blocking(move || git::undo::undo(&path, &step, force)).await
+}
+
+/// Makes an undone step again, if the repository is still as the undo left it.
+#[tauri::command]
+async fn redo(path: PathBuf, step: Step, force: bool) -> Result<(), String> {
+    blocking(move || git::undo::redo(&path, &step, force)).await
 }
 
 #[tauri::command]
@@ -178,8 +192,8 @@ async fn fetch(path: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn pull(path: PathBuf, mode: PullMode) -> Result<(), String> {
-    blocking(move || git::remote::pull(&path, mode)).await
+async fn pull(path: PathBuf, mode: PullMode) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::pull(&path, mode)).await
 }
 
 #[tauri::command]
@@ -416,6 +430,8 @@ pub fn run() {
             rename_branch,
             delete_branch,
             checkout,
+            undo,
+            redo,
             fetch,
             pull,
             push,
