@@ -173,6 +173,11 @@ fn claim_keys(dest: &Path) -> Vec<String> {
         use std::os::unix::fs::MetadataExt;
         keys.push(format!("file:{}:{}", meta.dev(), meta.ino()));
     }
+    // Windows resolves a path to the folder's name as stored on disk.
+    #[cfg(not(unix))]
+    if let Ok(real) = dest.canonicalize() {
+        keys.push(format!("real:{}", real.to_string_lossy().to_lowercase()));
+    }
     keys
 }
 
