@@ -1,6 +1,9 @@
 mod git;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use git::branch::CheckoutTarget;
 use git::diff::{DiffSource, FileDiff, HunkPick};
@@ -179,6 +182,60 @@ async fn push(path: PathBuf, force: bool, branch: Option<String>) -> Result<(), 
     blocking(move || git::remote::push(&path, force, branch.as_deref())).await
 }
 
+/// Clones in progress, by the id the frontend gave each, with the flag that
+/// cancels it.
+#[derive(Default)]
+struct Clones(Mutex<HashMap<u64, Arc<AtomicBool>>>);
+
+impl Clones {
+    fn flags(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Arc<AtomicBool>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Clones `url` into `parent`/`name`, sending git's progress to
+/// `on_progress`, and returns the new repository's path.
+#[tauri::command]
+async fn clone_repo(
+    clones: tauri::State<'_, Clones>,
+    id: u64,
+    url: String,
+    parent: PathBuf,
+    name: String,
+    on_progress: tauri::ipc::Channel<git::clone::Progress>,
+) -> Result<String, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    clones.flags().insert(id, Arc::clone(&cancel));
+    let result = blocking(move || {
+        git::clone::clone(
+            &url,
+            &parent,
+            &name,
+            |p| {
+                let _ = on_progress.send(p);
+            },
+            &cancel,
+        )
+    })
+    .await;
+    clones.flags().remove(&id);
+    result.map(|dest| dest.display().to_string())
+}
+
+/// Fails with the reason if `parent`/`name` can't be cloned into.
+#[tauri::command]
+async fn check_clone_target(parent: PathBuf, name: String) -> Result<(), String> {
+    blocking(move || git::clone::check_target(&parent, &name).map(|_| ())).await
+}
+
+/// Stops the clone started with `id`, if it's still running.
+#[tauri::command]
+fn cancel_clone(clones: tauri::State<'_, Clones>, id: u64) {
+    if let Some(flag) = clones.flags().get(&id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Opens the folder holding NachoGit's log files, to attach one to a bug report.
 #[tauri::command]
 fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -216,6 +273,55 @@ fn launch_path() -> Option<String> {
     Some(path.display().to_string())
 }
 
+/// The macOS menu bar. Tauri's default binds ⌘W to Close Window, which
+/// would close every tab; here ⌘W closes a tab and ⇧⌘W the window. Tab
+/// commands go to the frontend as a "menu" event carrying the item's id.
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    let name = app.package_info().name.clone();
+    let item = |id: &str, text: &str, keys: &str| {
+        MenuItemBuilder::with_id(id, text)
+            .accelerator(keys)
+            .build(app)
+    };
+    let app_menu = SubmenuBuilder::new(app, &name)
+        .about(Some(AboutMetadata::default()))
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+    let file = SubmenuBuilder::new(app, "File")
+        .item(&item("new-tab", "New Tab", "CmdOrCtrl+T")?)
+        .item(&item("close-tab", "Close Tab", "CmdOrCtrl+W")?)
+        .build()?;
+    // Text fields need these for their shortcuts to work.
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let view = SubmenuBuilder::new(app, "View").fullscreen().build()?;
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .item(&item("close-window", "Close Window", "CmdOrCtrl+Shift+W")?)
+        .build()?;
+    MenuBuilder::new(app)
+        .items(&[&app_menu, &file, &edit, &view, &window])
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     log_panics();
@@ -240,9 +346,26 @@ pub fn run() {
                 .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
                 .build(),
         )
+        .manage(Clones::default())
+        .on_menu_event(|app, event| {
+            use tauri::{Emitter, Manager};
+            match event.id().as_ref() {
+                id @ ("new-tab" | "close-tab") => {
+                    let _ = app.emit("menu", id);
+                }
+                "close-window" => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.close();
+                    }
+                }
+                _ => {}
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_menu(mac_menu(app.handle())?)?;
             log::info!(
                 "NachoGit {} on {} {}",
                 app.package_info().version,
@@ -285,6 +408,9 @@ pub fn run() {
             fetch,
             pull,
             push,
+            clone_repo,
+            check_clone_target,
+            cancel_clone,
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

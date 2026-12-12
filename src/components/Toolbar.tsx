@@ -31,6 +31,7 @@ interface Props {
   search: CommitSearch;
   onOpen: () => void;
   onOpenPath: (path: string) => void;
+  onClone: () => void;
   onRefresh: () => void;
   onCheckoutBranch: (name: string) => void;
   onPull: (mode: PullMode) => void;
@@ -118,6 +119,7 @@ export function Toolbar(props: Props) {
       ...others.map((p) => ({ label: baseName(p), title: p, onSelect: () => props.onOpenPath(p) })),
       ...(others.length > 0 ? (["separator"] as const) : []),
       { label: "Open a repository…", onSelect: props.onOpen },
+      { label: "Clone a repository…", onSelect: props.onClone },
     ]);
   }
 

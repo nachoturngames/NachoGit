@@ -1,8 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
   CheckoutTarget,
+  CloneProgress,
   CommitDetails,
   DiffSource,
   FileDiff,
@@ -29,6 +31,47 @@ export function launchPath(): Promise<string | null> {
 export async function pickRepoFolder(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: "Open a Git repository" });
   return typeof picked === "string" ? picked : null;
+}
+
+/** Shows a folder picker for where to clone. Resolves to null if the user cancels. */
+export async function pickCloneFolder(start: string | null): Promise<string | null> {
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    title: "Choose where to clone",
+    defaultPath: start ?? undefined,
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** The user's home folder, or null if it can't be found. */
+export function homeFolder(): Promise<string | null> {
+  return homeDir().catch(() => null);
+}
+
+/** Rejects with the reason if `parent`/`name` can't be cloned into. */
+export function checkCloneTarget(parent: string, name: string): Promise<void> {
+  return invoke("check_clone_target", { parent, name });
+}
+
+let nextCloneId = 1;
+
+/**
+ * Clones `url` into a new folder `name` inside `parent`. `done` resolves to the
+ * new repository's path; `cancel` stops the clone, and `done` then rejects.
+ */
+export function cloneRepo(
+  url: string,
+  parent: string,
+  name: string,
+  onProgress: (progress: CloneProgress) => void,
+): { done: Promise<string>; cancel: () => void } {
+  const id = nextCloneId++;
+  const channel = new Channel<CloneProgress>();
+  channel.onmessage = onProgress;
+  const done = invoke<string>("clone_repo", { id, url, parent, name, onProgress: channel });
+  const cancel = () => void invoke("cancel_clone", { id }).catch((e) => logError(`Couldn't cancel a clone: ${e}`));
+  return { done, cancel };
 }
 
 export function workingStatus(path: string): Promise<WorkingStatus> {

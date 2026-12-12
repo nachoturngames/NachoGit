@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import {
   applyHunks,
   commitFileDiff,
@@ -12,6 +12,7 @@ import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
 import type { DiffTarget, FileDiff, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
+import { TabActive } from "./TabActive";
 
 interface Props {
   repoPath: string;
@@ -71,13 +72,15 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
     };
   }, [fetchDiff]);
 
+  const active = useContext(TabActive);
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, active]);
 
   const working = target.kind === "working" ? target : null;
   const staging = working !== null && working.source !== "staged";
