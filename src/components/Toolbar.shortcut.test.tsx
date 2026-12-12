@@ -36,6 +36,10 @@ function renderToolbar(active: boolean) {
         onPullModeChange={vi.fn()}
         onFetch={vi.fn()}
         onPush={vi.fn()}
+        nextUndo={null}
+        nextRedo={null}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
         onBranch={vi.fn()}
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
