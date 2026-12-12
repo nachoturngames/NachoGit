@@ -131,7 +131,7 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
 
 /// This worktree's own git directory, where git keeps a stopped merge or
 /// rebase (a linked worktree has one of its own).
-fn git_dir(dir: &Path) -> Result<PathBuf> {
+pub(super) fn git_dir(dir: &Path) -> Result<PathBuf> {
     let out = cli::read(dir, &["rev-parse", "--absolute-git-dir"])?;
     let path = String::from_utf8_lossy(&out)
         .trim_end_matches(['\r', '\n'])
@@ -304,7 +304,9 @@ pub fn resolve(dir: &Path, kind: OperationKind, step: Step) -> Result<Outcome> {
         (OperationKind::Merge, Step::Continue) => {
             stage_resolved(dir, &st)?;
             // The message git prepared in MERGE_MSG, without an editor.
-            cli::write(dir, &["commit", "--no-edit"], None)?;
+            // Strip its "# Conflicts:" comment lines as the editor would:
+            // with --no-edit git keeps them in the commit message.
+            cli::write(dir, &["commit", "--no-edit", "--cleanup=strip"], None)?;
             Ok(Outcome::Merged)
         }
         (OperationKind::Rebase, Step::Continue) => {
@@ -497,6 +499,11 @@ mod tests {
         assert_eq!(parents(&dir, "main"), 2);
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "both\n");
         assert!(status::read(&dir).unwrap().is_clean());
+        // Git's "# Conflicts:" note isn't left in the message.
+        assert_eq!(
+            git(&dir, &["log", "-1", "--format=%B", "main"]).trim(),
+            "Merge branch 'feature'"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

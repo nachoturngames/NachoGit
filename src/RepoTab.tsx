@@ -55,7 +55,7 @@ import type {
   CommitDetails,
   CommitRow,
   DiffTarget,
-  MergeOutcome,
+  Integration,
   OperationStep,
   PullMode,
   RefInfo,
@@ -722,9 +722,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     return null;
   }
 
-  function reportOutcome(outcome: MergeOutcome, upToDate: string) {
+  /** Shows "nothing to do" when that's what happened, and passes on how to undo it. */
+  function reportOutcome({ outcome, step }: Integration, upToDate: string): UndoStep | null {
     // Conflicts show in their own banner once the status reloads.
     setNotice(outcome.kind === "up-to-date" ? upToDate : null);
+    return step;
   }
 
   function runRefAction(action: RefAction) {
@@ -800,7 +802,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setNotice(null);
     const labels = { continue: "Continuing", skip: "Skipping commit", abort: "Aborting" };
     const run = () =>
-      runGit(`${labels[step]} ${op.kind}…`, (path) => resolveOperation(path, op.kind, step).then(() => {}), {
+      runGit(`${labels[step]} ${op.kind}…`, (path) => resolveOperation(path, op.kind, step).then((r) => r.step), {
         selectHead: true,
       });
     if (step !== "abort") return void run();

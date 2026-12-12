@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 
 use git::branch::CheckoutTarget;
 use git::diff::{DiffSource, FileDiff, HunkPick};
-use git::merge::{OperationKind, Outcome, Step as OperationStep};
+use git::merge::{OperationKind, Step as OperationStep};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
+use git::undo::Integration;
 use git::undo::Step;
 
 /// Runs blocking git work off the async runtime and turns errors into
@@ -195,14 +196,14 @@ async fn merge_branch(
     source: String,
     into: String,
     no_ff: bool,
-) -> Result<Outcome, String> {
-    blocking(move || git::merge::merge(&path, &source, &into, no_ff)).await
+) -> Result<Integration, String> {
+    blocking(move || git::undo::merge(&path, &source, &into, no_ff)).await
 }
 
 /// Rebases the local branch `branch` onto `onto` (a full ref name or commit).
 #[tauri::command]
-async fn rebase_branch(path: PathBuf, branch: String, onto: String) -> Result<Outcome, String> {
-    blocking(move || git::merge::rebase(&path, &branch, &onto)).await
+async fn rebase_branch(path: PathBuf, branch: String, onto: String) -> Result<Integration, String> {
+    blocking(move || git::undo::rebase(&path, &branch, &onto)).await
 }
 
 /// Continues, skips a commit of, or aborts a stopped merge or rebase.
@@ -211,8 +212,8 @@ async fn resolve_operation(
     path: PathBuf,
     kind: OperationKind,
     step: OperationStep,
-) -> Result<Outcome, String> {
-    blocking(move || git::merge::resolve(&path, kind, step)).await
+) -> Result<Integration, String> {
+    blocking(move || git::undo::resolve_operation(&path, kind, step)).await
 }
 
 #[tauri::command]

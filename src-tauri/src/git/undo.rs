@@ -19,7 +19,7 @@
 //! | Create branch (and a checkout that made one) | Switches back if it was checked out, then deletes it | Recreates it at the same commit, with its config |
 //! | Delete branch | Recreates it at its old tip, with its upstream and other config | Deletes it again |
 //! | Rename branch | Renames it back | Renames it again |
-//! | Pull, merge, rebase | `reset --keep` to the old tip; with `force`, `reset --hard` | The same, to the new tip |
+//! | Pull, merge, rebase | `reset --keep` to the old tip, then switches back if the merge or rebase switched branches; with `force`, `reset --hard` | Switches again if it did, then the same, to the new tip |
 
 use std::fmt::Display;
 use std::path::Path;
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
 use super::index;
+use super::merge::{self, OperationKind, Outcome};
 use super::remote::{self, PullMode};
 
 /// The start of the error when the repository has moved on since a step was
@@ -110,6 +111,9 @@ pub enum Step {
         branch: Option<String>,
         before: String,
         after: String,
+        /// Where HEAD was, if a merge or rebase checked `branch` out first.
+        #[serde(default)]
+        switched_from: Option<Head>,
     },
 }
 
@@ -389,6 +393,32 @@ fn delete_branch_at(dir: &Path, name: &str, id: &str, msg: &str) -> Result<()> {
 }
 
 /// Checks out `to`, which must be a branch at the commit recorded or a commit.
+/// Checks [`switch_to`] can go to `to`, without switching.
+fn expect_destination(dir: &Path, to: &Head, d: Direction) -> Result<()> {
+    match (&to.branch, &to.id) {
+        (Some(name), Some(id)) => expect_branch(dir, name, Some(id), d),
+        (Some(name), None) => bail!("{name} has no commits, so NachoGit can't switch back to it"),
+        (None, Some(id)) => ensure_commit(dir, id, d),
+        (None, None) => bail!("there's nothing to switch back to"),
+    }
+}
+
+/// Moves the checked-out branch to `to` with `reset --keep`, or `--hard`
+/// with `force`, which loses uncommitted changes.
+fn reset_to(dir: &Path, to: &str, force: bool) -> Result<()> {
+    if force {
+        cli::write(dir, &["reset", "--hard", to], None)?;
+    } else if let Err(e) = cli::write(dir, &["reset", "--keep", to], None) {
+        // --keep refuses only when a file with uncommitted changes differs
+        // between the two commits.
+        bail!(
+            "{LOCAL_CHANGES}: this would overwrite uncommitted changes to files it \
+             touches. Commit or stash them first, or discard them.\n\n{e:#}"
+        );
+    }
+    Ok(())
+}
+
 fn switch_to(dir: &Path, to: &Head, d: Direction) -> Result<()> {
     match (&to.branch, &to.id) {
         (Some(name), id) => {
@@ -541,9 +571,141 @@ pub fn record_move(
             branch: after.branch,
             before: b,
             after: a,
+            switched_from: None,
         }),
         _ => None,
     })
+}
+
+/// What a merge or rebase, or a step of a stopped one, did, and how to
+/// undo it when it moved a branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Integration {
+    pub outcome: Outcome,
+    pub step: Option<Step>,
+}
+
+/// Merges (see [`merge::merge`]) and returns how to undo it.
+pub fn merge(dir: &Path, source: &str, into: &str, no_ff: bool) -> Result<Integration> {
+    record_branch_move(dir, "merge", into, || {
+        merge::merge(dir, source, into, no_ff)
+    })
+}
+
+/// Rebases (see [`merge::rebase`]) and returns how to undo it.
+pub fn rebase(dir: &Path, branch: &str, onto: &str) -> Result<Integration> {
+    record_branch_move(dir, "rebase", branch, || merge::rebase(dir, branch, onto))
+}
+
+/// Runs `work`, a merge into or rebase of local branch `branch` that may
+/// check it out first, and returns how to undo it if it finished with
+/// `branch` checked out at another commit. Undoing it also switches back to
+/// where HEAD was. A merge or rebase that stops on conflicts records
+/// nothing here; [`resolve`] records it once it's finished.
+fn record_branch_move(
+    dir: &Path,
+    operation: &str,
+    branch: &str,
+    work: impl FnOnce() -> Result<Outcome>,
+) -> Result<Integration> {
+    let prev = head(dir)?;
+    let before = branch_id(dir, branch)?;
+    let outcome = work()?;
+    let now = head(dir)?;
+    let after = branch_id(dir, branch)?;
+    let switched = prev.branch.as_deref() != Some(branch);
+    let step = match (before, after) {
+        (Some(b), Some(a))
+            if a != b
+                && now.branch.as_deref() == Some(branch)
+                // Switching back to an unborn branch isn't possible.
+                && !(switched && prev.id.is_none()) =>
+        {
+            Some(Step::MoveHead {
+                operation: operation.to_owned(),
+                branch: Some(branch.to_owned()),
+                before: b,
+                after: a,
+                switched_from: switched.then_some(prev),
+            })
+        }
+        _ => None,
+    };
+    Ok(Integration { outcome, step })
+}
+
+/// Continues, skips a commit of, or aborts a stopped merge or rebase (see
+/// [`merge::resolve`]). When that finishes it, returns how to undo the
+/// whole merge or rebase: the branch goes back to where it was before the
+/// operation started. Where HEAD was before then isn't known, so undo
+/// leaves the branch checked out.
+pub fn resolve_operation(
+    dir: &Path,
+    kind: OperationKind,
+    step: merge::Step,
+) -> Result<Integration> {
+    // Where the branch was when the operation started. A merge doesn't move
+    // HEAD until it commits; a rebase notes the branch and its old tip.
+    let started = match kind {
+        OperationKind::Merge => {
+            let h = head(dir)?;
+            h.id.map(|id| (h.branch, id))
+        }
+        OperationKind::Rebase => rebase_origin(dir)?,
+    };
+    let outcome = merge::resolve(dir, kind, step)?;
+    let finished =
+        matches!(outcome, Outcome::Merged | Outcome::Rebased) && merge::in_progress(dir)?.is_none();
+    let step = match started {
+        Some((branch, before)) if finished => {
+            let now = head(dir)?;
+            match now.id {
+                Some(after) if now.branch == branch && after != before => Some(Step::MoveHead {
+                    operation: kind_noun(kind).to_owned(),
+                    branch,
+                    before,
+                    after,
+                    switched_from: None,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Ok(Integration { outcome, step })
+}
+
+fn kind_noun(kind: OperationKind) -> &'static str {
+    match kind {
+        OperationKind::Merge => "merge",
+        OperationKind::Rebase => "rebase",
+    }
+}
+
+/// The branch a stopped rebase is rebasing (None when it started detached)
+/// and that branch's tip before the rebase, from git's rebase state.
+fn rebase_origin(dir: &Path) -> Result<Option<(Option<String>, String)>> {
+    let git_dir = merge::git_dir(dir)?;
+    for sub in ["rebase-merge", "rebase-apply"] {
+        let state = git_dir.join(sub);
+        if !state.is_dir() {
+            continue;
+        }
+        let read = |name: &str| {
+            std::fs::read_to_string(state.join(name))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        let Some(orig) = read("orig-head") else {
+            return Ok(None);
+        };
+        let branch =
+            read("head-name").and_then(|n| n.strip_prefix("refs/heads/").map(str::to_owned));
+        return Ok(Some((branch, orig)));
+    }
+    Ok(None)
 }
 
 // ---------- Undo and redo ----------
@@ -690,6 +852,7 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
             branch,
             before,
             after,
+            switched_from,
             ..
         } => {
             let (from, to) = if undo {
@@ -698,24 +861,48 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
                 (before, after)
             };
             ensure_no_operation_in_progress(dir)?;
-            expect_head(
-                dir,
-                &Head {
-                    branch: branch.clone(),
-                    id: Some(from.clone()),
-                },
-                d,
-            )?;
-            ensure_commit(dir, to, d)?;
-            if force {
-                cli::write(dir, &["reset", "--hard", to], None)?;
-            } else if let Err(e) = cli::write(dir, &["reset", "--keep", to], None) {
-                // --keep refuses only when a file with uncommitted changes
-                // differs between the two commits.
-                bail!(
-                    "{LOCAL_CHANGES}: this would overwrite uncommitted changes to files it \
-                     touches. Commit or stash them first, or discard them.\n\n{e:#}"
-                );
+            let moved = Head {
+                branch: branch.clone(),
+                id: Some(from.clone()),
+            };
+            // Each half-done case below is put back as it was, so the step
+            // stays in history and can be retried (with `force`, too).
+            let switched_back = match (switched_from, branch) {
+                // Redo: HEAD is back where it was; check the branch out again.
+                (Some(prev), Some(name)) if !undo => {
+                    expect_head(dir, prev, d)?;
+                    expect_branch(dir, name, Some(from), d)?;
+                    ensure_commit(dir, to, d)?;
+                    cli::write(dir, &["switch", "--no-guess", name], None)?;
+                    Some(prev)
+                }
+                _ => {
+                    expect_head(dir, &moved, d)?;
+                    ensure_commit(dir, to, d)?;
+                    // Undo: check where it switches back to before moving
+                    // anything.
+                    if undo && let Some(prev) = switched_from {
+                        expect_destination(dir, prev, d)?;
+                    }
+                    None
+                }
+            };
+            if let Err(e) = reset_to(dir, to, force) {
+                if let Some(prev) = switched_back {
+                    let _ = switch_to(dir, prev, d);
+                }
+                return Err(e);
+            }
+            if undo
+                && let Some(prev) = switched_from
+                && let Err(e) = switch_to(dir, prev, d)
+            {
+                // Local changes can let the reset through but stop the
+                // switch: move the branch forward again.
+                let _ = cli::write(dir, &["reset", "--keep", from], None);
+                return Err(e.context(
+                    "NachoGit couldn't switch back to where you were, so nothing was undone",
+                ));
             }
         }
     }
@@ -742,6 +929,218 @@ mod tests {
 
     fn local(name: &str) -> CheckoutTarget {
         CheckoutTarget::Local { name: name.into() }
+    }
+
+    /// main: base → main work; feature: base → feature work, touching
+    /// `file` with `contents`. Leaves main checked out.
+    fn diverged(name: &str, file: &str, contents: &str) -> std::path::PathBuf {
+        let dir = temp_repo(name);
+        make_commit(&dir, "a.txt", "base\n", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        make_commit(&dir, file, contents, "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        make_commit(&dir, "a.txt", "main\n", "main work", 3_000);
+        dir
+    }
+
+    #[test]
+    fn undo_a_merge_into_another_branch_switches_back() {
+        let dir = diverged("undo-merge-switch", "b.txt", "b\n");
+        git(&dir, &["switch", "-q", "feature"]);
+        let main = rev(&dir, "main");
+        let feature = rev(&dir, "feature");
+
+        let done = merge(&dir, "refs/heads/feature", "main", false).unwrap();
+        assert_eq!(done.outcome, Outcome::Merged);
+        let merged = rev(&dir, "main");
+        let step = done.step.unwrap();
+        assert_eq!(
+            step,
+            Step::MoveHead {
+                operation: "merge".into(),
+                branch: Some("main".into()),
+                before: main.clone(),
+                after: merged.clone(),
+                switched_from: Some(Head {
+                    branch: Some("feature".into()),
+                    id: Some(feature.clone()),
+                }),
+            }
+        );
+
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "main"), main);
+        assert_eq!(current(&dir), "feature");
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "base\n");
+
+        redo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "main"), merged);
+        assert_eq!(current(&dir), "main");
+
+        // Undone again, then main moved by someone else: redo refuses.
+        undo(&dir, &step, false).unwrap();
+        git(&dir, &["branch", "-f", "main", "feature"]);
+        let err = redo(&dir, &step, false).unwrap_err().to_string();
+        assert!(err.starts_with(STALE), "{err}");
+        assert_eq!(current(&dir), "feature");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A merge of feature (which changes c.txt) into main, made from
+    /// `original`, a branch at the same commit as main was.
+    fn merged_from_original(name: &str) -> (std::path::PathBuf, Step) {
+        let dir = temp_repo(name);
+        make_commit(&dir, "c.txt", "base\n", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        make_commit(&dir, "c.txt", "feature\n", "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        make_commit(&dir, "m.txt", "m\n", "main work", 3_000);
+        git(&dir, &["switch", "-q", "-c", "original"]);
+        let step = merge(&dir, "refs/heads/feature", "main", false)
+            .unwrap()
+            .step
+            .unwrap();
+        (dir, step)
+    }
+
+    #[test]
+    fn a_redo_stopped_by_local_changes_stays_where_it_was_and_can_be_forced() {
+        let (dir, step) = merged_from_original("undo-merge-redo-local");
+        let merged = rev(&dir, "main");
+        undo(&dir, &step, false).unwrap();
+        let main = rev(&dir, "main");
+        assert_eq!(current(&dir), "original");
+
+        // The merge changes c.txt, so reset --keep refuses after the switch.
+        fs::write(dir.join("c.txt"), "mine\n").unwrap();
+        let err = redo(&dir, &step, false).unwrap_err().to_string();
+        assert!(err.starts_with(LOCAL_CHANGES), "{err}");
+        assert_eq!(current(&dir), "original");
+        assert_eq!(rev(&dir, "main"), main);
+        assert_eq!(fs::read_to_string(dir.join("c.txt")).unwrap(), "mine\n");
+
+        redo(&dir, &step, true).unwrap();
+        assert_eq!(current(&dir), "main");
+        assert_eq!(rev(&dir, "main"), merged);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_refuses_before_moving_anything_if_it_cant_switch_back() {
+        let (dir, step) = merged_from_original("undo-merge-moved-back");
+        let merged = rev(&dir, "main");
+        git(&dir, &["branch", "-f", "original", "feature"]);
+
+        let err = undo(&dir, &step, false).unwrap_err().to_string();
+        assert!(err.starts_with(STALE), "{err}");
+        assert_eq!(current(&dir), "main");
+        assert_eq!(rev(&dir, "main"), merged);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_a_fast_forward_on_the_checked_out_branch() {
+        let dir = temp_repo("undo-merge-ff");
+        make_commit(&dir, "a.txt", "1\n", "base", 1_000);
+        let base = rev(&dir, "HEAD");
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        make_commit(&dir, "b.txt", "b\n", "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+
+        let done = merge(&dir, "refs/heads/feature", "main", false).unwrap();
+        assert_eq!(done.outcome, Outcome::FastForward);
+        let step = done.step.unwrap();
+        assert!(matches!(
+            &step,
+            Step::MoveHead {
+                switched_from: None,
+                ..
+            }
+        ));
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "main"), base);
+        assert!(!dir.join("b.txt").exists());
+
+        // Nothing to merge: nothing to undo.
+        git(&dir, &["switch", "-q", "feature"]);
+        let done = merge(&dir, "refs/heads/feature", "feature", false).unwrap();
+        assert_eq!((done.outcome, done.step), (Outcome::UpToDate, None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_a_rebase_of_another_branch() {
+        let dir = diverged("undo-rebase", "b.txt", "b\n");
+        let feature = rev(&dir, "feature");
+
+        let done = rebase(&dir, "feature", "refs/heads/main").unwrap();
+        assert_eq!(done.outcome, Outcome::Rebased);
+        let rebased = rev(&dir, "feature");
+        let step = done.step.unwrap();
+        assert!(
+            matches!(&step, Step::MoveHead { operation, switched_from: Some(_), .. } if operation == "rebase")
+        );
+
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "feature"), feature);
+        assert_eq!(current(&dir), "main");
+        redo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "feature"), rebased);
+        assert_eq!(current(&dir), "feature");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merge_finished_after_conflicts_is_undoable() {
+        let dir = diverged("undo-merge-conflict", "a.txt", "feature\n");
+        let main = rev(&dir, "main");
+
+        let done = merge(&dir, "refs/heads/feature", "main", false).unwrap();
+        assert!(matches!(done.outcome, Outcome::Conflicts { .. }));
+        assert_eq!(done.step, None);
+
+        fs::write(dir.join("a.txt"), "both\n").unwrap();
+        let done = resolve_operation(&dir, OperationKind::Merge, merge::Step::Continue).unwrap();
+        assert_eq!(done.outcome, Outcome::Merged);
+        let step = done.step.unwrap();
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "main"), main);
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "main\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rebase_finished_after_conflicts_is_undoable_and_an_abort_is_not() {
+        let dir = diverged("undo-rebase-conflict", "a.txt", "feature\n");
+        let feature = rev(&dir, "feature");
+
+        let done = rebase(&dir, "feature", "refs/heads/main").unwrap();
+        assert!(matches!(done.outcome, Outcome::Conflicts { .. }));
+        let done = resolve_operation(&dir, OperationKind::Rebase, merge::Step::Abort).unwrap();
+        assert_eq!((done.outcome, done.step), (Outcome::Aborted, None));
+
+        assert!(matches!(
+            rebase(&dir, "feature", "refs/heads/main").unwrap().outcome,
+            Outcome::Conflicts { .. }
+        ));
+        fs::write(dir.join("a.txt"), "both\n").unwrap();
+        let done = resolve_operation(&dir, OperationKind::Rebase, merge::Step::Continue).unwrap();
+        assert_eq!(done.outcome, Outcome::Rebased);
+        let step = done.step.unwrap();
+        assert_eq!(
+            step,
+            Step::MoveHead {
+                operation: "rebase".into(),
+                branch: Some("feature".into()),
+                before: feature.clone(),
+                after: rev(&dir, "feature"),
+                switched_from: None,
+            }
+        );
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "feature"), feature);
+        assert_eq!(current(&dir), "feature");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1072,6 +1471,7 @@ mod tests {
                 branch: Some("main".into()),
                 before: base.clone(),
                 after: pulled.clone(),
+                switched_from: None,
             }
         );
 

@@ -117,6 +117,12 @@ export interface RepoOperation {
 export type MergeOutcome =
   { kind: "up-to-date" | "fast-forward" | "merged" | "rebased" | "aborted" } | { kind: "conflicts"; files: string[] };
 
+/** What a merge or rebase, or a step of one, did, and how to undo it if it moved a branch. */
+export interface Integration {
+  outcome: MergeOutcome;
+  step: UndoStep | null;
+}
+
 /** What to do with a stopped merge or rebase. Only a rebase can skip. */
 export type OperationStep = "continue" | "skip" | "abort";
 
@@ -228,4 +234,6 @@ export type UndoStep =
       branch: string | null;
       before: string;
       after: string;
+      /** Where HEAD was, if a merge or rebase checked `branch` out first. Undo switches back. */
+      switchedFrom?: HeadState | null;
     };
