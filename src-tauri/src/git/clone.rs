@@ -140,13 +140,17 @@ struct Claim(PathBuf);
 
 impl Claim {
     fn take(dest: &Path) -> Result<Self> {
-        let key = dest
+        let path = dest
             .parent()
             .and_then(|p| p.canonicalize().ok())
             .map_or_else(
                 || dest.to_owned(),
                 |p| p.join(dest.file_name().unwrap_or_default()),
             );
+        // macOS and Windows folders ignore case by default, so `copy` and
+        // `COPY` are one folder. On a disk that doesn't, this only refuses
+        // a second clone into a name differing just in case, at the same time.
+        let key = PathBuf::from(path.to_string_lossy().to_lowercase());
         let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
         if claimed.contains(&key) {
             bail!("{} is already being cloned into", dest.display());
@@ -298,6 +302,16 @@ mod tests {
         .to_string();
         assert!(err.contains("already being cloned"), "{err}");
         assert!(!dest.exists());
+        let err = clone(
+            "https://example.invalid/x.git",
+            &parent,
+            "BUSY",
+            |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("already being cloned"), "{err}");
         drop(claim);
         assert!(Claim::take(&dest).is_ok());
         let _ = fs::remove_dir_all(&parent);
