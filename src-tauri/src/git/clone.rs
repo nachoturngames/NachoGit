@@ -37,20 +37,10 @@ pub fn clone(
     if url.starts_with('-') {
         bail!("{url} isn't a repository URL");
     }
-    let (dest, _) = check_target(parent, name)?;
-    let name = name.trim();
     // Two clones into one folder would have the loser's cleanup delete the
-    // winner's files: claim the folder for this clone, look at it again now
-    // that no other clone can be using it, and make a new one now, so a
-    // clone that loses the race stops here.
-    let _claim = Claim::take(&dest)?;
-    let (dest, existed) = check_target(parent, name)?;
-    if !existed {
-        std::fs::create_dir(&dest).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => taken(&dest),
-            _ => anyhow::Error::new(e).context(format!("couldn't create {}", dest.display())),
-        })?;
-    }
+    // winner's files, so the folder is claimed for this clone.
+    let (_claim, dest, existed) = Claim::take(parent, name)?;
+    let name = name.trim();
 
     let mut last = None;
     let result = cli::network_watched(
@@ -132,32 +122,58 @@ fn empty_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Folders clones are running into, so two can't share one.
-static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// What identifies the folders clones are running into, so two can't
+/// share one.
+static CLAIMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// A folder claimed for one clone until this is dropped.
-struct Claim(PathBuf);
+struct Claim(Vec<String>);
 
 impl Claim {
-    fn take(dest: &Path) -> Result<Self> {
-        let path = dest
-            .parent()
-            .and_then(|p| p.canonicalize().ok())
-            .map_or_else(
-                || dest.to_owned(),
-                |p| p.join(dest.file_name().unwrap_or_default()),
-            );
-        // macOS and Windows folders ignore case by default, so `copy` and
-        // `COPY` are one folder. On a disk that doesn't, this only refuses
-        // a second clone into a name differing just in case, at the same time.
-        let key = PathBuf::from(path.to_string_lossy().to_lowercase());
+    /// Checks `name` in `parent` can be cloned into, makes it if it's new,
+    /// and claims it. Returns the claim, the folder, and whether it was
+    /// already there. Clones check and claim one at a time, so a folder
+    /// another clone has taken, under any spelling, is refused here.
+    fn take(parent: &Path, name: &str) -> Result<(Self, PathBuf, bool)> {
         let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
-        if claimed.contains(&key) {
+        let (dest, existed) = check_target(parent, name)?;
+        if !existed {
+            std::fs::create_dir(&dest).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => taken(&dest),
+                _ => anyhow::Error::new(e).context(format!("couldn't create {}", dest.display())),
+            })?;
+        }
+        let keys = claim_keys(&dest);
+        if keys.iter().any(|k| claimed.contains(k)) {
+            if !existed {
+                let _ = std::fs::remove_dir(&dest);
+            }
             bail!("{} is already being cloned into", dest.display());
         }
-        claimed.push(key.clone());
-        Ok(Self(key))
+        claimed.extend(keys.iter().cloned());
+        Ok((Self(keys), dest, existed))
     }
+}
+
+/// Names for the folder `dest`: its path, lowercased because macOS and
+/// Windows ignore case by default, and on Unix the folder itself (device
+/// and inode), which also matches other spellings macOS treats as the
+/// same name, such as an accented letter typed as one or two characters.
+fn claim_keys(dest: &Path) -> Vec<String> {
+    let path = dest
+        .parent()
+        .and_then(|p| p.canonicalize().ok())
+        .map_or_else(
+            || dest.to_owned(),
+            |p| p.join(dest.file_name().unwrap_or_default()),
+        );
+    let mut keys = vec![format!("path:{}", path.to_string_lossy().to_lowercase())];
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(dest) {
+        use std::os::unix::fs::MetadataExt;
+        keys.push(format!("file:{}:{}", meta.dev(), meta.ino()));
+    }
+    keys
 }
 
 impl Drop for Claim {
@@ -165,7 +181,7 @@ impl Drop for Claim {
         CLAIMED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|p| *p != self.0);
+            .retain(|k| !self.0.contains(k));
     }
 }
 
@@ -289,31 +305,29 @@ mod tests {
     #[test]
     fn one_folder_is_cloned_into_once_at_a_time() {
         let parent = temp_repo("clone-parent-claim");
-        let dest = parent.join("busy");
-        let claim = Claim::take(&dest).unwrap();
-        let err = clone(
-            "https://example.invalid/x.git",
-            &parent,
-            "busy",
-            |_| {},
-            &AtomicBool::new(false),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("already being cloned"), "{err}");
-        assert!(!dest.exists());
-        let err = clone(
-            "https://example.invalid/x.git",
-            &parent,
-            "BUSY",
-            |_| {},
-            &AtomicBool::new(false),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("already being cloned"), "{err}");
+        let missing = parent.join("missing");
+        let url = missing.to_str().unwrap();
+        let none = AtomicBool::new(false);
+        let busy = |name: &str| {
+            let err = clone(url, &parent, name, |_| {}, &none)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("already being cloned"), "{name:?}: {err}");
+        };
+        let (claim, dest, existed) = Claim::take(&parent, "busy").unwrap();
+        assert!(!existed && dest.is_dir());
+        busy("busy");
+        busy("BUSY");
         drop(claim);
-        assert!(Claim::take(&dest).is_ok());
+        assert!(Claim::take(&parent, "busy").is_ok());
+
+        // An accented letter as one character or as a letter and a
+        // combining accent: one folder on macOS, two on most Linux disks.
+        let (claim, ..) = Claim::take(&parent, "caf\u{e9}").unwrap();
+        if parent.join("cafe\u{301}").exists() {
+            busy("cafe\u{301}");
+        }
+        drop(claim);
         let _ = fs::remove_dir_all(&parent);
     }
 
