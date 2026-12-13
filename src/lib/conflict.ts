@@ -53,13 +53,11 @@ export function compose(file: ConflictFile, resolutions: (string[] | null)[]): s
   const out: string[] = [];
   let n = 0;
   for (const region of file.regions) {
-    if (region.kind === "common") {
-      out.push(...region.lines);
-      continue;
-    }
-    const lines = resolutions[n++];
+    // A loop, not push(...lines): a long run of lines would pass more
+    // arguments than a call can take.
+    const lines = region.kind === "common" ? region.lines : resolutions[n++];
     if (!lines) return null;
-    out.push(...lines);
+    for (const line of lines) out.push(line);
   }
   return out.join("\n") + (file.finalNewline && out.length > 0 ? "\n" : "");
 }

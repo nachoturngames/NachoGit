@@ -15,6 +15,7 @@ const file: ConflictFile = {
   path: "a.txt",
   inOurs: true,
   inTheirs: true,
+  submodule: false,
   regions: [{ kind: "common", lines: ["one"] }, conflict, { kind: "common", lines: ["three"] }, conflict],
   reason: null,
   crlf: false,
@@ -57,5 +58,13 @@ describe("compose", () => {
     expect(textToLines("")).toEqual([]);
     expect(textToLines("a\n")).toEqual(["a", ""]);
     expect(linesToText(textToLines("a\n\nb"))).toBe("a\n\nb");
+  });
+});
+
+describe("compose with long runs of lines", () => {
+  it("doesn't overflow the call stack", () => {
+    const lines = Array.from({ length: 300_000 }, () => "");
+    const big: ConflictFile = { ...file, regions: [{ kind: "common", lines }, conflict] };
+    expect(compose(big, [lines])?.length).toBe(600_000);
   });
 });

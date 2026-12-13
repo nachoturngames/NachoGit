@@ -148,6 +148,8 @@ export interface ConflictFile {
   /** Whether each side has the file; false for a side that deleted it. */
   inOurs: boolean;
   inTheirs: boolean;
+  /** The path is a submodule, which can't be resolved in the app. */
+  submodule: boolean;
   /** The working file split at its conflict markers; null when it can't be edited in the app. */
   regions: ConflictRegion[] | null;
   /** Why `regions` is null. */
@@ -155,7 +157,7 @@ export interface ConflictFile {
   crlf: boolean;
   /** The file ends with a line break. */
   finalNewline: boolean;
-  /** Identifies the file's content as read; saving checks it hasn't changed since. */
+  /** Identifies what the working path held as read; saving and taking a side check it hasn't changed since. */
   fingerprint: string;
 }
 

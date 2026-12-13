@@ -227,8 +227,8 @@ export function resolveConflict(path: string, file: string, text: string, finger
 }
 
 /** Resolves a conflicted file by taking one side's whole version, and stages it. */
-export function takeConflictSide(path: string, file: string, side: ConflictSide): Promise<void> {
-  return invoke("take_conflict_side", { path, file, side });
+export function takeConflictSide(path: string, file: string, side: ConflictSide, fingerprint: string): Promise<void> {
+  return invoke("take_conflict_side", { path, file, side, fingerprint });
 }
 
 /**

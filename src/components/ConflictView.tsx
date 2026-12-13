@@ -32,6 +32,8 @@ interface Props {
   withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
   /** Opens a confirmation dialog. */
   onConfirm: (spec: DialogSpec) => void;
+  /** Told whether there are unsaved choices, so leaving from outside can ask first. */
+  onEditedChange?: (edited: boolean) => void;
 }
 
 /** Unchanged lines shown on each side of a conflict before the rest fold away. */
@@ -59,6 +61,7 @@ export function ConflictView({
   gitBusy,
   withLock,
   onConfirm,
+  onEditedChange,
 }: Props) {
   const [data, setData] = useState<ConflictFile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,13 +78,22 @@ export function ConflictView({
     setUnfolded(new Set());
   }, []);
 
-  const reload = useCallback(async () => {
-    try {
-      show(await conflictFile(repoPath, file));
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [repoPath, file, show]);
+  /**
+   * Reads the file again. Given the fingerprint it had, the choices made so
+   * far stay if it hasn't changed, so a refused save can be put right.
+   */
+  const reload = useCallback(
+    async (keepIfUnchanged?: string) => {
+      try {
+        const d = await conflictFile(repoPath, file);
+        if (d.fingerprint === keepIfUnchanged) setData(d);
+        else show(d);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [repoPath, file, show],
+  );
 
   useEffect(() => {
     let current = true;
@@ -96,6 +108,8 @@ export function ConflictView({
   }, [repoPath, file, show]);
 
   const edited = results.some((r) => r !== null);
+  useEffect(() => onEditedChange?.(edited), [edited, onEditedChange]);
+  useEffect(() => () => onEditedChange?.(false), [onEditedChange]);
 
   const leave = useCallback(() => {
     if (!edited) return onClose();
@@ -128,7 +142,7 @@ export function ConflictView({
         } catch (e) {
           // Git may have changed the file before it failed.
           await onChanged();
-          await reload();
+          await reload(data?.fingerprint);
           return String(e);
         }
         onResolved(file);
@@ -148,7 +162,17 @@ export function ConflictView({
   }
 
   function takeSide(side: ConflictSide) {
-    void run(`Taking ${side}…`, () => takeConflictSide(repoPath, file, side));
+    if (!data) return;
+    const { fingerprint } = data;
+    const go = () => void run(`Taking ${side}…`, () => takeConflictSide(repoPath, file, side, fingerprint));
+    if (!edited) return go();
+    onConfirm({
+      title: `${sideLabel(side)} for the whole file?`,
+      message: `Your choices for ${file} aren't saved and will be lost.`,
+      confirmLabel: sideLabel(side),
+      danger: true,
+      onConfirm: () => go(),
+    });
   }
 
   function setResult(i: number, lines: string[] | null) {
@@ -185,22 +209,26 @@ export function ConflictView({
             {conflicts.length > 0 ? `Conflict: ${resolved} of ${conflicts.length} resolved` : "Conflict"}
           </span>
         </div>
-        <button
-          className="secondary-btn"
-          onClick={() => takeSide("ours")}
-          disabled={!data || locked}
-          title="Resolve the whole file with our version"
-        >
-          {sideLabel("ours")}
-        </button>
-        <button
-          className="secondary-btn"
-          onClick={() => takeSide("theirs")}
-          disabled={!data || locked}
-          title="Resolve the whole file with their version"
-        >
-          {sideLabel("theirs")}
-        </button>
+        {!data?.submodule && (
+          <>
+            <button
+              className="secondary-btn"
+              onClick={() => takeSide("ours")}
+              disabled={!data || locked}
+              title="Resolve the whole file with our version"
+            >
+              {sideLabel("ours")}
+            </button>
+            <button
+              className="secondary-btn"
+              onClick={() => takeSide("theirs")}
+              disabled={!data || locked}
+              title="Resolve the whole file with their version"
+            >
+              {sideLabel("theirs")}
+            </button>
+          </>
+        )}
         {data?.regions && (
           <button
             className="stage-btn"
@@ -218,8 +246,9 @@ export function ConflictView({
         {!data && !error && <p className="diff-message muted">Loading…</p>}
         {data && !data.regions && (
           <p className="diff-message muted">
-            {data.reason} Take one side for the whole file, or resolve it in your editor and mark it resolved in Working
-            changes.
+            {data.reason}
+            {!data.submodule &&
+              " Take one side for the whole file, or resolve it in your editor and mark it resolved in Working changes."}
           </p>
         )}
         {data?.regions && conflicts.length === 0 && (

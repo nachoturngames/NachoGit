@@ -237,8 +237,13 @@ async fn resolve_conflict(
 
 /// Resolves a conflicted file by taking one side's whole version.
 #[tauri::command]
-async fn take_conflict_side(path: PathBuf, file: String, side: ConflictSide) -> Result<(), String> {
-    blocking(move || git::conflict::take_side(&path, &file, side)).await
+async fn take_conflict_side(
+    path: PathBuf,
+    file: String,
+    side: ConflictSide,
+    fingerprint: String,
+) -> Result<(), String> {
+    blocking(move || git::conflict::take_side(&path, &file, side, &fingerprint)).await
 }
 
 #[tauri::command]

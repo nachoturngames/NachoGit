@@ -48,6 +48,7 @@ const conflictFile = vi.fn((_path: string, file: string): Promise<ConflictFile> 
     path: file,
     inOurs: true,
     inTheirs: true,
+    submodule: false,
     regions: [{ kind: "conflict", ours: ["x"], base: null, theirs: ["y"], oursLabel: "HEAD", theirsLabel: "feature" }],
     reason: null,
     crlf: false,
@@ -247,6 +248,26 @@ describe("a stopped merge", () => {
 
     // On to the next file still in conflict.
     await waitFor(() => expect(conflictFile).toHaveBeenLastCalledWith("/repo", "b.txt"));
+    await waitFor(() => expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("b.txt"));
+  });
+
+  it("asks before switching files with unsaved choices", async () => {
+    const user = userEvent.setup();
+    workingStatus.mockResolvedValue({
+      ...merging,
+      conflicted: ["a.txt", "b.txt"].map((path) => ({ path, oldPath: null, status: "conflicted" as const })),
+    });
+    await openTab();
+    const banner = await screen.findByRole("status", { name: "merge in progress" });
+    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
+    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
+
+    await user.click(within(banner).getByRole("button", { name: "b.txt" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Leave without saving?");
+    expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("a.txt");
+    await user.click(within(dialog).getByRole("button", { name: "Leave" }));
     await waitFor(() => expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("b.txt"));
   });
 

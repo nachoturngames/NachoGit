@@ -866,18 +866,53 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
-  /** Opens a conflicted file in the conflict editor, with the working changes alongside. */
-  function showConflict(file: string) {
-    setWipSelected(true);
-    setDiffTarget({ kind: "working", file, oldFile: null, source: "unstaged" });
+  /** Whether the conflict editor on screen has choices not saved yet. */
+  const conflictEdited = useRef(false);
+  const setConflictEdited = useCallback((edited: boolean) => {
+    conflictEdited.current = edited;
+  }, []);
+
+  /** Runs `go`, which leaves the conflict editor, asking first if that would lose unsaved choices. */
+  function leaveConflict(go: () => void) {
+    if (!conflictEdited.current) return go();
+    openDialog({
+      title: "Leave without saving?",
+      message: "Your choices in the conflict editor aren't saved yet.",
+      confirmLabel: "Leave",
+      danger: true,
+      onConfirm: () => go(),
+    });
   }
 
-  /** After `resolved` is saved: opens the next file still in conflict, or goes back to the graph. */
+  /** Opens a file in the diff view or the conflict editor, asking first if that loses unsaved choices. */
+  function openWorkingFile(target: DiffTarget) {
+    const same = diffTarget?.kind === "working" && target.kind === "working" && diffTarget.file === target.file;
+    if (same) setDiffTarget(target);
+    else leaveConflict(() => setDiffTarget(target));
+  }
+
+  /** Opens a conflicted file in the conflict editor, with the working changes alongside. */
+  function showConflict(file: string) {
+    openWorkingFile({ kind: "working", file, oldFile: null, source: "unstaged" });
+    setWipSelected(true);
+  }
+
+  /**
+   * After `resolved` is saved: opens the next file still in conflict, or goes
+   * back to the graph. Only if its editor is still open; a save that finishes
+   * after the user went elsewhere leaves them there.
+   */
   function showNextConflict(resolved: string) {
+    conflictEdited.current = false;
     const left = status?.conflicted.map((e) => e.path).filter((p) => p !== resolved) ?? [];
     const after = left.find((p) => p > resolved) ?? left[0];
-    if (after) showConflict(after);
-    else setDiffTarget(null);
+    setDiffTarget((t) =>
+      t?.kind === "working" && t.file === resolved
+        ? after
+          ? { kind: "working", file: after, oldFile: null, source: "unstaged" }
+          : null
+        : t,
+    );
   }
 
   // ---------- Stashes ----------
@@ -1087,7 +1122,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               repo={repo}
               headBranch={status?.headBranch ?? repo.headBranch}
               ahead={status?.ahead ?? 0}
-              onJump={jumpTo}
+              onJump={(id) => leaveConflict(() => jumpTo(id))}
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
@@ -1108,6 +1143,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   gitBusy={busy !== null}
                   withLock={withLock}
                   onConfirm={openDialog}
+                  onEditedChange={setConflictEdited}
                 />
               ) : diffTarget ? (
                 <DiffView
@@ -1143,7 +1179,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 headBranch={repo.headBranch}
                 status={status}
                 openFile={diffTarget}
-                onOpenFile={setDiffTarget}
+                onOpenFile={openWorkingFile}
                 onChanged={refreshStatus}
                 onCommitted={(step) => {
                   record(repo.path, step);
