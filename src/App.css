@@ -1362,6 +1362,178 @@ kbd {
   font-style: italic;
 }
 
+/* ---------- Conflict editor ---------- */
+
+/* Ours in blue, theirs in amber, so the two sides never read as added and removed. */
+.conflict-view {
+  --ours: #64b5f6;
+  --theirs: var(--brand);
+}
+
+/* A quieter button for taking one side of the whole file. */
+.secondary-btn {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondary-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.conflict-common {
+  margin: 0 12px;
+}
+
+.conflict-common .line td,
+.conflict-base .line td {
+  color: var(--muted);
+}
+
+.conflict-fold {
+  display: block;
+  margin: 2px 6px;
+  font-size: 12px;
+}
+
+.hunk.conflict {
+  border-color: rgb(229 115 115 / 0.6);
+}
+
+.hunk.conflict.resolved {
+  border-color: rgb(129 199 132 / 0.6);
+}
+
+.pick-btn {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pick-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pick-btn.on {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.pick-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.conflict-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border);
+}
+
+.conflict-side {
+  min-width: 0;
+}
+
+.conflict-side + .conflict-side {
+  border-left: 1px solid var(--border);
+}
+
+.conflict-side-title {
+  display: block;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.conflict-side-title .muted {
+  margin-left: 4px;
+  font-family: var(--mono);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.conflict-side.ours .conflict-side-title {
+  color: var(--ours);
+}
+
+.conflict-side.theirs .conflict-side-title {
+  color: var(--theirs);
+}
+
+.line.ours {
+  background: rgb(100 181 246 / 0.1);
+}
+
+.line.theirs {
+  background: rgb(245 184 46 / 0.1);
+}
+
+.conflict-empty {
+  margin: 0;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.conflict-base {
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.conflict-base summary {
+  padding: 3px 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.conflict-result {
+  display: block;
+  border-top: 1px solid var(--border);
+}
+
+.conflict-result .conflict-side-title {
+  color: var(--ok);
+}
+
+.conflict-result textarea {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 var(--mono);
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.conflict-result textarea:focus {
+  outline: 1px solid var(--brand);
+  outline-offset: -1px;
+}
+
+.conflict-reset {
+  padding: 2px 8px 4px;
+  font-size: 12px;
+}
+
 /* ---------- Welcome ---------- */
 
 .welcome {

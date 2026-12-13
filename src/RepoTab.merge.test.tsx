@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Integration, MergeOutcome, RefInfo, RepoSnapshot, WorkingStatus } from "./types";
+import type { ConflictFile, Integration, MergeOutcome, RefInfo, RepoSnapshot, WorkingStatus } from "./types";
 
 const refs: RefInfo[] = [
   { name: "refs/heads/main", short: "main", kind: "local", target: "c2" },
@@ -42,7 +42,23 @@ const mergeBranch = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Pr
 const rebaseBranch = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Promise.resolve(done("rebased")));
 const resolveOperation = vi.fn<(...args: unknown[]) => Promise<Integration>>(() => Promise.resolve(done("merged")));
 const undoStep = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+/** Each file in conflict holds one conflict: "x" against "y". */
+const conflictFile = vi.fn((_path: string, file: string): Promise<ConflictFile> =>
+  Promise.resolve({
+    path: file,
+    inOurs: true,
+    inTheirs: true,
+    regions: [{ kind: "conflict", ours: ["x"], base: null, theirs: ["y"], oursLabel: "HEAD", theirsLabel: "feature" }],
+    reason: null,
+    crlf: false,
+    finalNewline: true,
+    fingerprint: file,
+  }),
+);
+const resolveConflict = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 vi.mock("./api", () => ({
+  conflictFile,
+  resolveConflict,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
   workingStatus,
@@ -209,6 +225,29 @@ describe("a stopped merge", () => {
 
     await user.click(within(banner).getByRole("button", { name: "Continue" }));
     expect(resolveOperation).toHaveBeenCalledWith("/repo", "merge", "continue");
+  });
+
+  it("resolves each file in the conflict editor, one after another", async () => {
+    const user = userEvent.setup();
+    const twoFiles: WorkingStatus = {
+      ...merging,
+      conflicted: ["a.txt", "b.txt"].map((path) => ({ path, oldPath: null, status: "conflicted" as const })),
+    };
+    workingStatus.mockResolvedValue(twoFiles);
+    await openTab();
+    const banner = await screen.findByRole("status", { name: "merge in progress" });
+    expect(banner).toHaveTextContent("Resolve them here or in your editor");
+    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+
+    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
+    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
+    workingStatus.mockResolvedValue({ ...twoFiles, conflicted: twoFiles.conflicted.slice(1) });
+    await user.click(screen.getByRole("button", { name: "Save and mark resolved" }));
+    expect(resolveConflict).toHaveBeenCalledWith("/repo", "a.txt", "y\n", "a.txt");
+
+    // On to the next file still in conflict.
+    await waitFor(() => expect(conflictFile).toHaveBeenLastCalledWith("/repo", "b.txt"));
+    await waitFor(() => expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("b.txt"));
   });
 
   it("asks before aborting", async () => {

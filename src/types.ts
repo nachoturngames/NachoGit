@@ -126,6 +126,42 @@ export interface Integration {
 /** What to do with a stopped merge or rebase. Only a rebase can skip. */
 export type OperationStep = "continue" | "skip" | "abort";
 
+// Mirrors src-tauri/src/git/conflict.rs.
+
+/** A run of lines both sides agree on, or a conflict between them. */
+export type ConflictRegion =
+  | { kind: "common"; lines: string[] }
+  | {
+      kind: "conflict";
+      ours: string[];
+      /** The common ancestor's lines, when git wrote them (diff3 and zdiff3 styles). */
+      base: string[] | null;
+      theirs: string[];
+      /** What git wrote after the markers, such as "HEAD" and "feature". */
+      oursLabel: string;
+      theirsLabel: string;
+    };
+
+/** A conflicted file, as the conflict editor shows it. */
+export interface ConflictFile {
+  path: string;
+  /** Whether each side has the file; false for a side that deleted it. */
+  inOurs: boolean;
+  inTheirs: boolean;
+  /** The working file split at its conflict markers; null when it can't be edited in the app. */
+  regions: ConflictRegion[] | null;
+  /** Why `regions` is null. */
+  reason: string | null;
+  crlf: boolean;
+  /** The file ends with a line break. */
+  finalNewline: boolean;
+  /** Identifies the file's content as read; saving checks it hasn't changed since. */
+  fingerprint: string;
+}
+
+/** Which side of a conflict to take for a whole file. */
+export type ConflictSide = "ours" | "theirs";
+
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
 export type CheckoutTarget =
   { kind: "local"; name: string } | { kind: "remote"; name: string } | { kind: "detached"; target: string };

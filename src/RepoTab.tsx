@@ -32,6 +32,7 @@ import { CommitGraph } from "./components/CommitGraph";
 import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
+import { ConflictView } from "./components/ConflictView";
 import { DiffView } from "./components/DiffView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
@@ -865,10 +866,18 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
-  /** Shows a conflicted file's diff, with the working changes alongside. */
+  /** Opens a conflicted file in the conflict editor, with the working changes alongside. */
   function showConflict(file: string) {
     setWipSelected(true);
     setDiffTarget({ kind: "working", file, oldFile: null, source: "unstaged" });
+  }
+
+  /** After `resolved` is saved: opens the next file still in conflict, or goes back to the graph. */
+  function showNextConflict(resolved: string) {
+    const left = status?.conflicted.map((e) => e.path).filter((p) => p !== resolved) ?? [];
+    const after = left.find((p) => p > resolved) ?? left[0];
+    if (after) showConflict(after);
+    else setDiffTarget(null);
   }
 
   // ---------- Stashes ----------
@@ -1087,7 +1096,20 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
             />
             <main className="graph">
-              {diffTarget ? (
+              {diffTarget?.kind === "working" && status?.conflicted.some((e) => e.path === diffTarget.file) ? (
+                <ConflictView
+                  key={diffTarget.file}
+                  repoPath={repo.path}
+                  file={diffTarget.file}
+                  operation={status.operation?.kind ?? null}
+                  onClose={() => setDiffTarget(null)}
+                  onResolved={showNextConflict}
+                  onChanged={refreshStatus}
+                  gitBusy={busy !== null}
+                  withLock={withLock}
+                  onConfirm={openDialog}
+                />
+              ) : diffTarget ? (
                 <DiffView
                   repoPath={repo.path}
                   target={diffTarget}
