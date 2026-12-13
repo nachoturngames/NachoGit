@@ -12,7 +12,7 @@ use super::remote::{self, PullMode};
 use super::repo;
 use super::status::{self, ChangeKind};
 use super::test_support::{bare_remote, clone_of, commit, git, git_at, temp_repo};
-use super::{cli, index, stash, undo};
+use super::{cli, history, index, stash, undo};
 
 fn head(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
@@ -699,5 +699,58 @@ fn undo_in_a_linked_worktree() {
         "the branch is still there"
     );
     let _ = fs::remove_dir_all(&wt);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- File history and blame ----------
+
+#[test]
+fn history_and_blame_of_an_odd_name_in_a_crlf_file() {
+    let dir = temp_repo("edge-history-odd");
+    fs::create_dir_all(dir.join("dossier é")).unwrap();
+    let old = "dossier é/ça va.txt";
+    commit(&dir, old, "un\r\ndeux\r\n", "one", 1_000);
+    git(&dir, &["mv", old, "dossier é/* tous.txt"]);
+    git(&dir, &["commit", "-q", "-m", "rename"]);
+    let new = "dossier é/* tous.txt";
+    commit(&dir, new, "un\r\nDEUX\r\n", "two", 3_000);
+
+    // The name holds a `*`, which must not match as a pattern.
+    commit(&dir, "dossier é/x tous.txt", "other\n", "other", 4_000);
+    let h = history::file_history(&dir, new).unwrap();
+    let got: Vec<_> = h
+        .entries
+        .iter()
+        .map(|e| (e.summary.as_str(), e.path.as_str()))
+        .collect();
+    assert_eq!(got, [("two", new), ("rename", new), ("one", old)]);
+
+    let b = history::blame(&dir, new, None).unwrap();
+    let got: Vec<_> = b
+        .lines
+        .iter()
+        .map(|l| (l.text.as_str(), b.commits[l.commit].summary.as_str()))
+        .collect();
+    // Line breaks are left off, CR and all.
+    assert_eq!(got, [("un", "one"), ("DEUX", "two")]);
+
+    // Blame a version from the history by the name it had then.
+    let first = &h.entries[2];
+    let b = history::blame(&dir, &first.path, Some(&first.id)).unwrap();
+    assert_eq!(b.lines.len(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn history_and_blame_in_a_repository_with_no_commits() {
+    let dir = temp_repo("edge-history-unborn");
+    fs::write(dir.join("f.txt"), "x\n").unwrap();
+    assert!(
+        history::file_history(&dir, "f.txt")
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(history::blame(&dir, "f.txt", None).is_err());
     let _ = fs::remove_dir_all(&dir);
 }

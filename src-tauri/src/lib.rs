@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use git::branch::CheckoutTarget;
 use git::diff::{DiffSource, FileDiff, HunkPick};
+use git::history::{Blame, FileHistory};
 use git::merge::{OperationKind, Step as OperationStep};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
@@ -214,6 +215,19 @@ async fn resolve_operation(
     step: OperationStep,
 ) -> Result<Integration, String> {
     blocking(move || git::undo::resolve_operation(&path, kind, step)).await
+}
+
+/// The commits that changed a file, following renames.
+#[tauri::command]
+async fn file_history(path: PathBuf, file: String) -> Result<FileHistory, String> {
+    blocking(move || git::history::file_history(&path, &file)).await
+}
+
+/// Which commit last changed each line of a file, in commit `rev` or in the
+/// working folder.
+#[tauri::command]
+async fn blame(path: PathBuf, file: String, rev: Option<String>) -> Result<Blame, String> {
+    blocking(move || git::history::blame(&path, &file, rev.as_deref())).await
 }
 
 #[tauri::command]
@@ -445,6 +459,8 @@ pub fn run() {
             working_status,
             working_file_diff,
             commit_file_diff,
+            file_history,
+            blame,
             stage_files,
             unstage_files,
             stage_all,

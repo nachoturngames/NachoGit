@@ -15,6 +15,8 @@ interface Props {
   /** The file open in the diff view, to highlight it. */
   openFile: DiffTarget | null;
   onOpenFile: (target: DiffTarget) => void;
+  /** Right-click on a file. */
+  onFileMenu?: (e: React.MouseEvent, entry: StatusEntry) => void;
   /** Called after staging changes, so status refreshes. */
   onChanged: () => Promise<void>;
   /** Called after a successful commit with how to undo it, so history reloads. */
@@ -168,6 +170,7 @@ export function StagingPanel(props: Props) {
           row={(e) => (
             <FileRow
               entry={e}
+              onMenu={props.onFileMenu}
               active={isOpen(e, "unstaged")}
               onOpen={() => open(e, "unstaged")}
               action="Mark resolved"
@@ -194,6 +197,7 @@ export function StagingPanel(props: Props) {
         row={(e) => (
           <FileRow
             entry={e}
+            onMenu={props.onFileMenu}
             active={isOpen(e, "unstaged")}
             onOpen={() => open(e, "unstaged")}
             action="Stage"
@@ -215,6 +219,7 @@ export function StagingPanel(props: Props) {
         row={(e) => (
           <FileRow
             entry={e}
+            onMenu={props.onFileMenu}
             active={isOpen(e, "staged")}
             onOpen={() => open(e, "staged")}
             action="Unstage"
@@ -335,6 +340,7 @@ function FileRow(props: {
   onAction: () => void;
   /** Offers to throw the file's unstaged changes away. */
   onDiscard?: () => void;
+  onMenu?: (e: React.MouseEvent, entry: StatusEntry) => void;
   disabled: boolean;
 }) {
   const { entry } = props;
@@ -343,6 +349,7 @@ function FileRow(props: {
     <li
       className={`file-row${props.active ? " active" : ""}`}
       onClick={props.onOpen}
+      onContextMenu={props.onMenu && ((e) => props.onMenu?.(e, entry))}
       title={entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path}
     >
       <span className={`file-status ${entry.status}`}>{LETTER[entry.status]}</span>

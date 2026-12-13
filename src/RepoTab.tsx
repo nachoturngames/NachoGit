@@ -33,6 +33,7 @@ import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextM
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { DiffView } from "./components/DiffView";
+import { FileHistoryView } from "./components/FileHistoryView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { Sidebar } from "./components/Sidebar";
@@ -55,6 +56,7 @@ import type {
   CommitDetails,
   CommitRow,
   DiffTarget,
+  FileView,
   Integration,
   OperationStep,
   PullMode,
@@ -170,6 +172,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(null);
   const [status, setStatus] = useState<WorkingStatus | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
+  /** A file's history or blame, shown in place of the graph when no diff is open. */
+  const [fileView, setFileView] = useState<FileView | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -234,6 +238,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         setSelected(next);
         setWipSelected(false);
         setDiffTarget(null);
+        setFileView(null);
         if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
       } catch (e) {
         if (seq === loadSeq.current) {
@@ -371,6 +376,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       setSelected(row);
       setWipSelected(false);
       setDiffTarget(null);
+      setFileView(null);
       setScrollRequest({ index: row, nonce: Date.now(), focus });
     },
     [rowById],
@@ -939,6 +945,47 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- File history and blame ----------
+
+  function showFileView(view: FileView) {
+    setDiffTarget(null);
+    setFileView(view);
+  }
+
+  /** Opens a file's diff from a panel, leaving any history or blame behind. */
+  function openDiff(target: DiffTarget) {
+    setFileView(null);
+    setDiffTarget(target);
+  }
+
+  /** Shows a commit from a file's history or blame in the graph, if the graph has it. */
+  function jumpFromFileView(id: string) {
+    if (rowById.has(id)) jumpTo(id);
+    else setNotice(`Commit ${shortId(id)} isn't among the commits loaded in the graph.`);
+  }
+
+  /** A file row's right-click menu. `rev` is the commit to blame in, or null for the working folder. */
+  function fileMenu(e: React.MouseEvent, file: string, rev: string | null, canBlame: boolean, hasHistory = true) {
+    e.preventDefault();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: "File history",
+          disabled: !hasHistory,
+          onSelect: () => showFileView({ file, mode: "history", rev: null }),
+        },
+        {
+          label: rev ? "Blame this version" : "Blame",
+          disabled: !canBlame,
+          title: canBlame ? undefined : "This version has no committed lines to blame",
+          onSelect: () => showFileView({ file, mode: "blame", rev }),
+        },
+      ],
+    });
+  }
+
   function refMenu(e: React.MouseEvent, ref: RefInfo) {
     e.preventDefault();
     const headBranch = status?.headBranch ?? repo?.headBranch;
@@ -1096,6 +1143,19 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   gitBusy={busy !== null}
                   withLock={withLock}
                   onConfirm={openDialog}
+                  onFileView={showFileView}
+                />
+              ) : fileView ? (
+                <FileHistoryView
+                  repoPath={repo.path}
+                  view={fileView}
+                  onChange={setFileView}
+                  onClose={() => setFileView(null)}
+                  onJump={jumpFromFileView}
+                  onChanged={refreshStatus}
+                  gitBusy={busy !== null}
+                  withLock={withLock}
+                  onConfirm={openDialog}
                 />
               ) : repo.commits.length === 0 && !dirty ? (
                 <p className="empty muted">This repository has no commits yet.</p>
@@ -1121,7 +1181,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 headBranch={repo.headBranch}
                 status={status}
                 openFile={diffTarget}
-                onOpenFile={setDiffTarget}
+                onOpenFile={openDiff}
+                onFileMenu={(e, entry) =>
+                  fileMenu(
+                    e,
+                    entry.path,
+                    null,
+                    !["untracked", "added", "deleted", "conflicted"].includes(entry.status),
+                    entry.status !== "untracked",
+                  )
+                }
                 onChanged={refreshStatus}
                 onCommitted={(step) => {
                   record(repo.path, step);
@@ -1144,8 +1213,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 onJump={jumpTo}
                 openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
                 onOpenFile={(f) =>
-                  selectedId && setDiffTarget({ kind: "commit", id: selectedId, file: f.path, oldFile: f.oldPath })
+                  selectedId && openDiff({ kind: "commit", id: selectedId, file: f.path, oldFile: f.oldPath })
                 }
+                onFileMenu={(e, f) => selectedId && fileMenu(e, f.path, selectedId, f.status !== "deleted")}
               />
             )}
             <PanelResizer />

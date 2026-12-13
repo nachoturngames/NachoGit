@@ -3,11 +3,13 @@ import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
+  Blame,
   CheckoutTarget,
   CloneProgress,
   CommitDetails,
   DiffSource,
   FileDiff,
+  FileHistory,
   HunkPick,
   Integration,
   OperationKind,
@@ -106,6 +108,16 @@ export function workingFileDiff(
 
 export function commitFileDiff(path: string, id: string, file: string, oldFile: string | null): Promise<FileDiff> {
   return invoke("commit_file_diff", { path, id, file, oldFile });
+}
+
+/** The commits that changed `file`, newest first, following renames. */
+export function fileHistory(path: string, file: string): Promise<FileHistory> {
+  return invoke("file_history", { path, file });
+}
+
+/** Which commit last changed each line of `file`, in commit `rev` or, if null, in the working folder. */
+export function blame(path: string, file: string, rev: string | null): Promise<Blame> {
+  return invoke("blame", { path, file, rev });
 }
 
 export function stageFiles(path: string, files: string[]): Promise<void> {
