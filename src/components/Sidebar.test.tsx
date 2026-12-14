@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { RefInfo, RepoSnapshot, WorktreeInfo } from "../types";
+import type { RefInfo, RepoSnapshot, SubmoduleInfo, WorktreeInfo } from "../types";
 import { Sidebar } from "./Sidebar";
 
 const stash = { name: "stash@{0}", id: "s1", message: "On main: half-done notes" };
@@ -13,6 +13,7 @@ const repo: RepoSnapshot = {
   refs: [],
   stashes: [stash],
   worktrees: [],
+  submodules: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -202,5 +203,53 @@ describe("Sidebar worktrees", () => {
     expect(screen.getByRole("button", { name: /Worktrees/ })).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "New worktree…" }));
     expect(onNewWorktree).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Sidebar submodules", () => {
+  const sub = (over: Partial<SubmoduleInfo>): SubmoduleInfo => ({
+    path: "vendor/lib",
+    name: "lib",
+    url: "https://example.com/lib.git",
+    recorded: "aaaaaaa111",
+    checkedOut: "aaaaaaa111",
+    state: "inStep",
+    changes: false,
+    ...over,
+  });
+
+  it("lists submodules with their state and opens a menu on click", async () => {
+    const user = userEvent.setup();
+    const submodules = [sub({}), sub({ path: "vendor/fonts", state: "notSetUp", checkedOut: null })];
+    const onSubmoduleMenu = vi.fn();
+    const onAddSubmodule = vi.fn();
+    render(
+      <Sidebar
+        repo={{ ...repo, submodules }}
+        headBranch="main"
+        ahead={0}
+        onJump={vi.fn()}
+        onCheckout={vi.fn()}
+        onRefMenu={vi.fn()}
+        onStashMenu={vi.fn()}
+        onSubmoduleMenu={onSubmoduleMenu}
+        onAddSubmodule={onAddSubmodule}
+      />,
+    );
+    const lib = screen.getByRole("button", { name: /^vendor\/lib/ });
+    expect(lib).toHaveTextContent("aaaaaaa");
+    const fonts = screen.getByRole("button", { name: /^vendor\/fonts/ });
+    expect(fonts).toHaveTextContent("not set up");
+    expect(fonts).toHaveClass("faded");
+    await user.click(lib);
+    expect(onSubmoduleMenu).toHaveBeenCalledWith(expect.anything(), submodules[0]);
+    await user.click(screen.getByRole("button", { name: "Add submodule…" }));
+    expect(onAddSubmodule).toHaveBeenCalledOnce();
+  });
+
+  it("starts closed when there are none", () => {
+    renderBranches();
+    expect(screen.getByRole("button", { name: /Submodules/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Add submodule…" })).toBeDisabled();
   });
 });

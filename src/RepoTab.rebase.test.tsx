@@ -12,6 +12,7 @@ const snapshot: RepoSnapshot = {
   refs: [{ name: "refs/heads/main", short: "main", kind: "local", target: "c3" }],
   stashes: [],
   worktrees: [],
+  submodules: [],
   commits: [row("c3", "Third"), row("c2", "Second"), row("c1", "First")],
   graph: { width: 1, runs: [], bends: [] },
 };

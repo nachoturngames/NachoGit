@@ -12,6 +12,7 @@ const snapshot = (path: string): RepoSnapshot => ({
   refs: [],
   stashes: [],
   worktrees: [],
+  submodules: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 });
@@ -41,6 +42,8 @@ vi.mock("./api", () => ({
   repoRoot,
   trackedFiles: () => Promise.resolve({ files: [], truncated: false }),
   workingStatus: () => Promise.resolve(clean),
+  listWorktrees: () => Promise.resolve([]),
+  listSubmodules: () => Promise.resolve([]),
   logError: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));

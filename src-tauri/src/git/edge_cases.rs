@@ -172,6 +172,9 @@ fn submodules_show_as_changes_but_are_not_diffed_as_text() {
     git(&dir, &["config", "diff.submodule", "log"]);
     let d = diff::working_file(&dir, "lib", None, DiffSource::Unstaged).unwrap();
     assert!(!d.line_ops, "a submodule can only be staged whole");
+    let moved = d.submodule.as_ref().unwrap();
+    assert_eq!(moved.new.as_deref(), Some(head(&inner).as_str()));
+    assert!(moved.old.is_some() && moved.old != moved.new && !moved.dirty);
     assert!(
         d.hunks[0]
             .lines

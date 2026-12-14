@@ -31,6 +31,8 @@ interface Props {
   onFileView?: (view: FileView) => void;
   /** Shown inside another view: no header, and Esc is left to that view. */
   embedded?: boolean;
+  /** Opens the submodule at this path in a tab; offered for a submodule's diff when given. */
+  onOpenSubmodule?: (path: string) => void;
 }
 
 /** Selected line indices per hunk id. */
@@ -46,6 +48,7 @@ export function DiffView({
   onConfirm,
   onFileView,
   embedded = false,
+  onOpenSubmodule,
 }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -284,68 +287,104 @@ export function DiffView({
             {working && diff.lineOps && ` Hunks and lines leave it out; ${verb.toLowerCase()} the file to include it.`}
           </p>
         )}
+        {diff?.submodule && (
+          <SubmoduleMove change={diff.submodule} onOpen={onOpenSubmodule && (() => onOpenSubmodule(diff.path))} />
+        )}
         {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
           <p className="diff-message muted">No changes left here.</p>
         )}
         {diff && working && !diff.conflict && !diff.lineOps && diff.hunks.length > 0 && (
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
-        {diff?.hunks.map((hunk) => {
-          const picked = selection.get(hunk.id);
-          const count = picked?.size ?? 0;
-          return (
-            <section key={hunk.id} className="hunk">
-              <div className="hunk-header">
-                <code>{hunk.header}</code>
-                {canPickLines && (
-                  <span className="hunk-actions">
-                    {staging && (
-                      <button className="discard-btn" onClick={() => confirmDiscard(hunk)} disabled={busy || gitBusy}>
-                        {count > 0 ? `Discard ${count} line${count === 1 ? "" : "s"}` : "Discard hunk"}
+        {!diff?.submodule &&
+          diff?.hunks.map((hunk) => {
+            const picked = selection.get(hunk.id);
+            const count = picked?.size ?? 0;
+            return (
+              <section key={hunk.id} className="hunk">
+                <div className="hunk-header">
+                  <code>{hunk.header}</code>
+                  {canPickLines && (
+                    <span className="hunk-actions">
+                      {staging && (
+                        <button className="discard-btn" onClick={() => confirmDiscard(hunk)} disabled={busy || gitBusy}>
+                          {count > 0 ? `Discard ${count} line${count === 1 ? "" : "s"}` : "Discard hunk"}
+                        </button>
+                      )}
+                      <button
+                        className={staging ? "stage-btn" : "unstage-btn"}
+                        onClick={() => applyHunk(hunk)}
+                        disabled={busy || gitBusy}
+                      >
+                        {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
                       </button>
-                    )}
-                    <button
-                      className={staging ? "stage-btn" : "unstage-btn"}
-                      onClick={() => applyHunk(hunk)}
-                      disabled={busy || gitBusy}
-                    >
-                      {count > 0 ? `${verb} ${count} line${count === 1 ? "" : "s"}` : `${verb} hunk`}
-                    </button>
-                  </span>
-                )}
-              </div>
-              <table className="hunk-lines">
-                <tbody>
-                  {hunk.lines.map((line, i) => (
-                    <tr
-                      key={i}
-                      className={`line ${line.kind}${picked?.has(i) ? " picked" : ""}${
-                        canPickLines && line.kind !== "context" ? " pickable" : ""
-                      }`}
-                      onMouseDown={(e) => {
-                        if (e.shiftKey) e.preventDefault();
-                        toggleLine(hunk, i, e.shiftKey);
-                      }}
-                    >
-                      <td className="ln">{line.oldNo ?? ""}</td>
-                      <td className="ln">{line.newNo ?? ""}</td>
-                      <td className="sign">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</td>
-                      <td className="text">
-                        {line.text}
-                        {line.noNewline && <span className="no-newline"> ⏎ no newline at end of file</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          );
-        })}
+                    </span>
+                  )}
+                </div>
+                <table className="hunk-lines">
+                  <tbody>
+                    {hunk.lines.map((line, i) => (
+                      <tr
+                        key={i}
+                        className={`line ${line.kind}${picked?.has(i) ? " picked" : ""}${
+                          canPickLines && line.kind !== "context" ? " pickable" : ""
+                        }`}
+                        onMouseDown={(e) => {
+                          if (e.shiftKey) e.preventDefault();
+                          toggleLine(hunk, i, e.shiftKey);
+                        }}
+                      >
+                        <td className="ln">{line.oldNo ?? ""}</td>
+                        <td className="ln">{line.newNo ?? ""}</td>
+                        <td className="sign">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</td>
+                        <td className="text">
+                          {line.text}
+                          {line.noNewline && <span className="no-newline"> ⏎ no newline at end of file</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            );
+          })}
         {diff?.truncated && <p className="diff-message muted">Diff cut short: it's too long to show in full.</p>}
         {canPickLines && diff && diff.hunks.length > 0 && (
           <p className="diff-hint muted">Click changed lines to pick them; shift-click picks a range.</p>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A submodule's change, said in words: its two `Subproject commit` lines aren't lines of a file. */
+function SubmoduleMove({ change, onOpen }: { change: NonNullable<FileDiff["submodule"]>; onOpen?: () => void }) {
+  const { old, new: next, dirty } = change;
+  return (
+    <div className="diff-message submodule-move">
+      <p>
+        {old && next && old !== next ? (
+          <>
+            Submodule moved from <code>{shortId(old)}</code> to <code>{shortId(next)}</code>.
+          </>
+        ) : next && !old ? (
+          <>
+            Submodule added at <code>{shortId(next)}</code>.
+          </>
+        ) : old && !next ? (
+          <>
+            Submodule removed. It was at <code>{shortId(old)}</code>.
+          </>
+        ) : (
+          <>Submodule at {next ? <code>{shortId(next)}</code> : "an unknown commit"}.</>
+        )}
+        {dirty && " It also has changed or untracked files inside, which this repository doesn't record."}
+      </p>
+      {onOpen && (
+        <button className="secondary" onClick={onOpen}>
+          Open submodule
+        </button>
+      )}
     </div>
   );
 }

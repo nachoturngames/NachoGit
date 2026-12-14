@@ -332,6 +332,32 @@ async fn prune_worktrees(path: PathBuf) -> Result<(), String> {
     blocking(move || git::worktree::prune(&path)).await
 }
 
+/// Sets up the submodules at `paths` if needed and checks out the commit
+/// the repository records in each.
+#[tauri::command]
+async fn update_submodules(path: PathBuf, paths: Vec<String>) -> Result<(), String> {
+    blocking(move || git::submodule::update(&path, &paths)).await
+}
+
+/// The repository's submodules, re-read on their own so a tab can catch up
+/// with what another tab changed inside one.
+#[tauri::command]
+async fn list_submodules(path: PathBuf) -> Result<Vec<git::submodule::SubmoduleInfo>, String> {
+    blocking(move || git::submodule::list(&path)).await
+}
+
+/// Copies submodule URLs from `.gitmodules` into the repository's config.
+#[tauri::command]
+async fn sync_submodules(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::submodule::sync(&path)).await
+}
+
+/// Clones `url` into `folder` and stages it as a submodule.
+#[tauri::command]
+async fn add_submodule(path: PathBuf, url: String, folder: String) -> Result<(), String> {
+    blocking(move || git::submodule::add(&path, &url, &folder)).await
+}
+
 #[tauri::command]
 async fn fetch(path: PathBuf) -> Result<(), String> {
     blocking(move || git::remote::fetch(&path)).await
@@ -593,6 +619,10 @@ pub fn run() {
             unlock_worktree,
             prune_worktrees,
             list_worktrees,
+            update_submodules,
+            list_submodules,
+            sync_submodules,
+            add_submodule,
             undo,
             redo,
             fetch,

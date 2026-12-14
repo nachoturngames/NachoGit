@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CommitRow, RepoSnapshot, WorkingStatus } from "../types";
+import type { CommitRow, RepoSnapshot, SubmoduleInfo, WorkingStatus } from "../types";
 import { buildCommands, searchPalette, type CommandContext } from "./palette";
 
 const repo: RepoSnapshot = {
@@ -16,6 +16,7 @@ const repo: RepoSnapshot = {
   ],
   stashes: [],
   worktrees: [],
+  submodules: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -45,6 +46,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     push: vi.fn(),
     newBranch: vi.fn(),
     newWorktree: vi.fn(),
+    updateSubmodules: vi.fn(),
+    addSubmodule: vi.fn(),
     stash: vi.fn(),
     applyStash: vi.fn(),
     undo: vi.fn(),
@@ -142,6 +145,41 @@ describe("worktree commands", () => {
     expect(open.map((c) => [c.label, c.detail])).toEqual([["Open worktree repo-x", "feat/x"]]);
     open[0].run();
     expect(ctx.openPath).toHaveBeenCalledWith("/repo-x");
+  });
+});
+
+describe("submodule commands", () => {
+  const sub = { name: null, url: null, recorded: "a1", changes: false };
+  const submodules = [
+    { ...sub, path: "lib", checkedOut: "a1", state: "inStep" as const },
+    { ...sub, path: "fonts", checkedOut: null, state: "notSetUp" as const },
+  ];
+
+  it("adds one once there's a commit", () => {
+    expect(find(context(), "submodule:add")?.disabled).toBeUndefined();
+    expect(find(context({ repo: { ...repo, headId: null } }), "submodule:add")?.disabled).toBe(
+      "Make a first commit first",
+    );
+  });
+
+  it("updates the ones out of step and opens the ones set up", () => {
+    expect(find(context(), "submodule:update")).toBeUndefined();
+    const ctx = context({ repo: { ...repo, submodules } });
+    const update = find(ctx, "submodule:update");
+    expect(update?.detail).toBe("1 to update");
+    update?.run();
+    expect(ctx.updateSubmodules).toHaveBeenCalledWith([submodules[1]]);
+    expect(find(ctx, "submodule:fonts")).toBeUndefined();
+    find(ctx, "submodule:lib")?.run();
+    expect(ctx.openPath).toHaveBeenCalledWith("/repo/lib");
+  });
+
+  it("says why there's nothing to update", () => {
+    const update = (subs: SubmoduleInfo[]) =>
+      find(context({ repo: { ...repo, submodules: subs } }), "submodule:update");
+    expect(update([submodules[0]])?.disabled).toBe("Every submodule is at its recorded commit");
+    const conflicted = { ...sub, path: "x", checkedOut: "b2", recorded: null, state: "conflicted" as const };
+    expect(update([submodules[0], conflicted])?.disabled).toBe("No submodules can be set up or updated");
   });
 });
 
