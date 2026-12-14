@@ -140,7 +140,7 @@ pub(super) fn git_dir(dir: &Path) -> Result<PathBuf> {
 }
 
 /// The commit `rev` names, refusing anything git would read as an option.
-fn commit_of(dir: &Path, rev: &str) -> Result<String> {
+pub(super) fn commit_of(dir: &Path, rev: &str) -> Result<String> {
     if rev.is_empty() || rev.starts_with('-') {
         bail!("'{rev}' isn't a branch or commit");
     }
@@ -191,7 +191,7 @@ fn require_local(dir: &Path, name: &str) -> Result<()> {
 
 /// Checks that nothing is in the way of starting a merge or rebase, and
 /// returns the status it read.
-fn ready(dir: &Path) -> Result<WorkingStatus> {
+pub(super) fn ready(dir: &Path) -> Result<WorkingStatus> {
     let st = status::read(dir)?;
     if let Some(op) = &st.operation {
         bail!(
@@ -217,7 +217,7 @@ fn branch_tip(dir: &Path, name: &str) -> Result<String> {
 
 /// The conflicted files, once a command has stopped. None when git isn't
 /// in the middle of `kind`, so the failure was something else.
-fn stopped(dir: &Path, kind: OperationKind) -> Result<Option<Outcome>> {
+pub(super) fn stopped(dir: &Path, kind: OperationKind) -> Result<Option<Outcome>> {
     let st = status::read(dir)?;
     if st.operation.as_ref().map(|op| op.kind) != Some(kind) {
         return Ok(None);

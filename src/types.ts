@@ -125,6 +125,40 @@ export interface Integration {
   step: UndoStep | null;
 }
 
+// Mirrors src-tauri/src/git/rebase.rs.
+
+/** The commits an interactive rebase from `base` would replay. */
+export interface RebasePlan {
+  /** The branch checked out, which the rebase rewrites. */
+  branch: string;
+  /** The commit they're replayed onto, which stays as it is. */
+  base: string;
+  baseSummary: string;
+  /** Oldest first, the order git replays them in. */
+  commits: PlanCommit[];
+}
+
+export interface PlanCommit {
+  id: string;
+  summary: string;
+  /** The whole message. */
+  message: string;
+  author: string;
+  /** Author time, in seconds since the epoch. */
+  time: number;
+}
+
+/** What to do with a commit: squash and fixup meld it into the one before; fixup drops its message. */
+export type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+/** One line of the todo list, oldest first. */
+export interface TodoItem {
+  id: string;
+  action: RebaseAction;
+  /** The new message, for "reword". */
+  message: string | null;
+}
+
 /** What to do with a stopped merge or rebase. Only a rebase can skip. */
 export type OperationStep = "continue" | "skip" | "abort";
 

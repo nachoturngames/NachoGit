@@ -17,7 +17,9 @@ import type {
   OperationKind,
   OperationStep,
   PullMode,
+  RebasePlan,
   RepoSnapshot,
+  TodoItem,
   TrackedFiles,
   UndoStep,
   WorkingStatus,
@@ -221,6 +223,16 @@ export function mergeBranch(path: string, source: string, into: string, noFf: bo
 /** Rebases the local branch `branch` onto `onto` (a full ref name or commit id), leaving `branch` checked out. */
 export function rebaseBranch(path: string, branch: string, onto: string): Promise<Integration> {
   return invoke("rebase_branch", { path, branch, onto });
+}
+
+/** The commits after `base` on the branch checked out, for editing them. Refuses a range with a merge in it. */
+export function rebasePlan(path: string, base: string): Promise<RebasePlan> {
+  return invoke("rebase_plan", { path, base });
+}
+
+/** Rebases the branch checked out onto `base` as `todo` (every planned commit, oldest first) says. */
+export function rebaseInteractive(path: string, base: string, todo: TodoItem[]): Promise<Integration> {
+  return invoke("rebase_interactive", { path, base, todo });
 }
 
 /**

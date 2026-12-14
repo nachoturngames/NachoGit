@@ -159,6 +159,21 @@ pub fn write_no_editor(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     )
 }
 
+/// Runs `git rebase -i`, with `editor` as the shell command git runs on its
+/// todo list (it appends the list's path), and no editor for messages.
+pub fn write_rebase_interactive(dir: &Path, args: &[&str], editor: &str) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            no_editor: true,
+            sequence_editor: Some(editor),
+            ..Opts::default()
+        },
+    )
+}
+
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
 /// stopping it if it goes [`NETWORK_IDLE_TIMEOUT`] without a sign of life.
 pub fn network(dir: &Path, access: Access, args: &[&str]) -> Result<Vec<u8>> {
@@ -243,6 +258,8 @@ struct Opts<'a> {
     watch: Option<Watch<'a>>,
     /// Keeps git from opening an editor; see [`write_no_editor`].
     no_editor: bool,
+    /// The command git runs to edit a rebase's todo list.
+    sequence_editor: Option<&'a str>,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -253,6 +270,7 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         untranslated,
         watch,
         no_editor,
+        sequence_editor,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
@@ -263,6 +281,9 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
     }
     if no_editor {
         cmd.env("GIT_EDITOR", "true");
+    }
+    if let Some(editor) = sequence_editor {
+        cmd.env("GIT_SEQUENCE_EDITOR", editor);
     }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:

@@ -15,6 +15,8 @@ import {
   pull,
   push,
   rebaseBranch,
+  rebaseInteractive,
+  rebasePlan,
   redoStep,
   renameBranch,
   repoRoot,
@@ -38,6 +40,7 @@ import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
+import { RebaseEditor } from "./components/RebaseEditor";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
@@ -65,10 +68,12 @@ import type {
   Integration,
   OperationStep,
   PullMode,
+  RebasePlan,
   RefInfo,
   RepoSnapshot,
   StashInfo,
   TabTarget,
+  TodoItem,
   UndoStep,
   WorkingStatus,
 } from "./types";
@@ -166,6 +171,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
+  // The interactive rebase being set up, for the repository at `path`.
+  const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const [cloning, setCloning] = useState<{
     job: CloneJob;
     progress: CloneProgress | null;
@@ -1080,6 +1087,55 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
 
+  /** Why the commits after `id` can't be edited now, or null if they can. */
+  function editCommitsBlocked(id: string): string | null {
+    if (!repo) return "No repository is open";
+    const blocked = integrationBlocked();
+    if (blocked) return blocked;
+    if (!(status?.headBranch ?? repo.headBranch)) return "Check out a branch first";
+    if (id === repo.headId) return "There are no commits after this one on the branch";
+    return null;
+  }
+
+  /** Opens the rebase editor for the commits after `id` on the branch checked out. */
+  async function editCommitsAfter(id: string) {
+    const path = repo?.path;
+    if (!path || editCommitsBlocked(id)) return;
+    setNotice(null);
+    const st = status;
+    const tracked =
+      st && (st.staged.length > 0 || st.conflicted.length > 0 || st.unstaged.some((f) => f.status !== "untracked"));
+    if (tracked) {
+      setError("You have uncommitted changes. Commit or stash them first, then edit commits.", {
+        label: "Stash changes…",
+        run: stashChanges,
+      });
+      return;
+    }
+    try {
+      const plan = await rebasePlan(path, id);
+      if (path === activePath.current) setRebasing({ path, plan });
+    } catch (e) {
+      if (path === activePath.current) setError(e);
+    }
+  }
+
+  function startRebase(todo: TodoItem[]) {
+    const current = rebasing;
+    setRebasing(null);
+    if (!current || current.path !== repo?.path) return;
+    const { branch, base } = current.plan;
+    void runGit(
+      `Rebasing ${branch}…`,
+      async (path) => reportOutcome(await rebaseInteractive(path, base, todo), `${branch} is unchanged.`),
+      {
+        selectHead: true,
+        followUp: (message) =>
+          /uncommitted changes/.test(message) ? { label: "Stash changes…", run: stashChanges } : undefined,
+      },
+    );
+  }
+
   function commitMenu(e: React.MouseEvent, index: number) {
     e.preventDefault();
     const c = repo?.commits[index];
@@ -1099,6 +1155,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         label: "Check out this commit (detached HEAD)",
         disabled: c.id === repo.headId && !headBranch,
         onSelect: () => checkoutCommit(c),
+      },
+      "separator",
+      {
+        label: "Edit commits after this one…",
+        title: editCommitsBlocked(c.id) ?? "Reorder, reword, squash or drop the commits after this one",
+        disabled: editCommitsBlocked(c.id) !== null,
+        onSelect: () => void editCommitsAfter(c.id),
       },
     ];
     setMenu({ x: e.clientX, y: e.clientY, items });
@@ -1430,6 +1493,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         )}
 
         {dialog && <Dialog key={dialog.title} spec={dialog} onClose={() => closeDialog(dialog)} />}
+        {rebasing && rebasing.path === repo?.path && (
+          <RebaseEditor plan={rebasing.plan} onStart={startRebase} onClose={() => setRebasing(null)} />
+        )}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
         {paletteContext && (
