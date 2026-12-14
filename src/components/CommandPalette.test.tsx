@@ -20,6 +20,7 @@ const repo: RepoSnapshot = {
   refs: [{ name: "refs/heads/main", short: "main", kind: "local", target: "c1" }],
   stashes: [],
   worktrees: [],
+  submodules: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -31,6 +32,8 @@ function context(): CommandContext {
     "push",
     "newBranch",
     "newWorktree",
+    "updateSubmodules",
+    "addSubmodule",
     "stash",
     "applyStash",
     "undo",

@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::cli;
 use super::graph::{self, GraphData};
 use super::worktree::{self, WorktreeInfo};
+use super::submodule::{self, SubmoduleInfo};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,8 @@ pub struct RepoSnapshot {
     pub stashes: Vec<StashInfo>,
     /// Every worktree of the repository, the main one first.
     pub worktrees: Vec<WorktreeInfo>,
+    /// The repository's submodules, by path. Nested ones aren't listed.
+    pub submodules: Vec<SubmoduleInfo>,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -208,6 +211,11 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         refs,
         stashes: read_stashes(&root),
         worktrees,
+        // Like stashes, a failure here shouldn't stop the repository from opening.
+        submodules: submodule::list(&root).unwrap_or_else(|e| {
+            log::warn!("couldn't list submodules: {e:#}");
+            Vec::new()
+        }),
         commits,
         graph: graph_data,
     })

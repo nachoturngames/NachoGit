@@ -1367,6 +1367,16 @@ kbd {
   margin: 8px 12px;
 }
 
+.submodule-move {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.submodule-move p {
+  margin: 0;
+}
+
 .diff-message.error {
   color: var(--danger);
   white-space: pre-wrap;

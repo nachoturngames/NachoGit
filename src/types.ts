@@ -50,6 +50,24 @@ export interface NewWorktree {
   open: boolean;
 }
 
+/** Mirrors `SubmoduleInfo` in src-tauri/src/git/submodule.rs. */
+export interface SubmoduleInfo {
+  /** Path inside the repository, with `/` separators. */
+  path: string;
+  /** Its name in `.gitmodules`; null when `.gitmodules` doesn't list it. */
+  name: string | null;
+  url: string | null;
+  /** The commit this repository records for it; null when it's only in `.gitmodules`. */
+  recorded: string | null;
+  /** The commit checked out inside it; null when it isn't set up. */
+  checkedOut: string | null;
+  state: SubmoduleState;
+  /** Whether files inside it are changed or untracked. */
+  changes: boolean;
+}
+
+export type SubmoduleState = "notSetUp" | "inStep" | "moved" | "conflicted";
+
 export interface CommitRow {
   id: string;
   summary: string;
@@ -77,6 +95,8 @@ export interface RepoSnapshot {
   stashes: StashInfo[];
   /** Every worktree of the repository, the main one first. */
   worktrees: WorktreeInfo[];
+  /** The repository's submodules, by path. Nested ones aren't listed. */
+  submodules: SubmoduleInfo[];
   commits: CommitRow[];
   graph: GraphData;
 }
@@ -273,6 +293,8 @@ export interface FileDiff {
   conflict: boolean;
   /** File mode change, which hunk and line staging leave out. */
   modeChange: { old: string; new: string } | null;
+  /** Set when the path is a submodule: the commits it moved between (null for added or removed). */
+  submodule: { old: string | null; new: string | null; dirty: boolean } | null;
   hunks: Hunk[];
 }
 

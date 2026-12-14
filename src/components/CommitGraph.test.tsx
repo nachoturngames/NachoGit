@@ -24,6 +24,7 @@ const repo: RepoSnapshot = {
   refs: [branch("main"), branch("fix/crash"), branch("many/branch-01")],
   stashes: [],
   worktrees: [],
+  submodules: [],
   commits: [{ id: "c1", summary: "First", author: "Ada", time: 0, col: 0, color: 0, merge: false }],
   graph: { width: 1, runs: [], bends: [] },
 };

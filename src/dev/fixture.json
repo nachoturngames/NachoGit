@@ -682,6 +682,26 @@
         "path": "/home/ada/demo-feature-login",
         "prunable": null
       }
+    ],
+    "submodules": [
+      {
+        "changes": false,
+        "checkedOut": "5d41402abc4b2a76b9719d911017c592ae1d6b8a",
+        "name": "vendor/icons",
+        "path": "vendor/icons",
+        "recorded": "5d41402abc4b2a76b9719d911017c592ae1d6b8a",
+        "state": "inStep",
+        "url": "https://github.com/example/icons.git"
+      },
+      {
+        "changes": false,
+        "checkedOut": null,
+        "name": "vendor/fonts",
+        "path": "vendor/fonts",
+        "recorded": "7c4a8d09ca3762af61e59520943dc26494f8941b",
+        "state": "notSetUp",
+        "url": "https://github.com/example/fonts.git"
+      }
     ]
   },
   "status": {

@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import {
   addWorktree,
   listWorktrees,
+  addSubmodule,
   checkout,
   cloneRepo,
   commitDetails,
@@ -29,10 +30,12 @@ import {
   stashApply,
   stashDrop,
   stashPush,
+  syncSubmodules,
   UNDO_LOCAL_CHANGES,
   undoStep,
   unlockWorktree,
   lockWorktree,
+  updateSubmodules,
   workingStatus,
 } from "./api";
 import { CloneDialog } from "./components/CloneDialog";
@@ -50,6 +53,7 @@ import { RebaseEditor } from "./components/RebaseEditor";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
+import { SubmoduleDialog } from "./components/SubmoduleDialog";
 import { TabActive } from "./components/TabActive";
 import { Toolbar } from "./components/Toolbar";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
@@ -64,6 +68,7 @@ import { findCommits, stepMatch } from "./lib/search";
 import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
+import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import type {
   CheckoutTarget,
@@ -81,6 +86,7 @@ import type {
   RefInfo,
   RepoSnapshot,
   StashInfo,
+  SubmoduleInfo,
   TabTarget,
   TodoItem,
   UndoStep,
@@ -182,6 +188,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [recent, setRecent] = useState<string[]>(recentRepos);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
+  const [submoduleDialog, setSubmoduleDialog] = useState(false);
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const planRequest = useRef(0);
@@ -1176,6 +1183,89 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Submodules ----------
+
+  function openSubmodule(sub: SubmoduleInfo) {
+    if (repo && sub.checkedOut) void openPath(submoduleFolder(repo.path, sub));
+  }
+
+  /** Sets up the submodules at `paths` if needed and checks out their recorded commits. */
+  function updateSubs(subs: SubmoduleInfo[]) {
+    if (subs.length === 0) return;
+    const label = subs.length === 1 ? `Updating ${subs[0].path}…` : "Updating submodules…";
+    void runGit(label, (path) =>
+      updateSubmodules(
+        path,
+        subs.map((s) => s.path),
+      ),
+    );
+  }
+
+  function submoduleMenu(e: React.MouseEvent, sub: SubmoduleInfo) {
+    e.preventDefault();
+    const idle = busy === null;
+    const behind = outOfStep(repo?.submodules ?? []);
+    const items: MenuItem[] = [
+      {
+        label: "Open in a new tab",
+        disabled: !sub.checkedOut,
+        title: sub.checkedOut ? undefined : "Set it up first",
+        onSelect: () => openSubmodule(sub),
+      },
+      "separator",
+      sub.state === "notSetUp"
+        ? {
+            label: "Set up",
+            disabled: !idle || !sub.recorded,
+            title: sub.recorded ? "Clones it and checks out the recorded commit" : "No commit is recorded for it",
+            onSelect: () => updateSubs([sub]),
+          }
+        : {
+            label: "Check out the recorded commit",
+            disabled: !idle || sub.state !== "moved",
+            title:
+              sub.state === "moved"
+                ? "Puts it back at the commit this repository records. Commits made inside it stay there."
+                : sub.state === "conflicted"
+                  ? "Check out the commit you want inside it, then stage it"
+                  : "It's at the recorded commit already",
+            onSelect: () => updateSubs([sub]),
+          },
+    ];
+    if (behind.length > 1) {
+      items.push({
+        label: `Set up and update all ${behind.length}`,
+        disabled: !idle,
+        onSelect: () => updateSubs(behind),
+      });
+    }
+    items.push("separator", {
+      label: "Sync URLs from .gitmodules",
+      disabled: !idle,
+      title: "Copies each submodule's URL from .gitmodules into this repository's settings",
+      onSelect: () => void runGit("Syncing submodule URLs…", syncSubmodules),
+    });
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
+  function openSubmoduleDialog() {
+    setMenu(null);
+    setSubmoduleDialog(true);
+  }
+
+  function createSubmodule(url: string, folder: string): Promise<string | void> {
+    const path = repo?.path;
+    if (!path) return Promise.resolve();
+    return withLock("Adding submodule…", async () => {
+      try {
+        await addSubmodule(path, url, folder);
+      } catch (e) {
+        return String(e);
+      }
+      await load(path, true, true);
+    });
+  }
+
   // ---------- File history and blame ----------
 
   function showFileView(view: FileView) {
@@ -1426,6 +1516,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         push: doPush,
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
+        updateSubmodules: updateSubs,
+        addSubmodule: openSubmoduleDialog,
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),
@@ -1547,6 +1639,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onOpenWorktree={openWorktree}
               onWorktreeMenu={worktreeMenu}
               onNewWorktree={repo.commits.length > 0 ? () => openWorktreeDialog() : undefined}
+              onSubmoduleMenu={submoduleMenu}
+              onAddSubmodule={repo.headId !== null ? openSubmoduleDialog : undefined}
             />
             <main className="graph">
               {diffTarget?.kind === "working" && status?.conflicted.some((e) => e.path === diffTarget.file) ? (
@@ -1573,6 +1667,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   withLock={withLock}
                   onConfirm={openDialog}
                   onFileView={showFileView}
+                  onOpenSubmodule={(file) => {
+                    const sub = repo.submodules.find((s) => s.path === file);
+                    if (sub) openSubmodule(sub);
+                  }}
                 />
               ) : fileView ? (
                 <FileHistoryView
@@ -1718,6 +1816,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             onClose={() => setWorktreeDialog(null)}
           />
         )}
+        {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
         {paletteContext && (

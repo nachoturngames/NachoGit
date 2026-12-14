@@ -27,10 +27,23 @@ pub struct FileDiff {
     /// The file mode changed, e.g. it became executable. Hunk and line
     /// operations leave this out; staging the whole file includes it.
     pub mode_change: Option<ModeChange>,
+    /// Set when the path is a submodule: the commits it moved between.
+    pub submodule: Option<SubmoduleChange>,
     pub hunks: Vec<Hunk>,
     /// Git's file header (`diff --git` … `+++`), reused verbatim in patches.
     #[serde(skip)]
     header: Vec<String>,
+}
+
+/// A submodule's change: the commit recorded before and after. None on one
+/// side means it was added or removed.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmoduleChange {
+    pub old: Option<String>,
+    pub new: Option<String>,
+    /// The working folder's side has changed or untracked files inside it.
+    pub dirty: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -170,9 +183,11 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
         truncated: false,
         conflict: false,
         mode_change: None,
+        submodule: None,
         hunks: Vec::new(),
         header: Vec::new(),
     };
+    let mut gitlink = false;
     let mut in_header = true;
     let mut old_no = 0;
     let mut new_no = 0;
@@ -231,6 +246,7 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
             .find_map(|p| line.strip_prefix(p));
             if line.starts_with("index ") && line.ends_with(" 160000") || mode == Some("160000") {
                 diff.line_ops = false;
+                gitlink = true;
             }
             if line.starts_with("new file mode")
                 || line.starts_with("deleted file mode")
@@ -301,10 +317,44 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
     if diff.binary || diff.hunks.is_empty() {
         diff.line_ops = false;
     }
+    if gitlink && !diff.conflict {
+        diff.submodule = Some(submodule_change(&diff.hunks));
+    }
     for hunk in &mut diff.hunks {
         hunk.id = fingerprint(hunk);
     }
     diff
+}
+
+/// Reads a submodule's `Subproject commit <id>` lines. `--submodule=short`
+/// marks the working folder's side `-dirty` when it has changes inside.
+fn submodule_change(hunks: &[Hunk]) -> SubmoduleChange {
+    let mut change = SubmoduleChange {
+        old: None,
+        new: None,
+        dirty: false,
+    };
+    for line in hunks.iter().flat_map(|h| &h.lines) {
+        let Some(id) = line.text.strip_prefix("Subproject commit ") else {
+            continue;
+        };
+        let (id, dirty) = match id.strip_suffix("-dirty") {
+            Some(id) => (id, true),
+            None => (id, false),
+        };
+        match line.kind {
+            LineKind::Del => change.old = Some(id.to_owned()),
+            LineKind::Add => {
+                change.new = Some(id.to_owned());
+                change.dirty |= dirty;
+            }
+            LineKind::Context => {
+                change.old = Some(id.to_owned());
+                change.new = Some(id.to_owned());
+            }
+        }
+    }
+    change
 }
 
 /// A stable hash (64-bit FNV-1a) of everything shown for a hunk.
@@ -597,7 +647,32 @@ index 1111111..2222222 100644
 
         let submodule = "diff --git a/lib b/lib\nnew file mode 160000\nindex 0000000..1234567\n\
              --- /dev/null\n+++ b/lib\n@@ -0,0 +1 @@\n+Subproject commit 1234567\n";
-        assert!(!parse("lib", submodule.as_bytes()).line_ops);
+        let added = parse("lib", submodule.as_bytes());
+        assert!(!added.line_ops);
+        assert_eq!(
+            added.submodule,
+            Some(SubmoduleChange {
+                old: None,
+                new: Some("1234567".into()),
+                dirty: false
+            })
+        );
+        // A file whose name mentions the mode isn't a submodule.
+        assert_eq!(parse("notes mode 160000", raw.as_bytes()).submodule, None);
+    }
+
+    #[test]
+    fn reads_a_moved_submodule() {
+        let raw = "diff --git a/lib b/lib\nindex aaaaaaa..bbbbbbb 160000\n--- a/lib\n+++ b/lib\n\
+             @@ -1 +1 @@\n-Subproject commit aaaaaaa\n+Subproject commit bbbbbbb-dirty\n";
+        assert_eq!(
+            parse("lib", raw.as_bytes()).submodule,
+            Some(SubmoduleChange {
+                old: Some("aaaaaaa".into()),
+                new: Some("bbbbbbb".into()),
+                dirty: true
+            })
+        );
     }
 
     #[test]

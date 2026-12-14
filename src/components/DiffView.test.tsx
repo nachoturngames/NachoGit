@@ -9,6 +9,7 @@ const diffOf = (kinds: LineKind[], binary = false): FileDiff => ({
   lineOps: true,
   conflict: false,
   modeChange: null,
+  submodule: null,
   truncated: false,
   hunks: [
     {
@@ -103,5 +104,46 @@ describe("DiffView's history and blame buttons", () => {
     renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null }, true);
     await waitFor(() => expect(screen.getByText("line 1")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Graph/ })).toBeNull();
+  });
+});
+
+describe("DiffView for a submodule", () => {
+  const moved = (change: NonNullable<FileDiff["submodule"]>): FileDiff => ({
+    ...diffOf(["del", "add"]),
+    path: "lib",
+    lineOps: false,
+    submodule: change,
+  });
+
+  it("says which commits it moved between instead of showing its lines, and opens it", async () => {
+    const user = userEvent.setup();
+    workingFileDiff.mockResolvedValueOnce(moved({ old: "aaaaaaa111", new: "bbbbbbb222", dirty: true }));
+    const onOpenSubmodule = vi.fn();
+    render(
+      <DiffView
+        repoPath="/repo"
+        target={{ kind: "working", file: "lib", oldFile: null, source: "unstaged" }}
+        onClose={() => {}}
+        onChanged={() => Promise.resolve()}
+        gitBusy={false}
+        withLock={(_label, change) => change()}
+        onConfirm={() => {}}
+        onOpenSubmodule={onOpenSubmodule}
+      />,
+    );
+    expect(await screen.findByText(/Submodule moved from/)).toHaveTextContent(
+      "Submodule moved from aaaaaaa to bbbbbbb. It also has changed or untracked files inside",
+    );
+    expect(screen.queryByText("line 0")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open submodule" }));
+    expect(onOpenSubmodule).toHaveBeenCalledWith("lib");
+  });
+
+  it("says when one was added or removed", async () => {
+    commitFileDiff.mockResolvedValueOnce(moved({ old: null, new: "ccccccc333", dirty: false }));
+    renderDiff({ kind: "commit", id: "c1", file: "lib", oldFile: null });
+    expect(await screen.findByText(/Submodule added at/)).toHaveTextContent("Submodule added at ccccccc.");
+    // Without a way to open it, there's no button.
+    expect(screen.queryByRole("button", { name: "Open submodule" })).toBeNull();
   });
 });

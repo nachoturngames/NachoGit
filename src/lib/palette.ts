@@ -1,9 +1,19 @@
-import type { CommitRow, PullMode, RefInfo, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
+import type {
+  CommitRow,
+  PullMode,
+  RefInfo,
+  RepoSnapshot,
+  StashInfo,
+  SubmoduleInfo,
+  UndoStep,
+  WorkingStatus,
+} from "../types";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
 import { changeCount } from "./status";
 import { THEME_CHOICES, type ThemeChoice } from "./theme";
+import { outOfStep, submoduleFolder } from "./submodule";
 import { describeStep } from "./undo";
 import { cantOpen, folderName, worktreeCheckout } from "./worktree";
 
@@ -47,6 +57,9 @@ export interface CommandContext {
   push: () => void;
   newBranch: () => void;
   newWorktree: () => void;
+  /** Sets up the submodules given if needed and checks out their recorded commits. */
+  updateSubmodules: (subs: SubmoduleInfo[]) => void;
+  addSubmodule: () => void;
   stash: () => void;
   applyStash: (stash: StashInfo, pop: boolean) => void;
   undo: () => void;
@@ -170,7 +183,36 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
           detail: worktreeCheckout(w),
           run: () => ctx.openPath(w.path),
         })),
+      {
+        key: "submodule:add",
+        kind: "command",
+        label: "Add submodule…",
+        disabled: repo.headId ? notIdle : "Make a first commit first",
+        run: ctx.addSubmodule,
+      },
     );
+    if (repo.submodules.length > 0) {
+      const behind = outOfStep(repo.submodules);
+      repoCommands.push(
+        {
+          key: "submodule:update",
+          kind: "command",
+          label: "Set up and update submodules",
+          detail: behind.length > 0 ? `${behind.length} to update` : undefined,
+          disabled: behind.length > 0 ? notIdle : "Every submodule is at its recorded commit",
+          run: () => ctx.updateSubmodules(behind),
+        },
+        // Submodules open in a tab of their own, like other repositories.
+        ...repo.submodules
+          .filter((s) => s.checkedOut !== null)
+          .map((s) => ({
+            key: `submodule:${s.path}`,
+            kind: "command" as const,
+            label: `Open submodule ${s.path}`,
+            run: () => ctx.openPath(submoduleFolder(repo.path, s)),
+          })),
+      );
+    }
   }
 
   const others = ctx.recent.filter((p) => p !== repo?.path);

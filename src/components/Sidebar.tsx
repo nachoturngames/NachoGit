@@ -3,7 +3,8 @@ import { laneColor } from "../lib/colors";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
 import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
-import type { RefInfo, RepoSnapshot, StashInfo, WorktreeInfo } from "../types";
+import { submoduleStatus, submoduleTitle } from "../lib/submodule";
+import type { RefInfo, RepoSnapshot, StashInfo, SubmoduleInfo, WorktreeInfo } from "../types";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -30,6 +31,10 @@ interface Props {
   onWorktreeMenu?: (e: React.MouseEvent, worktree: WorktreeInfo) => void;
   /** The + on the Worktrees header; undefined shows it disabled. */
   onNewWorktree?: () => void;
+  /** Click or right-click on a submodule: open, set up or update it. */
+  onSubmoduleMenu?: (e: React.MouseEvent, submodule: SubmoduleInfo) => void;
+  /** The + on the Submodules header; undefined shows it disabled. */
+  onAddSubmodule?: () => void;
 }
 
 export function Sidebar(props: Props) {
@@ -72,6 +77,7 @@ export function Sidebar(props: Props) {
   const shownTags = tags.filter((r) => matches(r.short));
   const shownStashes = repo.stashes.filter((s) => matches(s.message));
   const shownWorktrees = repo.worktrees.filter((w) => matches(w.path) || matches(w.branch ?? ""));
+  const shownSubmodules = repo.submodules.filter((s) => matches(s.path));
   const shownRemotes = remotes
     .map(([name, refs]) => [name, refs.filter((r) => matches(r.short))] as const)
     .filter(([, refs]) => refs.length > 0);
@@ -111,7 +117,7 @@ export function Sidebar(props: Props) {
     );
   };
 
-  const sections = 5;
+  const sections = 6;
   return (
     <aside className="sidebar">
       <input
@@ -207,6 +213,27 @@ export function Sidebar(props: Props) {
               onClick={() => w.head && onJump(w.head)}
               onDoubleClick={() => cantOpen(w) === null && props.onOpenWorktree?.(w)}
               onContextMenu={(e) => props.onWorktreeMenu?.(e, w)}
+            />
+          ))}
+        </Section>
+        <Section
+          title="Submodules"
+          count={shownSubmodules.length}
+          startOpen={repo.submodules.length > 0}
+          index={5}
+          of={sections}
+          action={{ label: "Add submodule…", run: props.onAddSubmodule }}
+        >
+          {shownSubmodules.map((s) => (
+            <Item
+              key={s.path}
+              label={s.path}
+              icon="folder"
+              faded={s.state === "notSetUp"}
+              meta={submoduleStatus(s)}
+              title={submoduleTitle(s)}
+              onClick={(e) => props.onSubmoduleMenu?.(e, s)}
+              onContextMenu={(e) => props.onSubmoduleMenu?.(e, s)}
             />
           ))}
         </Section>
@@ -344,7 +371,7 @@ function Item(props: {
   icon?: "tag" | "stash" | "folder";
   meta?: string;
   active?: boolean;
-  /** Dims the row, for something that's gone missing. */
+  /** Dims the row, for something that's gone missing or isn't there yet. */
   faded?: boolean;
   title?: string;
   onClick?: (e: React.MouseEvent) => void;
