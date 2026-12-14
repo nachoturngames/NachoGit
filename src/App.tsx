@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { launchPath, repoRoot } from "./api";
 import { TabBar } from "./components/TabBar";
@@ -64,9 +64,16 @@ function modalOpen(): boolean {
 function useTheme() {
   const [choice, setChoiceState] = useState<ThemeChoice>(savedTheme);
   const [light, setLight] = useState(systemIsLight);
-  useEffect(() => watchSystemTheme(() => setLight(systemIsLight())), []);
+  useEffect(() => {
+    const update = () => setLight(systemIsLight());
+    const stop = watchSystemTheme(update);
+    // In case it changed between the first render and now.
+    update();
+    return stop;
+  }, []);
   const theme = resolveTheme(choice, light);
-  useEffect(() => applyTheme(theme), [theme]);
+  // Before paint, so the page's colors change with the graph's, drawn in a layout effect.
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     // The title bar follows the system by itself when told nothing.
     const native = choice === "system" ? null : theme === "daylight" ? "light" : "dark";
