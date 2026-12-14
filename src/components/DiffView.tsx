@@ -198,13 +198,22 @@ export function DiffView({
           ? "New file"
           : "Unstaged changes";
   const verb = staging ? "Stage" : "Unstage";
-  // A file new in the working folder has no past yet; a deleted one, where
-  // every line is a removal, has no lines left to blame.
-  const hasHistory = !(working && working.source === "untracked");
+  // A file new in the working folder has no past yet, and a renamed one has
+  // its past under its old name. A deleted one, where every line is a removal,
+  // has no lines left to blame; a cut-short diff can't tell.
+  const status = working?.status;
+  const isNew = working !== null && (working.source === "untracked" || status === "added");
+  const hasHistory = !isNew;
+  const historyFile = working && (status === "renamed" || status === "copied") ? working.oldFile : null;
   const blameRev = target.kind === "commit" ? target.id : null;
   const deleted =
-    diff !== null && diff.hunks.length > 0 && diff.hunks.every((h) => h.lines.every((l) => l.kind === "del"));
-  const canBlame = hasHistory && diff !== null && !diff.binary && !deleted;
+    status === "deleted" ||
+    (diff !== null &&
+      !diff.truncated &&
+      diff.hunks.length > 0 &&
+      diff.hunks.every((h) => h.lines.every((l) => l.kind === "del")));
+  const inHeadUnderName = !working || !(status === "renamed" || status === "copied");
+  const canBlame = hasHistory && inHeadUnderName && diff !== null && !diff.binary && !deleted;
 
   return (
     <div className={`diff-view${embedded ? " embedded" : ""}`}>
@@ -226,7 +235,7 @@ export function DiffView({
             <>
               <button
                 className="header-btn"
-                onClick={() => onFileView({ file: target.file, mode: "history", rev: null })}
+                onClick={() => onFileView({ file: target.file, historyFile, mode: "history", rev: null })}
                 title="The commits that changed this file"
               >
                 History
@@ -234,7 +243,7 @@ export function DiffView({
               <button
                 className="header-btn"
                 disabled={!canBlame}
-                onClick={() => onFileView({ file: target.file, mode: "blame", rev: blameRev })}
+                onClick={() => onFileView({ file: target.file, historyFile, mode: "blame", rev: blameRev })}
                 title={
                   blameRev
                     ? "Which commit last changed each line, as of this commit"

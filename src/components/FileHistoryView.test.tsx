@@ -117,7 +117,13 @@ describe("FileHistoryView", () => {
     await waitFor(() => expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[2].id, "f.txt", null));
 
     await user.click(screen.getByRole("button", { name: "Blame this version" }));
-    expect(h.onChange).toHaveBeenCalledWith({ file: "f.txt", mode: "blame", rev: history.entries[2].id });
+    // Under the name it had then, keeping the name it has now.
+    expect(h.onChange).toHaveBeenCalledWith({
+      file: "g.txt",
+      mode: "blame",
+      rev: history.entries[2].id,
+      revFile: "f.txt",
+    });
     await user.click(screen.getByRole("button", { name: "Show in graph" }));
     expect(h.onJump).toHaveBeenCalledWith(history.entries[2].id);
   });
@@ -141,14 +147,22 @@ describe("FileHistoryView", () => {
     expect(h.onJump).toHaveBeenCalledWith(blamed.commits[0].id);
   });
 
-  it("blames an older version and goes back to the working folder", async () => {
+  it("blames an older version by its old name and goes back to the file as it is now", async () => {
     const user = userEvent.setup();
     const rev = "c1".padEnd(40, "0");
-    const h = renderView({ file: "f.txt", mode: "blame", rev });
+    const h = renderView({ file: "g.txt", mode: "blame", rev, revFile: "f.txt" });
     expect(await screen.findByText("Blame at commit c100000")).toBeInTheDocument();
     expect(blame).toHaveBeenCalledWith("/repo", "f.txt", rev);
     await user.click(screen.getByRole("button", { name: "Blame the version in the working folder" }));
-    expect(h.onChange).toHaveBeenCalledWith({ file: "f.txt", mode: "blame", rev: null });
+    expect(h.onChange).toHaveBeenCalledWith({ file: "g.txt", mode: "blame", rev: null, revFile: null });
+  });
+
+  it("looks up a staged rename's history by its committed name", async () => {
+    renderView({ file: "h.txt", historyFile: "g.txt", mode: "history", rev: null });
+    await screen.findByRole("listbox", { name: "Commits" });
+    expect(fileHistory).toHaveBeenCalledWith("/repo", "g.txt");
+    // Not in HEAD under its new name, so nothing to blame there yet.
+    expect(screen.getByRole("button", { name: "Blame" })).toBeDisabled();
   });
 
   it("switches between history and blame, and closes on Esc", async () => {

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { blame, fileHistory } from "../api";
 import { fullDate, relativeTime, shortId } from "../lib/format";
 import type { Blame, FileHistory, FileView, HistoryEntry } from "../types";
@@ -28,6 +28,8 @@ interface Props {
  */
 export function FileHistoryView(props: Props) {
   const { view, onChange, onClose } = props;
+  // A staged rename's new name isn't in HEAD yet, so there's nothing to blame under it.
+  const renamed = view.historyFile != null && view.historyFile !== view.file;
 
   const active = useContext(TabActive);
   useEffect(() => {
@@ -68,6 +70,8 @@ export function FileHistoryView(props: Props) {
           </button>
           <button
             aria-pressed={view.mode === "blame"}
+            disabled={view.mode !== "blame" && renamed && !view.rev}
+            title={renamed ? "Renamed and not committed yet: blame a version from the history" : undefined}
             onClick={() => view.mode !== "blame" && onChange({ ...view, mode: "blame" })}
           >
             Blame
@@ -83,19 +87,21 @@ function HistoryPane({ repoPath, view, onChange, onJump, onChanged, gitBusy, wit
   const [history, setHistory] = useState<FileHistory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
+  const historyFile = view.historyFile ?? view.file;
 
   useEffect(() => {
     let current = true;
     setHistory(null);
     setError(null);
     setPicked(0);
-    fileHistory(repoPath, view.file)
+    fileHistory(repoPath, historyFile)
       .then((h) => current && setHistory(h))
       .catch((e) => current && setError(String(e)));
     return () => {
       current = false;
     };
-  }, [repoPath, view.file]);
+  }, [repoPath, historyFile]);
 
   const entry: HistoryEntry | undefined = history?.entries[picked];
   const target = useMemo(
@@ -110,7 +116,8 @@ function HistoryPane({ repoPath, view, onChange, onJump, onChanged, gitBusy, wit
     e.preventDefault();
     const next = Math.max(0, Math.min(history.entries.length - 1, picked + step));
     setPicked(next);
-    document.getElementById(`history-${next}`)?.scrollIntoView({ block: "nearest" });
+    // This pane's own row: a hidden tab's history may have the same index.
+    listRef.current?.children[next]?.scrollIntoView({ block: "nearest" });
   }
 
   if (error) return <p className="diff-message error">{error}</p>;
@@ -121,11 +128,10 @@ function HistoryPane({ repoPath, view, onChange, onJump, onChanged, gitBusy, wit
 
   return (
     <div className="history-split">
-      <ul className="history-list" role="listbox" aria-label="Commits" tabIndex={0} onKeyDown={onKeyDown}>
+      <ul ref={listRef} className="history-list" role="listbox" aria-label="Commits" tabIndex={0} onKeyDown={onKeyDown}>
         {history.entries.map((e, i) => (
           <li
             key={e.id}
-            id={`history-${i}`}
             role="option"
             aria-selected={i === picked}
             className={`history-row${i === picked ? " active" : ""}`}
@@ -159,7 +165,10 @@ function HistoryPane({ repoPath, view, onChange, onJump, onChanged, gitBusy, wit
               Show in graph
             </button>
             {entry.status !== "deleted" && (
-              <button className="link" onClick={() => onChange({ file: entry.path, mode: "blame", rev: entry.id })}>
+              <button
+                className="link"
+                onClick={() => onChange({ ...view, mode: "blame", rev: entry.id, revFile: entry.path })}
+              >
                 Blame this version
               </button>
             )}
@@ -188,13 +197,15 @@ function BlamePane({ repoPath, view, onChange, onJump }: Props) {
     let current = true;
     setData(null);
     setError(null);
-    blame(repoPath, view.file, view.rev)
+    // A past version under the name it had then; else the file in the working folder.
+    const file = view.rev ? (view.revFile ?? view.historyFile ?? view.file) : view.file;
+    blame(repoPath, file, view.rev)
       .then((b) => current && setData(b))
       .catch((e) => current && setError(String(e)));
     return () => {
       current = false;
     };
-  }, [repoPath, view.file, view.rev]);
+  }, [repoPath, view.file, view.historyFile, view.rev, view.revFile]);
 
   // Newer commits get a stronger mark beside their lines.
   const heat = useMemo(() => {
@@ -209,10 +220,18 @@ function BlamePane({ repoPath, view, onChange, onJump }: Props) {
     <div className="diff-body blame">
       {view.rev && (
         <p className="diff-hint muted">
-          This is the file as it was in {shortId(view.rev)}.{" "}
-          <button className="link" onClick={() => onChange({ ...view, rev: null })}>
-            Blame the version in the working folder
-          </button>
+          This is the file as it was in {shortId(view.rev)}
+          {view.revFile && view.revFile !== view.file && (
+            <>
+              , named <code>{view.revFile}</code>
+            </>
+          )}
+          .{" "}
+          {!(view.historyFile != null && view.historyFile !== view.file) && (
+            <button className="link" onClick={() => onChange({ ...view, rev: null, revFile: null })}>
+              Blame the version in the working folder
+            </button>
+          )}
         </p>
       )}
       {error && <p className="diff-message error">{error}</p>}

@@ -53,9 +53,9 @@ describe("DiffView's history and blame buttons", () => {
     const onFileView = renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
     await screen.findByText("line 1");
     await user.click(screen.getByRole("button", { name: "History" }));
-    expect(onFileView).toHaveBeenLastCalledWith({ file: "f.txt", mode: "history", rev: null });
+    expect(onFileView).toHaveBeenLastCalledWith({ file: "f.txt", historyFile: null, mode: "history", rev: null });
     await user.click(screen.getByRole("button", { name: "Blame" }));
-    expect(onFileView).toHaveBeenLastCalledWith({ file: "f.txt", mode: "blame", rev: "c1" });
+    expect(onFileView).toHaveBeenLastCalledWith({ file: "f.txt", historyFile: null, mode: "blame", rev: "c1" });
   });
 
   it("has no blame for a deleted file", async () => {
@@ -63,6 +63,34 @@ describe("DiffView's history and blame buttons", () => {
     renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
     await screen.findByText("line 1");
     expect(screen.getByRole("button", { name: "Blame" })).toBeDisabled();
+  });
+
+  it("doesn't take a cut-short diff of removals for a deleted file", async () => {
+    commitFileDiff.mockResolvedValueOnce({ ...diffOf(["del", "del"]), truncated: true });
+    renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
+    await screen.findByText("line 1");
+    expect(screen.getByRole("button", { name: "Blame" })).toBeEnabled();
+  });
+
+  it("offers neither for a staged new file", async () => {
+    renderDiff({ kind: "working", file: "new.txt", oldFile: null, source: "staged", status: "added" });
+    await screen.findByText("line 0");
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+  });
+
+  it("looks up a staged rename's history by its old name, with nothing to blame under the new one", async () => {
+    const user = userEvent.setup();
+    const onFileView = renderDiff({
+      kind: "working",
+      file: "g.txt",
+      oldFile: "f.txt",
+      source: "staged",
+      status: "renamed",
+    });
+    await screen.findByText("line 0");
+    expect(screen.getByRole("button", { name: "Blame" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "History" }));
+    expect(onFileView).toHaveBeenLastCalledWith({ file: "g.txt", historyFile: "f.txt", mode: "history", rev: null });
   });
 
   it("offers neither for an untracked file", async () => {
