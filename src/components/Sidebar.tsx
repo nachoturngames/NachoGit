@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { laneColor } from "../lib/colors";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
+import { ThemeContext } from "../lib/theme";
 import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
 import { Icon } from "./Icon";
 
@@ -54,7 +55,11 @@ export function Sidebar(props: Props) {
   }, [repo.refs]);
 
   // Each ref's dot takes the lane color of the commit it points at.
-  const colorById = useMemo(() => new Map(repo.commits.map((c) => [c.id, laneColor(c.color)])), [repo.commits]);
+  const { theme } = useContext(ThemeContext);
+  const colorById = useMemo(
+    () => new Map(repo.commits.map((c) => [c.id, laneColor(c.color, theme)])),
+    [repo.commits, theme],
+  );
   const dot = (r: RefInfo) => colorById.get(r.target) ?? "var(--muted)";
 
   const shownLocal = local.filter((r) => matches(r.short));

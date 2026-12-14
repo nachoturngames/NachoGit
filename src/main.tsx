@@ -6,6 +6,10 @@ import "@fontsource/jetbrains-mono/500.css";
 import App from "./App";
 import { logError } from "./api";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { applyTheme, resolveTheme, savedTheme, systemIsLight } from "./lib/theme";
+
+// Before the first paint, so a light theme doesn't start dark.
+applyTheme(resolveTheme(savedTheme(), systemIsLight()));
 
 // Errors outside rendering (event handlers, promises nobody awaited) don't
 // reach the error boundary; log them so a bug report can include them.

@@ -54,6 +54,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     openPath: vi.fn(),
     clone: vi.fn(),
     checkout: vi.fn(),
+    theme: "ember",
+    setTheme: vi.fn(),
     ...over,
   };
 }
@@ -83,9 +85,24 @@ describe("buildCommands", () => {
     expect(ctx.checkout).toHaveBeenCalledWith(repo.refs[3]);
   });
 
-  it("offers only opening and cloning without a repository", () => {
+  it("offers only opening, cloning and themes without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
-    expect(buildCommands(ctx).map((c) => c.label)).toEqual(["Open other", "Open a repository…", "Clone a repository…"]);
+    expect(buildCommands(ctx).map((c) => c.label)).toEqual([
+      "Open other",
+      "Open a repository…",
+      "Clone a repository…",
+      "Theme: Ember (dark)",
+      "Theme: Daylight (light)",
+      "Theme: Follow the system",
+    ]);
+  });
+
+  it("switches theme, marking the current one", () => {
+    const ctx = context({ theme: "system" });
+    const themes = buildCommands(ctx).filter((c) => c.key.startsWith("theme:"));
+    expect(themes.map((t) => t.detail ?? null)).toEqual([null, null, "Current"]);
+    themes[1].run();
+    expect(ctx.setTheme).toHaveBeenCalledWith("daylight");
   });
 });
 

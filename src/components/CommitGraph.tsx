@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefInfo, RepoSnapshot } from "../types";
 import { laneColor } from "../lib/colors";
 import { fullDate, relativeTime, shortId } from "../lib/format";
 import { GRAPH_PAD, GraphIndex, LANE_W, ROW_H, drawGraph } from "../lib/graph";
+import { ThemeContext } from "../lib/theme";
 import { Icon } from "./Icon";
 
 const OVERSCAN = 10;
@@ -40,6 +41,7 @@ interface Props {
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
 
 export function CommitGraph(props: Props) {
+  const { theme } = useContext(ThemeContext);
   const { repo, wip, selected, onSelect, scrollRequest } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -113,8 +115,9 @@ export function CommitGraph(props: Props) {
       headId: repo.headId,
       selected: selected >= offset ? selected - offset : -1,
       wip: offset ? { col: head?.col ?? 0, color: head?.color ?? 0, headRow } : null,
+      theme,
     });
-  }, [index, commits, start, end, graphW, repo.headId, selected, offset, headRow]);
+  }, [index, commits, start, end, graphW, repo.headId, selected, offset, headRow, theme]);
 
   const scrollIntoView = useCallback(
     (i: number, center: boolean) => {
@@ -429,7 +432,8 @@ function RefBadges(props: {
   const shown = refs.filter((r) => !mirrored(r));
   const synced = new Set(refs.filter(mirrored).map((r) => r.short.slice(r.short.indexOf("/") + 1)));
   const [first, ...rest] = shown;
-  const tint = laneColor(color);
+  const { theme } = useContext(ThemeContext);
+  const tint = laneColor(color, theme);
   const isHead = first.kind === "local" && first.short === head;
   const title = [
     ...refs.map((r) => `${r.kind === "tag" ? "tag" : r.kind === "remote" ? "remote" : "branch"}: ${r.short}`),

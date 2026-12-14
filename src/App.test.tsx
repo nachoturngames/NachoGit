@@ -38,6 +38,7 @@ vi.mock("./api", () => ({
   launchPath,
   openRepo,
   repoRoot,
+  trackedFiles: () => Promise.resolve({ files: [], truncated: false }),
   workingStatus: () => Promise.resolve(clean),
   logError: vi.fn(),
 }));
@@ -113,5 +114,24 @@ describe("App tabs", () => {
     expect(cancelClone).not.toHaveBeenCalled();
     unmount();
     await waitFor(() => expect(cancelClone).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("App theme", () => {
+  it("switches theme from the command palette and remembers it", async () => {
+    const user = userEvent.setup();
+    Element.prototype.scrollIntoView = () => {};
+    render(<App />);
+    await screen.findByRole("button", { name: "Open a repository" });
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox"), "daylight{Enter}");
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe("daylight"));
+    expect(localStorage.getItem("nachogit.theme")).toBe("daylight");
+
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox"), "ember{Enter}");
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBeUndefined());
   });
 });

@@ -1,13 +1,12 @@
 import type { CommitRow, GraphData } from "../types";
-import { laneColor } from "./colors";
+import { GRAPH_COLORS, laneColor } from "./colors";
 import { initials } from "./format";
+import type { ThemeName } from "./theme";
 
 export const ROW_H = 30;
 export const LANE_W = 20;
 export const GRAPH_PAD = 10;
 const NODE_R = 8;
-/** The working-changes node: the brand amber (`--brand` in App.css). */
-const WIP_COLOR = "#f5b82e";
 const MERGE_R = 4;
 const LINE_W = 2;
 
@@ -86,11 +85,16 @@ export interface DrawOptions {
   selected: number;
   /** The WIP node, drawn on display row 0 and joined to HEAD by a dashed line. */
   wip: { col: number; color: number; headRow: number } | null;
+  /** The theme to draw in; Ember if not given. */
+  theme?: ThemeName;
 }
 
 /** Draws display rows `displayStart..displayEnd` onto a canvas whose top edge is the top of `displayStart`. */
 export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
   const { index, commits, offset } = o;
+  const theme = o.theme ?? "ember";
+  const colors = GRAPH_COLORS[theme];
+  const lane = (color: number) => laneColor(color, theme);
   const start = Math.max(0, o.displayStart - offset);
   const end = Math.min(commits.length, o.displayEnd - offset);
   const y = (row: number) => (row + offset - o.displayStart) * ROW_H + ROW_H / 2;
@@ -102,7 +106,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
   // lines entering and leaving the visible area are drawn.
   index.runsIn(start - 1, end, (col, s, e, color) => {
     const x = laneX(col);
-    ctx.strokeStyle = laneColor(color);
+    ctx.strokeStyle = lane(color);
     ctx.beginPath();
     ctx.moveTo(x, y(Math.max(s, start - 1)));
     ctx.lineTo(x, y(Math.min(e, end)));
@@ -113,7 +117,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     const x2 = laneX(to);
     const y1 = y(row);
     const y2 = y(row + 1);
-    ctx.strokeStyle = laneColor(color);
+    ctx.strokeStyle = lane(color);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.bezierCurveTo(x1, y1 + ROW_H * 0.6, x2, y2 - ROW_H * 0.6, x2, y2);
@@ -123,7 +127,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
   if (o.wip && o.displayStart === 0) {
     const x = laneX(o.wip.col);
     const yw = ROW_H / 2;
-    const color = laneColor(o.wip.color);
+    const color = lane(o.wip.color);
     ctx.save();
     ctx.setLineDash([3, 3]);
     ctx.strokeStyle = color;
@@ -136,13 +140,13 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     // A solid amber ring, so the row reads as live work rather than a
     // placeholder.
     ctx.setLineDash([]);
-    ctx.fillStyle = "#1b1d21";
-    ctx.strokeStyle = WIP_COLOR;
+    ctx.fillStyle = colors.background;
+    ctx.strokeStyle = colors.wip;
     ctx.beginPath();
     ctx.arc(x, yw, NODE_R, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = WIP_COLOR;
+    ctx.fillStyle = colors.wip;
     ctx.beginPath();
     ctx.arc(x, yw, NODE_R / 3, 0, Math.PI * 2);
     ctx.fill();
@@ -152,7 +156,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     const x = laneX(o.wip.col);
     ctx.save();
     ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = laneColor(o.wip.color);
+    ctx.strokeStyle = lane(o.wip.color);
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, y(o.wip.headRow) - NODE_R);
@@ -167,10 +171,10 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     const c = commits[row];
     const x = laneX(c.col);
     const cy = y(row);
-    const color = laneColor(c.color);
+    const color = lane(c.color);
 
     if (c.id === o.headId || row === o.selected) {
-      ctx.strokeStyle = c.id === o.headId ? "#ffffff" : "#8b909a";
+      ctx.strokeStyle = c.id === o.headId ? colors.head : colors.selected;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(x, cy, (c.merge ? MERGE_R : NODE_R) + 3, 0, Math.PI * 2);
@@ -183,7 +187,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     ctx.fill();
 
     if (!c.merge) {
-      ctx.fillStyle = "#16181c";
+      ctx.fillStyle = colors.initials;
       ctx.fillText(initials(c.author), x, cy + 0.5);
     }
   }

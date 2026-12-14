@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { launchPath, repoRoot } from "./api";
 import { TabBar } from "./components/TabBar";
@@ -7,6 +8,16 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { IS_MAC } from "./lib/platform";
 import { recentRepos } from "./lib/recent";
 import { savedTabs, saveTabs } from "./lib/tabs";
+import {
+  applyTheme,
+  resolveTheme,
+  savedTheme,
+  saveTheme,
+  systemIsLight,
+  ThemeContext,
+  watchSystemTheme,
+  type ThemeChoice,
+} from "./lib/theme";
 import { RepoTab, type TabInfo } from "./RepoTab";
 import type { TabTarget } from "./types";
 
@@ -49,7 +60,33 @@ function modalOpen(): boolean {
   return document.querySelector('[aria-modal="true"]') !== null;
 }
 
+/** The theme picked and the one on screen, kept on the page and on the window's title bar. */
+function useTheme() {
+  const [choice, setChoiceState] = useState<ThemeChoice>(savedTheme);
+  const [light, setLight] = useState(systemIsLight);
+  useEffect(() => watchSystemTheme(() => setLight(systemIsLight())), []);
+  const theme = resolveTheme(choice, light);
+  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    // The title bar follows the system by itself when told nothing.
+    const native = choice === "system" ? null : theme === "daylight" ? "light" : "dark";
+    try {
+      void getCurrentWindow()
+        .setTheme(native)
+        .catch(() => {});
+    } catch {
+      // No window to theme, as in a plain browser.
+    }
+  }, [choice, theme]);
+  const setChoice = useCallback((next: ThemeChoice) => {
+    setChoiceState(next);
+    saveTheme(next);
+  }, []);
+  return useMemo(() => ({ choice, theme, setChoice }), [choice, theme, setChoice]);
+}
+
 function App() {
+  const themeState = useTheme();
   const [tabs, setTabs] = useState<Tab[] | null>(null);
   const [activeId, setActiveId] = useState(0);
   // Read by callbacks that must see the tabs as they are now.
@@ -191,27 +228,29 @@ function App() {
 
   if (!tabs) return null;
   return (
-    <div className="app">
-      <TabBar
-        tabs={tabs.map((t) => ({ id: t.id, ...t.info }))}
-        activeId={activeId}
-        onSelect={setActiveId}
-        onClose={closeTab}
-        onNew={() => addTab(null)}
-      />
-      {/* Once for the whole window. It stays mounted so a download in
-          progress or a "Later" isn't lost. */}
-      <UpdateBanner />
-      {tabs.map((t) => (
-        <RepoTab
-          key={t.id}
-          initial={t.initial}
-          active={t.id === activeId}
-          route={(target, empty) => route(t.id, target, empty)}
-          onInfo={(info) => updateInfo(t.id, info)}
+    <ThemeContext.Provider value={themeState}>
+      <div className="app">
+        <TabBar
+          tabs={tabs.map((t) => ({ id: t.id, ...t.info }))}
+          activeId={activeId}
+          onSelect={setActiveId}
+          onClose={closeTab}
+          onNew={() => addTab(null)}
         />
-      ))}
-    </div>
+        {/* Once for the whole window. It stays mounted so a download in
+          progress or a "Later" isn't lost. */}
+        <UpdateBanner />
+        {tabs.map((t) => (
+          <RepoTab
+            key={t.id}
+            initial={t.initial}
+            active={t.id === activeId}
+            route={(target, empty) => route(t.id, target, empty)}
+            onInfo={(info) => updateInfo(t.id, info)}
+          />
+        ))}
+      </div>
+    </ThemeContext.Provider>
   );
 }
 
