@@ -1618,6 +1618,198 @@ kbd {
   font-weight: 600;
 }
 
+/* ---------- File history and blame ---------- */
+
+/* A quiet header button, sized like the Graph button beside it. */
+.header-btn {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.header-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.header-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.view-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.view-switch button {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.view-switch button + button {
+  border-left: 1px solid var(--border);
+}
+
+.view-switch button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.history-split {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.history-list {
+  flex: 0 0 300px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--border);
+}
+
+.history-list:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: -1px;
+}
+
+.history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgb(44 47 54 / 0.6);
+  cursor: pointer;
+}
+
+.history-row:hover {
+  background: var(--hover);
+}
+
+.history-row.active {
+  background: var(--selected);
+}
+
+.history-summary,
+.history-meta,
+.history-rename {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.history-summary {
+  font-weight: 600;
+}
+
+.history-meta,
+.history-rename,
+.history-more {
+  font-size: 12px;
+}
+
+.history-meta code {
+  font-family: var(--mono);
+}
+
+.history-more {
+  padding: 8px 12px;
+}
+
+.history-change {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.history-change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.history-change-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.blame-lines {
+  margin: 4px 0;
+}
+
+.blame-lines .blame-who {
+  position: relative;
+  width: 1%;
+  min-width: 240px;
+  padding-left: 10px;
+  white-space: nowrap;
+}
+
+/* Newer commits get a stronger mark (--heat runs from 0.15 to 1). */
+.blame-lines .blame-who::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--brand);
+  opacity: var(--heat);
+}
+
+.blame-lines tr.blame-start:not(:first-child) td {
+  border-top: 1px solid var(--border);
+}
+
+.blame-commit {
+  display: inline-flex;
+  gap: 8px;
+  max-width: 260px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.blame-commit code {
+  color: var(--brand);
+}
+
+.blame-commit:hover code {
+  text-decoration: underline;
+}
+
+.blame-author {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- Loading ---------- */
 
 /* Over its tab only, so other tabs can still be reached. */

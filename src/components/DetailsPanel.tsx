@@ -7,6 +7,8 @@ interface Props {
   error: string | null;
   onJump: (commitId: string) => void;
   onOpenFile: (file: FileChange) => void;
+  /** Right-click on a changed file. */
+  onFileMenu?: (e: React.MouseEvent, file: FileChange) => void;
   /** Path of the file open in the diff view, to highlight it. */
   openPath: string | null;
 }
@@ -19,7 +21,7 @@ const STATUS_LETTER: Record<FileStatus, string> = {
   copied: "C",
 };
 
-export function DetailsPanel({ details, loading, error, onJump, onOpenFile, openPath }: Props) {
+export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFileMenu, openPath }: Props) {
   if (error) {
     return (
       <aside className="details">
@@ -91,6 +93,7 @@ export function DetailsPanel({ details, loading, error, onJump, onOpenFile, open
                 key={f.path}
                 className={`file-row${f.path === openPath ? " active" : ""}`}
                 onClick={() => onOpenFile(f)}
+                onContextMenu={onFileMenu && ((e) => onFileMenu(e, f))}
                 title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
               >
                 <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>

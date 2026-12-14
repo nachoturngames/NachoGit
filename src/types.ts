@@ -215,9 +215,70 @@ export interface HunkPick {
   lines: number[] | null;
 }
 
+/** A commit that changed a file, and what the file was called in it. */
+export interface HistoryEntry {
+  id: string;
+  summary: string;
+  author: string;
+  email: string;
+  /** Author time, in seconds since the epoch. */
+  time: number;
+  /** The file's path in this commit. */
+  path: string;
+  /** Its path before, when this commit renamed or copied it. */
+  oldPath: string | null;
+  status: FileStatus;
+}
+
+/** The commits that changed a file, newest first, following renames. */
+export interface FileHistory {
+  entries: HistoryEntry[];
+  /** More commits changed the file than are listed. */
+  truncated: boolean;
+}
+
+export interface BlameCommit {
+  id: string;
+  summary: string;
+  author: string;
+  email: string;
+  time: number;
+  /** Lines changed in the working folder and not committed yet. */
+  uncommitted: boolean;
+}
+
+/** Which commit last changed each line of a file. */
+export interface Blame {
+  commits: BlameCommit[];
+  /** The file's lines in order, each naming its commit by index. */
+  lines: { commit: number; text: string }[];
+  /** The file has more lines than are shown. */
+  truncated: boolean;
+}
+
+/** A file's history or blame, open in place of the commit graph. */
+export interface FileView {
+  /** The file as it's named in the working folder. */
+  file: string;
+  /** Its name in HEAD, when it differs, as for a staged rename: history is looked up by it. */
+  historyFile?: string | null;
+  mode: "history" | "blame";
+  /** The commit to blame the file in; null for the working folder. */
+  rev: string | null;
+  /** The file's name in `rev`, when it had another then. */
+  revFile?: string | null;
+}
+
 /** What the diff view is showing. */
 export type DiffTarget =
-  | { kind: "working"; file: string; oldFile: string | null; source: DiffSource }
+  | {
+      kind: "working";
+      file: string;
+      oldFile: string | null;
+      source: DiffSource;
+      /** How the file changed, if known: new and renamed files have no history under their name yet. */
+      status?: ChangeKind;
+    }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
 
 /** What git last reported while cloning. */

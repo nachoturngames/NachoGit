@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
-import type { DiffTarget, FileDiff, Hunk, HunkPick } from "../types";
+import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
 import { Icon } from "./Icon";
 import { TabActive } from "./TabActive";
@@ -27,12 +27,26 @@ interface Props {
   withLock: (label: string, change: () => Promise<string | void>) => Promise<string | void>;
   /** Opens a confirmation dialog. */
   onConfirm: (spec: DialogSpec) => void;
+  /** Opens the file's history or blame; offered in the header when given. */
+  onFileView?: (view: FileView) => void;
+  /** Shown inside another view: no header, and Esc is left to that view. */
+  embedded?: boolean;
 }
 
 /** Selected line indices per hunk id. */
 type Selection = Map<string, Set<number>>;
 
-export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLock, onConfirm }: Props) {
+export function DiffView({
+  repoPath,
+  target,
+  onClose,
+  onChanged,
+  gitBusy,
+  withLock,
+  onConfirm,
+  onFileView,
+  embedded = false,
+}: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,13 +89,13 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
 
   const active = useContext(TabActive);
   useEffect(() => {
-    if (!active) return;
+    if (!active || embedded) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, active]);
+  }, [onClose, active, embedded]);
 
   const working = target.kind === "working" ? target : null;
   const staging = working !== null && working.source !== "staged";
@@ -184,33 +198,74 @@ export function DiffView({ repoPath, target, onClose, onChanged, gitBusy, withLo
           ? "New file"
           : "Unstaged changes";
   const verb = staging ? "Stage" : "Unstage";
+  // A file new in the working folder has no past yet, and a renamed one has
+  // its past under its old name. A deleted one, where every line is a removal,
+  // has no lines left to blame; a cut-short diff can't tell.
+  const status = working?.status;
+  const isNew = working !== null && (working.source === "untracked" || status === "added");
+  const hasHistory = !isNew;
+  const historyFile = working && (status === "renamed" || status === "copied") ? working.oldFile : null;
+  const blameRev = target.kind === "commit" ? target.id : null;
+  const deleted =
+    status === "deleted" ||
+    (diff !== null &&
+      !diff.truncated &&
+      diff.hunks.length > 0 &&
+      diff.hunks.every((h) => h.lines.every((l) => l.kind === "del")));
+  const inHeadUnderName = !working || !(status === "renamed" || status === "copied");
+  const canBlame = hasHistory && inHeadUnderName && diff !== null && !diff.binary && !deleted;
 
   return (
-    <div className="diff-view">
-      <header className="diff-header">
-        <button className="diff-back" onClick={onClose} title="Back to the commit graph (Esc)">
-          <Icon name="back" size={14} strokeWidth={2.2} />
-          Graph
-          <kbd>Esc</kbd>
-        </button>
-        <div className="diff-title">
-          <span className="diff-path" title={target.file}>
-            {target.oldFile && <span className="muted">{target.oldFile} → </span>}
-            {target.file}
-          </span>
-          <span className="muted">{sourceLabel}</span>
-        </div>
-        {staging && (
-          <button className="discard-btn" onClick={() => confirmDiscard()} disabled={busy || gitBusy}>
-            {working?.source === "untracked" ? "Delete file" : "Discard file"}
+    <div className={`diff-view${embedded ? " embedded" : ""}`}>
+      {!embedded && (
+        <header className="diff-header">
+          <button className="diff-back" onClick={onClose} title="Back to the commit graph (Esc)">
+            <Icon name="back" size={14} strokeWidth={2.2} />
+            Graph
+            <kbd>Esc</kbd>
           </button>
-        )}
-        {working && (
-          <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy || gitBusy}>
-            {verb} file
-          </button>
-        )}
-      </header>
+          <div className="diff-title">
+            <span className="diff-path" title={target.file}>
+              {target.oldFile && <span className="muted">{target.oldFile} → </span>}
+              {target.file}
+            </span>
+            <span className="muted">{sourceLabel}</span>
+          </div>
+          {onFileView && hasHistory && (
+            <>
+              <button
+                className="header-btn"
+                onClick={() => onFileView({ file: target.file, historyFile, mode: "history", rev: null })}
+                title="The commits that changed this file"
+              >
+                History
+              </button>
+              <button
+                className="header-btn"
+                disabled={!canBlame}
+                onClick={() => onFileView({ file: target.file, historyFile, mode: "blame", rev: blameRev })}
+                title={
+                  blameRev
+                    ? "Which commit last changed each line, as of this commit"
+                    : "Which commit last changed each line"
+                }
+              >
+                Blame
+              </button>
+            </>
+          )}
+          {staging && (
+            <button className="discard-btn" onClick={() => confirmDiscard()} disabled={busy || gitBusy}>
+              {working?.source === "untracked" ? "Delete file" : "Discard file"}
+            </button>
+          )}
+          {working && (
+            <button className={staging ? "stage-btn" : "unstage-btn"} onClick={wholeFile} disabled={busy || gitBusy}>
+              {verb} file
+            </button>
+          )}
+        </header>
+      )}
 
       <div className="diff-body">
         {error && <p className="diff-message error">{error}</p>}

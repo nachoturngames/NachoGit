@@ -6,6 +6,7 @@ pub mod clone;
 pub mod conflict;
 pub mod diff;
 pub mod graph;
+pub mod history;
 pub mod index;
 pub mod merge;
 pub mod refspec;
