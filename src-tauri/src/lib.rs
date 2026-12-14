@@ -358,6 +358,18 @@ async fn add_submodule(path: PathBuf, url: String, folder: String) -> Result<(),
     blocking(move || git::submodule::add(&path, &url, &folder)).await
 }
 
+/// Stores files matching `pattern` with Git LFS from their next commit.
+#[tauri::command]
+async fn lfs_track(path: PathBuf, pattern: String) -> Result<(), String> {
+    blocking(move || git::lfs::track(&path, &pattern)).await
+}
+
+/// Runs `git lfs install`, then downloads the repository's large files.
+#[tauri::command]
+async fn lfs_set_up(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::lfs::set_up(&path)).await
+}
+
 #[tauri::command]
 async fn fetch(path: PathBuf) -> Result<(), String> {
     blocking(move || git::remote::fetch(&path)).await
@@ -623,6 +635,8 @@ pub fn run() {
             list_submodules,
             sync_submodules,
             add_submodule,
+            lfs_track,
+            lfs_set_up,
             undo,
             redo,
             fetch,

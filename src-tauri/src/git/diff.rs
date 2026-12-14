@@ -29,6 +29,9 @@ pub struct FileDiff {
     pub mode_change: Option<ModeChange>,
     /// Set when the path is a submodule: the commits it moved between.
     pub submodule: Option<SubmoduleChange>,
+    /// Set when either side is a Git LFS pointer: the large file it stands
+    /// for on each side (None where that side isn't a pointer, or is absent).
+    pub lfs: Option<LfsChange>,
     pub hunks: Vec<Hunk>,
     /// Git's file header (`diff --git` … `+++`), reused verbatim in patches.
     #[serde(skip)]
@@ -44,6 +47,23 @@ pub struct SubmoduleChange {
     pub new: Option<String>,
     /// The working folder's side has changed or untracked files inside it.
     pub dirty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsChange {
+    pub old: Option<LfsObject>,
+    pub new: Option<LfsObject>,
+}
+
+/// The large file an LFS pointer stands for.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsObject {
+    /// SHA-256 of the file's content, in hex.
+    pub oid: String,
+    /// Size in bytes.
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -184,6 +204,7 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
         conflict: false,
         mode_change: None,
         submodule: None,
+        lfs: None,
         hunks: Vec::new(),
         header: Vec::new(),
     };
@@ -319,6 +340,12 @@ pub fn parse(path: &str, raw: &[u8]) -> FileDiff {
     }
     if gitlink && !diff.conflict {
         diff.submodule = Some(submodule_change(&diff.hunks));
+    } else if !diff.conflict {
+        diff.lfs = lfs_change(&diff.hunks);
+        if diff.lfs.is_some() {
+            // Lines of a pointer aren't lines of the file it stands for.
+            diff.line_ops = false;
+        }
     }
     for hunk in &mut diff.hunks {
         hunk.id = fingerprint(hunk);
@@ -355,6 +382,44 @@ fn submodule_change(hunks: &[Hunk]) -> SubmoduleChange {
         }
     }
     change
+}
+
+/// The LFS pointers on each side of a diff, if either side is one. A pointer
+/// is three short lines, so the default context shows the whole of it.
+fn lfs_change(hunks: &[Hunk]) -> Option<LfsChange> {
+    let side = |keep: &dyn Fn(LineKind) -> bool| {
+        let lines: Vec<&str> = hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| keep(l.kind))
+            .map(|l| l.text.as_str())
+            .collect();
+        lfs_pointer(&lines)
+    };
+    let old = side(&|k| k != LineKind::Add);
+    let new = side(&|k| k != LineKind::Del);
+    (old.is_some() || new.is_some()).then_some(LfsChange { old, new })
+}
+
+/// Reads an LFS pointer file's lines: a `version` line naming the LFS spec,
+/// then `oid sha256:<hex>` and `size <bytes>` among its keys.
+fn lfs_pointer(lines: &[&str]) -> Option<LfsObject> {
+    if !lines
+        .first()?
+        .starts_with("version https://git-lfs.github.com/spec/")
+        || lines.len() > 10
+    {
+        return None;
+    }
+    let oid = lines.iter().find_map(|l| l.strip_prefix("oid sha256:"))?;
+    let size = lines.iter().find_map(|l| l.strip_prefix("size "))?;
+    if oid.len() != 64 || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(LfsObject {
+        oid: oid.to_owned(),
+        size: size.parse().ok()?,
+    })
 }
 
 /// A stable hash (64-bit FNV-1a) of everything shown for a hunk.
@@ -579,6 +644,8 @@ pub fn discard_picks(dir: &Path, path: &str, picks: &[HunkPick]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::test_support::{commit, git, temp_repo};
+    use std::fs;
 
     const SAMPLE: &str = "diff --git a/f.txt b/f.txt
 index 1111111..2222222 100644
@@ -673,6 +740,71 @@ index 1111111..2222222 100644
                 dirty: true
             })
         );
+    }
+
+    fn pointer(oid: char, size: u64) -> String {
+        format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {size}\n",
+            oid.to_string().repeat(64)
+        )
+    }
+
+    #[test]
+    fn reads_lfs_pointers_on_either_side() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let modified = format!(
+            "diff --git a/big.psd b/big.psd\nindex 1111111..2222222 100644\n--- a/big.psd\n+++ b/big.psd\n\
+             @@ -1,3 +1,3 @@\n version https://git-lfs.github.com/spec/v1\n-oid sha256:{a}\n-size 1200\n\
+             +oid sha256:{b}\n+size 3400\n"
+        );
+        let d = parse("big.psd", modified.as_bytes());
+        let lfs = d.lfs.unwrap();
+        assert_eq!(
+            lfs.old.unwrap(),
+            LfsObject {
+                oid: a.clone(),
+                size: 1200
+            }
+        );
+        assert_eq!(lfs.new.unwrap(), LfsObject { oid: b, size: 3400 });
+        assert!(!d.line_ops);
+
+        // A text file moved into LFS: only the new side is a pointer.
+        let moved = format!(
+            "diff --git a/n.txt b/n.txt\nindex 1111111..2222222 100644\n--- a/n.txt\n+++ b/n.txt\n\
+             @@ -1 +1,3 @@\n-plain text\n+version https://git-lfs.github.com/spec/v1\n\
+             +oid sha256:{a}\n+size 10\n"
+        );
+        let lfs = parse("n.txt", moved.as_bytes()).lfs.unwrap();
+        assert_eq!(lfs.old, None);
+        assert_eq!(lfs.new.unwrap().size, 10);
+
+        // Text that only mentions the spec isn't a pointer.
+        let text = "diff --git a/t b/t\nindex 1111111..2222222 100644\n--- a/t\n+++ b/t\n\
+             @@ -1 +1 @@\n-version https://git-lfs.github.com/spec/v1\n+oid sha256:short\n";
+        assert_eq!(parse("t", text.as_bytes()).lfs, None);
+    }
+
+    #[test]
+    fn diffs_of_committed_pointers_show_the_large_files() {
+        // Pointer files committed as they are, which is how they look to git
+        // with or without git-lfs installed.
+        let dir = temp_repo("diff-lfs");
+        commit(&dir, "big.bin", &pointer('a', 100), "add", 1_000);
+        commit(&dir, "big.bin", &pointer('b', 200), "change", 2_000);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        let lfs = commit_file(&dir, &head, "big.bin", None)
+            .unwrap()
+            .lfs
+            .unwrap();
+        assert_eq!(lfs.old.unwrap().size, 100);
+        assert_eq!(lfs.new.unwrap().size, 200);
+
+        fs::write(dir.join("big.bin"), pointer('c', 300)).unwrap();
+        let d = working_file(&dir, "big.bin", None, DiffSource::Unstaged).unwrap();
+        assert_eq!(d.lfs.unwrap().new.unwrap().size, 300);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

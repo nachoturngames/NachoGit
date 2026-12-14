@@ -60,6 +60,8 @@ export interface CommandContext {
   /** Sets up the submodules given if needed and checks out their recorded commits. */
   updateSubmodules: (subs: SubmoduleInfo[]) => void;
   addSubmodule: () => void;
+  /** Asks for a pattern to store with Git LFS. */
+  trackWithLfs: () => void;
   stash: () => void;
   applyStash: (stash: StashInfo, pop: boolean) => void;
   undo: () => void;
@@ -189,6 +191,14 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         label: "Add submodule…",
         disabled: repo.headId ? notIdle : "Make a first commit first",
         run: ctx.addSubmodule,
+      },
+      {
+        key: "lfs:track",
+        kind: "command",
+        label: "Track files with Git LFS…",
+        detail: repo.lfs.patterns.length > 0 ? repo.lfs.patterns.join(" ") : undefined,
+        disabled: repo.lfs.state === "notInstalled" ? "Git LFS isn't installed" : notIdle,
+        run: ctx.trackWithLfs,
       },
     );
     if (repo.submodules.length > 0) {

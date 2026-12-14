@@ -702,7 +702,11 @@
         "state": "notSetUp",
         "url": "https://github.com/example/fonts.git"
       }
-    ]
+    ],
+    "lfs": {
+      "patterns": ["*.psd"],
+      "state": "ready"
+    }
   },
   "status": {
     "ahead": 0,

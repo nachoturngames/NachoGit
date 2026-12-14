@@ -8,6 +8,7 @@ pub mod diff;
 pub mod graph;
 pub mod history;
 pub mod index;
+pub mod lfs;
 pub mod merge;
 pub mod rebase;
 pub mod refspec;

@@ -12,6 +12,7 @@ const snapshot: RepoSnapshot = {
   stashes: [],
   worktrees: [],
   submodules: [],
+  lfs: { patterns: [], state: "unused" },
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };

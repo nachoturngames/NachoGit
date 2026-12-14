@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
+import { formatSize } from "../lib/lfs";
 import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
 import { Icon } from "./Icon";
@@ -290,6 +291,7 @@ export function DiffView({
         {diff?.submodule && (
           <SubmoduleMove change={diff.submodule} onOpen={onOpenSubmodule && (() => onOpenSubmodule(diff.path))} />
         )}
+        {diff?.lfs && <LfsNote change={diff.lfs} />}
         {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
           <p className="diff-message muted">No changes left here.</p>
         )}
@@ -297,6 +299,7 @@ export function DiffView({
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
         {!diff?.submodule &&
+          !diff?.lfs &&
           diff?.hunks.map((hunk) => {
             const picked = selection.get(hunk.id);
             const count = picked?.size ?? 0;
@@ -386,5 +389,32 @@ function SubmoduleMove({ change, onOpen }: { change: NonNullable<FileDiff["submo
         </button>
       )}
     </div>
+  );
+}
+
+/** A Git LFS file's change, said in words: the pointer's lines aren't lines of the file it stands for. */
+function LfsNote({ change }: { change: NonNullable<FileDiff["lfs"]> }) {
+  const { old, new: next } = change;
+  const size = (o: { size: number; oid: string }) => (
+    <span title={`SHA-256 ${o.oid}`}>
+      <strong>{formatSize(o.size)}</strong>
+    </span>
+  );
+  return (
+    <p className="diff-message muted">
+      {old && next ? (
+        old.oid === next.oid ? (
+          <>Large file stored with Git LFS, {size(next)}, unchanged.</>
+        ) : (
+          <>
+            Large file stored with Git LFS, changed from {size(old)} to {size(next)}.
+          </>
+        )
+      ) : next ? (
+        <>Large file stored with Git LFS, {size(next)}.</>
+      ) : old ? (
+        <>Large file that was stored with Git LFS, {size(old)}.</>
+      ) : null}
+    </p>
   );
 }

@@ -1,0 +1,110 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LfsState, RepoSnapshot, WorkingStatus } from "./types";
+
+let lfsState: LfsState = "notSetUp";
+const snapshot = (): RepoSnapshot => ({
+  path: "/code/app",
+  name: "app",
+  headBranch: "main",
+  headId: "c1",
+  refs: [{ name: "refs/heads/main", short: "main", kind: "local", target: "c1" }],
+  stashes: [],
+  worktrees: [],
+  submodules: [],
+  lfs: { patterns: ["*.psd"], state: lfsState },
+  commits: [{ id: "c1", summary: "first", author: "Ana", time: 0, col: 0, color: 0, merge: false }],
+  graph: { width: 1, runs: [], bends: [] },
+});
+const status: WorkingStatus = {
+  staged: [],
+  unstaged: [{ path: "art/cover.png", oldPath: null, status: "untracked" }],
+  conflicted: [],
+  headId: "c1",
+  headBranch: "main",
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  operation: null,
+};
+const lfsSetUp = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const lfsTrack = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+vi.mock("./api", () => ({
+  INTERNAL_ERROR: "NachoGit hit an internal error",
+  openRepo: () => Promise.resolve(snapshot()),
+  workingStatus: () => Promise.resolve(status),
+  workingFileDiff: () => new Promise(() => {}),
+  lfsSetUp,
+  lfsTrack,
+  listWorktrees: () => Promise.resolve([]),
+  listSubmodules: () => Promise.resolve([]),
+  homeFolder: () => Promise.resolve("/home"),
+  commitDetails: () => new Promise(() => {}),
+  logError: vi.fn(),
+}));
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
+HTMLCanvasElement.prototype.getContext = () => null;
+Element.prototype.scrollIntoView = () => {};
+const { RepoTab } = await import("./RepoTab");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  lfsState = "notSetUp";
+});
+
+async function openTab() {
+  render(<RepoTab initial={{ kind: "open", path: "/code/app" }} active route={() => true} onInfo={() => {}} />);
+  await screen.findByRole("button", { name: "Command palette" });
+  await waitFor(() => expect(document.querySelector(".loading-overlay")).toBeNull());
+}
+
+describe("Git LFS", () => {
+  it("offers to set up Git LFS when it isn't", async () => {
+    const user = userEvent.setup();
+    await openTab();
+    const banner = screen.getByRole("status", { name: "Git LFS" });
+    expect(banner).toHaveTextContent("isn't set up for your account");
+    await user.click(screen.getByRole("button", { name: "Set up Git LFS" }));
+    await waitFor(() => expect(lfsSetUp).toHaveBeenCalledWith("/code/app"));
+  });
+
+  it("says to install Git LFS, and can be dismissed", async () => {
+    const user = userEvent.setup();
+    lfsState = "notInstalled";
+    await openTab();
+    expect(screen.getByRole("status", { name: "Git LFS" })).toHaveTextContent("isn't installed");
+    expect(screen.queryByRole("button", { name: "Set up Git LFS" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "Git LFS" })).toBeNull();
+  });
+
+  it("shows nothing when Git LFS is ready", async () => {
+    lfsState = "ready";
+    await openTab();
+    expect(screen.queryByRole("status", { name: "Git LFS" })).toBeNull();
+  });
+
+  it("tracks a file's extension from its menu", async () => {
+    const user = userEvent.setup();
+    lfsState = "ready";
+    await openTab();
+    await user.click(screen.getByTitle("Show your changes, ready to commit"));
+    await screen.findByRole("heading", { name: "Working changes" });
+    const row = document.querySelector<HTMLElement>('.staging .file-row[title="art/cover.png"]');
+    if (!row) throw new Error("no row for art/cover.png");
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    await user.click(screen.getByRole("menuitem", { name: "Track *.png with Git LFS…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Track with Git LFS" });
+    const input = within(dialog).getByRole("textbox");
+    expect(input).toHaveValue("*.png");
+    await user.click(screen.getByRole("button", { name: "Track" }));
+    await waitFor(() => expect(lfsTrack).toHaveBeenCalledWith("/code/app", "*.png"));
+  });
+});

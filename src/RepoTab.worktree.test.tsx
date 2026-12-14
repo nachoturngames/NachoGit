@@ -25,6 +25,7 @@ const snapshot: RepoSnapshot = {
     { name: "refs/heads/topic", short: "topic", kind: "local", target: "c1" },
   ],
   stashes: [],
+  lfs: { patterns: [], state: "unused" },
   submodules: [],
   worktrees: [worktree({}), topic],
   commits: [{ id: "c1", summary: "first", author: "Ana", time: 0, col: 0, color: 0, merge: false }],

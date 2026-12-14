@@ -68,6 +68,23 @@ export interface SubmoduleInfo {
 
 export type SubmoduleState = "notSetUp" | "inStep" | "moved" | "conflicted";
 
+/** Mirrors `LfsInfo` in src-tauri/src/git/lfs.rs. */
+export interface LfsInfo {
+  /** Patterns the top-level `.gitattributes` stores with Git LFS. */
+  patterns: string[];
+  state: LfsState;
+}
+
+/** Whether the repository uses Git LFS, and whether git-lfs is ready to handle it. */
+export type LfsState = "unused" | "ready" | "notInstalled" | "notSetUp";
+
+/** The large file an LFS pointer stands for. */
+export interface LfsObject {
+  oid: string;
+  /** Size in bytes. */
+  size: number;
+}
+
 export interface CommitRow {
   id: string;
   summary: string;
@@ -97,6 +114,7 @@ export interface RepoSnapshot {
   worktrees: WorktreeInfo[];
   /** The repository's submodules, by path. Nested ones aren't listed. */
   submodules: SubmoduleInfo[];
+  lfs: LfsInfo;
   commits: CommitRow[];
   graph: GraphData;
 }
@@ -295,6 +313,8 @@ export interface FileDiff {
   modeChange: { old: string; new: string } | null;
   /** Set when the path is a submodule: the commits it moved between (null for added or removed). */
   submodule: { old: string | null; new: string | null; dirty: boolean } | null;
+  /** Set when either side is a Git LFS pointer: the large file on each side (null where it isn't one). */
+  lfs: { old: LfsObject | null; new: LfsObject | null } | null;
   hunks: Hunk[];
 }
 

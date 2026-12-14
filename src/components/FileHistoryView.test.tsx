@@ -12,6 +12,7 @@ const diff = (path: string): FileDiff => ({
   conflict: false,
   modeChange: null,
   submodule: null,
+  lfs: null,
   truncated: false,
   hunks: [
     {

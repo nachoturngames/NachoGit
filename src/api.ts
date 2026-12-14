@@ -161,6 +161,16 @@ export function addSubmodule(path: string, url: string, folder: string): Promise
   return invoke("add_submodule", { path, url, folder });
 }
 
+/** Stores files matching `pattern` with Git LFS from their next commit, adding it to `.gitattributes`. */
+export function lfsTrack(path: string, pattern: string): Promise<void> {
+  return invoke("lfs_track", { path, pattern });
+}
+
+/** Runs `git lfs install`, then downloads the repository's large files. */
+export function lfsSetUp(path: string): Promise<void> {
+  return invoke("lfs_set_up", { path });
+}
+
 export function workingStatus(path: string): Promise<WorkingStatus> {
   return invoke("working_status", { path });
 }

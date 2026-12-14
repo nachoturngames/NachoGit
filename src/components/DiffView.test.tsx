@@ -10,6 +10,7 @@ const diffOf = (kinds: LineKind[], binary = false): FileDiff => ({
   conflict: false,
   modeChange: null,
   submodule: null,
+  lfs: null,
   truncated: false,
   hunks: [
     {
@@ -145,5 +146,26 @@ describe("DiffView for a submodule", () => {
     expect(await screen.findByText(/Submodule added at/)).toHaveTextContent("Submodule added at ccccccc.");
     // Without a way to open it, there's no button.
     expect(screen.queryByRole("button", { name: "Open submodule" })).toBeNull();
+  });
+});
+
+describe("DiffView for a Git LFS file", () => {
+  const lfsDiff = (lfs: NonNullable<FileDiff["lfs"]>): FileDiff => ({ ...diffOf(["del", "add"]), lineOps: false, lfs });
+
+  it("shows the large file's sizes instead of the pointer's lines", async () => {
+    commitFileDiff.mockResolvedValueOnce(
+      lfsDiff({ old: { oid: "a".repeat(64), size: 1536 }, new: { oid: "b".repeat(64), size: 3 * 1024 * 1024 } }),
+    );
+    renderDiff({ kind: "commit", id: "c1", file: "big.psd", oldFile: null });
+    expect(await screen.findByText(/Large file stored with Git LFS/)).toHaveTextContent(
+      "Large file stored with Git LFS, changed from 1.5 KB to 3.0 MB.",
+    );
+    expect(screen.queryByText("line 0")).toBeNull();
+  });
+
+  it("says when it's new", async () => {
+    commitFileDiff.mockResolvedValueOnce(lfsDiff({ old: null, new: { oid: "c".repeat(64), size: 10 } }));
+    renderDiff({ kind: "commit", id: "c1", file: "big.psd", oldFile: null });
+    expect(await screen.findByText(/Large file stored/)).toHaveTextContent("Large file stored with Git LFS, 10 bytes.");
   });
 });
