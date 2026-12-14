@@ -104,6 +104,18 @@ export function DiffView({
   const working = target.kind === "working" ? target : null;
   const staging = working !== null && working.source !== "staged";
   const canPickLines = working !== null && diff !== null && diff.lineOps;
+  // A pointer's lines aren't lines of the file it stands for, so they're left
+  // out; when only one side is a pointer (a file moved into or out of LFS),
+  // the other side's lines still show.
+  const pointerLines = diff?.lfs ? (diff.lfs.old ? (diff.lfs.new ? "all" : "del") : "add") : null;
+  const hunks =
+    pointerLines === "all"
+      ? []
+      : pointerLines
+        ? (diff?.hunks ?? [])
+            .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
+            .filter((h) => h.lines.some((l) => l.kind !== "context"))
+        : (diff?.hunks ?? []);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -299,8 +311,7 @@ export function DiffView({
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
         {!diff?.submodule &&
-          !diff?.lfs &&
-          diff?.hunks.map((hunk) => {
+          hunks.map((hunk) => {
             const picked = selection.get(hunk.id);
             const count = picked?.size ?? 0;
             return (

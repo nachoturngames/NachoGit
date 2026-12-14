@@ -15,6 +15,8 @@ describe("lfs helpers", () => {
     expect(suggestedPattern("bin/tool")).toBe("bin/tool");
     expect(suggestedPattern(".env")).toBe(".env");
     expect(suggestedPattern("trailing.")).toBe("trailing.");
+    expect(suggestedPattern("[draft]")).toBe("\\[draft\\]");
+    expect(suggestedPattern("a.p?d")).toBe("*.p\\?d");
   });
 
   it("finds the pattern that already tracks a file", () => {
@@ -22,5 +24,8 @@ describe("lfs helpers", () => {
     expect(trackedBy(["*.psd", "bin/tool"], "bin/tool")).toBe("bin/tool");
     expect(trackedBy(["*.psd", "art/*.png"], "art/a.png")).toBeUndefined();
     expect(trackedBy(["*.psd"], "a.psdx")).toBeUndefined();
+    // A pattern with glob characters isn't the file of that name.
+    expect(trackedBy(["[draft]"], "[draft]")).toBeUndefined();
+    expect(trackedBy(["\\[draft\\]"], "[draft]")).toBe("\\[draft\\]");
   });
 });

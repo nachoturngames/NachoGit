@@ -163,6 +163,18 @@ describe("DiffView for a Git LFS file", () => {
     expect(screen.queryByText("line 0")).toBeNull();
   });
 
+  it("shows the text side of a file moved out of LFS, without the pointer's lines", async () => {
+    commitFileDiff.mockResolvedValueOnce({
+      ...diffOf(["del", "add"]),
+      lineOps: false,
+      lfs: { old: { oid: "a".repeat(64), size: 2048 }, new: null },
+    });
+    renderDiff({ kind: "commit", id: "c1", file: "notes.txt", oldFile: null });
+    expect(await screen.findByText(/stored with Git LFS/)).toBeInTheDocument();
+    expect(screen.getByText("line 1")).toBeInTheDocument();
+    expect(screen.queryByText("line 0")).toBeNull();
+  });
+
   it("says when it's new", async () => {
     commitFileDiff.mockResolvedValueOnce(lfsDiff({ old: null, new: { oid: "c".repeat(64), size: 10 } }));
     renderDiff({ kind: "commit", id: "c1", file: "big.psd", oldFile: null });

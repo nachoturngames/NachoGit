@@ -54,22 +54,48 @@ pub fn info(root: &Path) -> Result<LfsInfo> {
     Ok(LfsInfo { patterns, state })
 }
 
-/// The patterns in a `.gitattributes` file that set `filter=lfs`.
+/// The patterns in a `.gitattributes` file that set `filter=lfs`, directly
+/// or through a macro (`[attr]lfs filter=lfs ...`, then `*.psd lfs`).
 fn lfs_patterns(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            // Comments, and macro definitions (`[attr]name ...`), which aren't paths.
-            if line.is_empty() || line.starts_with('#') || line.starts_with("[attr]") {
-                return None;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    // Macros that set it, including through other macros.
+    let macros: Vec<(&str, Vec<&str>)> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("[attr]"))
+        .filter_map(|def| {
+            let mut words = def.split_whitespace();
+            Some((words.next()?, words.collect()))
+        })
+        .collect();
+    let mut lfs_macros: Vec<&str> = Vec::new();
+    loop {
+        let before = lfs_macros.len();
+        for (name, attrs) in &macros {
+            if !lfs_macros.contains(name) && sets_lfs(attrs.iter().copied(), &lfs_macros) {
+                lfs_macros.push(name);
             }
+        }
+        if lfs_macros.len() == before {
+            break;
+        }
+    }
+    lines
+        .iter()
+        .filter(|line| !line.starts_with("[attr]"))
+        .filter_map(|line| {
             let (pattern, attrs) = split_pattern(line)?;
-            attrs
-                .split_whitespace()
-                .any(|a| a == "filter=lfs")
-                .then_some(pattern)
+            sets_lfs(attrs.split_whitespace(), &lfs_macros).then_some(pattern)
         })
         .collect()
+}
+
+/// Whether `attrs` set `filter=lfs`, themselves or by naming one of `macros`.
+fn sets_lfs<'a>(mut attrs: impl Iterator<Item = &'a str>, macros: &[&str]) -> bool {
+    attrs.any(|a| a == "filter=lfs" || macros.contains(&a))
 }
 
 /// A `.gitattributes` line's pattern, which may be in double quotes, and
@@ -137,7 +163,13 @@ pub fn set_up(root: &Path) -> Result<()> {
         bail!(NOT_INSTALLED);
     }
     cli::write(root, &["lfs", "install"], None)?;
-    cli::network(root, Access::Write, &["lfs", "pull"])?;
+    // git-lfs keeps quiet when it isn't writing to a terminal, and the idle
+    // timeout would take a long, quiet download for a hung one.
+    cli::network(
+        root,
+        Access::Write,
+        &["-c", "lfs.forceprogress=true", "lfs", "pull"],
+    )?;
     Ok(())
 }
 
@@ -170,10 +202,14 @@ mod tests {
             *.zip -filter=lfs\n\
             \"bad\n\
             \n\
-            assets/** filter=lfs\n";
+            assets/** filter=lfs\n\
+            *.mov lfs\n\
+            [attr]huge lfs\n\
+            *.iso huge\n\
+            *.md other\n";
         assert_eq!(
             lfs_patterns(text),
-            ["*.psd", "art/big file.bin", "assets/**"]
+            ["*.psd", "art/big file.bin", "assets/**", "*.mov", "*.iso"]
         );
     }
 
