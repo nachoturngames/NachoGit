@@ -9,6 +9,7 @@ pub mod graph;
 pub mod history;
 pub mod index;
 pub mod merge;
+pub mod rebase;
 pub mod refspec;
 pub mod remote;
 pub mod repo;

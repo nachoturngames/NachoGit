@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::branch;
 use super::cli::{self, Access};
+use super::rebase;
 use super::status::{self, ChangeKind, WorkingStatus};
 
 /// A merge or rebase that git has stopped in the middle of, usually on
@@ -140,7 +141,7 @@ pub(super) fn git_dir(dir: &Path) -> Result<PathBuf> {
 }
 
 /// The commit `rev` names, refusing anything git would read as an option.
-fn commit_of(dir: &Path, rev: &str) -> Result<String> {
+pub(super) fn commit_of(dir: &Path, rev: &str) -> Result<String> {
     if rev.is_empty() || rev.starts_with('-') {
         bail!("'{rev}' isn't a branch or commit");
     }
@@ -191,7 +192,7 @@ fn require_local(dir: &Path, name: &str) -> Result<()> {
 
 /// Checks that nothing is in the way of starting a merge or rebase, and
 /// returns the status it read.
-fn ready(dir: &Path) -> Result<WorkingStatus> {
+pub(super) fn ready(dir: &Path) -> Result<WorkingStatus> {
     let st = status::read(dir)?;
     if let Some(op) = &st.operation {
         bail!(
@@ -217,7 +218,7 @@ fn branch_tip(dir: &Path, name: &str) -> Result<String> {
 
 /// The conflicted files, once a command has stopped. None when git isn't
 /// in the middle of `kind`, so the failure was something else.
-fn stopped(dir: &Path, kind: OperationKind) -> Result<Option<Outcome>> {
+pub(super) fn stopped(dir: &Path, kind: OperationKind) -> Result<Option<Outcome>> {
     let st = status::read(dir)?;
     if st.operation.as_ref().map(|op| op.kind) != Some(kind) {
         return Ok(None);
@@ -296,7 +297,9 @@ pub fn resolve(dir: &Path, kind: OperationKind, step: Step) -> Result<Outcome> {
     }
     match (kind, step) {
         (_, Step::Abort) => {
-            cli::write(dir, &[kind.noun(), "--abort"], None)?;
+            let result = cli::write(dir, &[kind.noun(), "--abort"], None);
+            rebase::clean_up(dir);
+            result?;
             Ok(Outcome::Aborted)
         }
         (OperationKind::Merge, Step::Skip) => bail!("only a rebase can skip a commit"),
@@ -318,7 +321,13 @@ pub fn resolve(dir: &Path, kind: OperationKind, step: Step) -> Result<Outcome> {
 
 /// Runs a rebase command that replays commits, which may stop again.
 fn run_rebase_step(dir: &Path, args: &[&str]) -> Result<Outcome> {
-    match cli::write_no_editor(dir, args) {
+    // An interactive rebase NachoGit started still has messages to put in.
+    let result = match rebase::message_editor(dir) {
+        Some(editor) => cli::write_rebase(dir, args, &editor, None),
+        None => cli::write_no_editor(dir, args),
+    };
+    rebase::clean_up(dir);
+    match result {
         Ok(_) => Ok(Outcome::Rebased),
         Err(e) => match stopped(dir, OperationKind::Rebase)? {
             // Still going but nothing in conflict: git's message says why

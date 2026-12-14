@@ -31,6 +31,7 @@ use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
 use super::index;
 use super::merge::{self, OperationKind, Outcome};
+use super::rebase::{self, TodoItem};
 use super::remote::{self, PullMode};
 
 /// The start of the error when the repository has moved on since a step was
@@ -596,6 +597,19 @@ pub fn merge(dir: &Path, source: &str, into: &str, no_ff: bool) -> Result<Integr
 /// Rebases (see [`merge::rebase`]) and returns how to undo it.
 pub fn rebase(dir: &Path, branch: &str, onto: &str) -> Result<Integration> {
     record_branch_move(dir, "rebase", branch, || merge::rebase(dir, branch, onto))
+}
+
+/// Edits the commits after `base` on `branch`, which must be checked out
+/// (see [`rebase::run`]), and returns how to undo it.
+pub fn interactive_rebase(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    todo: &[TodoItem],
+) -> Result<Integration> {
+    record_branch_move(dir, "rebase", branch, || {
+        rebase::run(dir, branch, base, todo)
+    })
 }
 
 /// Runs `work`, a merge into or rebase of local branch `branch` that may

@@ -10,6 +10,7 @@ use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
 use git::history::{Blame, FileHistory, TrackedFiles};
 use git::merge::{OperationKind, Step as OperationStep};
+use git::rebase::{RebasePlan, TodoItem};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
 use git::status::WorkingStatus;
@@ -206,6 +207,23 @@ async fn merge_branch(
 #[tauri::command]
 async fn rebase_branch(path: PathBuf, branch: String, onto: String) -> Result<Integration, String> {
     blocking(move || git::undo::rebase(&path, &branch, &onto)).await
+}
+
+/// The commits an interactive rebase from `base` would let the user edit.
+#[tauri::command]
+async fn rebase_plan(path: PathBuf, base: String) -> Result<RebasePlan, String> {
+    blocking(move || git::rebase::plan(&path, &base)).await
+}
+
+/// Edits the commits after `base` on `branch`, which must be checked out, as `todo` says.
+#[tauri::command]
+async fn rebase_interactive(
+    path: PathBuf,
+    branch: String,
+    base: String,
+    todo: Vec<TodoItem>,
+) -> Result<Integration, String> {
+    blocking(move || git::undo::interactive_rebase(&path, &branch, &base, &todo)).await
 }
 
 /// Continues, skips a commit of, or aborts a stopped merge or rebase.
@@ -515,6 +533,8 @@ pub fn run() {
             checkout,
             merge_branch,
             rebase_branch,
+            rebase_plan,
+            rebase_interactive,
             resolve_operation,
             conflict_file,
             resolve_conflict,

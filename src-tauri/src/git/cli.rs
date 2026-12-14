@@ -159,6 +159,27 @@ pub fn write_no_editor(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     )
 }
 
+/// Runs a rebase command with `editor` as the shell command git runs on
+/// messages, and `sequence_editor`, if any, on the todo list. Git appends
+/// the file's path to each.
+pub fn write_rebase(
+    dir: &Path,
+    args: &[&str],
+    editor: &str,
+    sequence_editor: Option<&str>,
+) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            editor: Some(editor),
+            sequence_editor,
+            ..Opts::default()
+        },
+    )
+}
+
 /// Runs a git command that talks to a remote (fetch, pull, push, ls-remote),
 /// stopping it if it goes [`NETWORK_IDLE_TIMEOUT`] without a sign of life.
 pub fn network(dir: &Path, access: Access, args: &[&str]) -> Result<Vec<u8>> {
@@ -243,6 +264,10 @@ struct Opts<'a> {
     watch: Option<Watch<'a>>,
     /// Keeps git from opening an editor; see [`write_no_editor`].
     no_editor: bool,
+    /// The command git runs to edit a rebase's todo list.
+    sequence_editor: Option<&'a str>,
+    /// The command git runs to edit a message, in place of `no_editor`'s.
+    editor: Option<&'a str>,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -253,6 +278,8 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         untranslated,
         watch,
         no_editor,
+        sequence_editor,
+        editor,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
@@ -261,8 +288,13 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         // The C locale turns off git's translations.
         cmd.env("LC_ALL", "C");
     }
-    if no_editor {
+    if let Some(editor) = editor {
+        cmd.env("GIT_EDITOR", editor);
+    } else if no_editor {
         cmd.env("GIT_EDITOR", "true");
+    }
+    if let Some(editor) = sequence_editor {
+        cmd.env("GIT_SEQUENCE_EDITOR", editor);
     }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:

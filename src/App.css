@@ -2251,6 +2251,155 @@ button.danger {
   font: 10px/14px var(--mono);
 }
 
+/* ---------- Interactive rebase ---------- */
+
+.rebase-backdrop {
+  padding-top: 8vh;
+}
+
+.rebase-dialog {
+  width: min(720px, 92vw);
+}
+
+.rebase-dialog h2 code {
+  font-family: var(--mono);
+}
+
+.rebase-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 55vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  list-style: none;
+}
+
+.rebase-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--divider);
+  outline: none;
+}
+
+.rebase-row:last-child {
+  border-bottom: none;
+}
+
+.rebase-row[aria-current="true"] {
+  background: var(--hover);
+}
+
+.rebase-row:focus-visible {
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.rebase-row.dragging {
+  background: var(--selected);
+}
+
+.rebase-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rebase-grip {
+  display: flex;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.rebase-row.dragging .rebase-grip {
+  cursor: grabbing;
+}
+
+.rebase-action {
+  flex: 0 0 auto;
+  width: 84px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.rebase-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rebase-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+
+.rebase-meta code {
+  font-family: var(--mono);
+}
+
+/* Melded commits sit under the one they join; dropped ones fade out. */
+.rebase-row.action-squash .rebase-line,
+.rebase-row.action-fixup .rebase-line,
+.rebase-row.action-squash .rebase-note,
+.rebase-row.action-fixup .rebase-note {
+  padding-left: 18px;
+}
+
+.rebase-row.action-drop .rebase-summary {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.rebase-row.action-reword .rebase-action {
+  border-color: var(--brand);
+}
+
+.rebase-note {
+  padding-left: 22px;
+  font-size: 11px;
+}
+
+.rebase-problem {
+  color: var(--error-text);
+}
+
+.rebase-message {
+  margin-left: 22px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px/1.45 var(--mono);
+  resize: vertical;
+  outline: none;
+}
+
+.rebase-message:focus {
+  border-color: var(--brand);
+}
+
+.rebase-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0;
+  font-size: 11px;
+}
+
 /* ---------- Context menu ---------- */
 
 .context-menu {
