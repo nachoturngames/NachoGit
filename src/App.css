@@ -1,4 +1,5 @@
 :root {
+  /* Ember, the dark theme. Daylight below changes these. */
   --bg: #1b1d21;
   --panel: #1f2125;
   --toolbar: #22252a;
@@ -6,10 +7,61 @@
   --hover: #262a30;
   --selected: #2d3440;
   --text: #e6e6e6;
+  --text-soft: #c9ccd1;
   --muted: #8b909a;
   --brand: #f5b82e;
+  /* Behind text, as on primary buttons; --on-brand is that text. */
+  --brand-fill: #f5b82e;
+  --on-brand: #16181c;
   --danger: #e57373;
+  --on-danger: #16181c;
   --ok: #aed581;
+  --mod: #ffb74d;
+  --ok-tint: rgb(174 213 129 / 0.14);
+  --mod-tint: rgb(255 183 77 / 0.14);
+  --danger-tint: rgb(229 115 115 / 0.14);
+
+  --banner-bg: #3a3220;
+  --banner-text: #ffe0a3;
+  --banner-border: #5c4c2a;
+  --error-bg: #3a2326;
+  --error-text: #ffcdd2;
+  --error-border: #5c3035;
+
+  --chip: #2a2e35;
+  --chip-hover: #343944;
+  --divider: rgb(44 47 54 / 0.6);
+  --hover-faint: rgb(255 255 255 / 0.04);
+  --wip-bg: rgb(245 184 46 / 0.06);
+  --wip-hover: rgb(245 184 46 / 0.11);
+  --picked: rgb(245 184 46 / 0.22);
+
+  /* File status badges, with dark text on them in both themes. */
+  --status-added: #81c784;
+  --status-modified: #ffd54f;
+  --status-deleted: #e57373;
+  --status-renamed: #64b5f6;
+  --status-typechange: #ba68c8;
+  --on-status: #16181c;
+
+  --hunk-header: #23262c;
+  --line-number: #5d626b;
+  --add: #81c784;
+  --add-bg: rgb(129 199 132 / 0.12);
+  --del: #e57373;
+  --del-bg: rgb(229 115 115 / 0.12);
+
+  /* The conflict editor's two sides, in blue and amber so they never read as
+     added and removed, and its conflicts open and resolved. */
+  --ours: #64b5f6;
+  --ours-bg: rgb(100 181 246 / 0.1);
+  --theirs: #f5b82e;
+  --theirs-bg: rgb(245 184 46 / 0.1);
+  --conflict-open: rgb(229 115 115 / 0.6);
+  --conflict-done: rgb(129 199 132 / 0.6);
+
+  --overlay: rgb(0 0 0 / 0.4);
+  --shadow: rgb(0 0 0 / 0.45);
 
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -24,6 +76,62 @@
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
+}
+
+:root[data-theme="daylight"] {
+  --bg: #fbfaf7;
+  --panel: #f3f1ec;
+  --toolbar: #ffffff;
+  --border: #e3dfd6;
+  --hover: #efebe3;
+  --selected: #fbe8c0;
+  --text: #1f1d1a;
+  --text-soft: #3d3a34;
+  --muted: #6b665d;
+  --brand: #94570a;
+  --brand-fill: #e8a317;
+  --on-brand: #1f1d1a;
+  --danger: #c0392b;
+  --on-danger: #ffffff;
+  --ok: #3b7a1e;
+  --mod: #9a5b00;
+  --ok-tint: rgb(59 122 30 / 0.12);
+  --mod-tint: rgb(154 91 0 / 0.12);
+  --danger-tint: rgb(192 57 43 / 0.1);
+
+  --banner-bg: #fdf1d6;
+  --banner-text: #5c3d05;
+  --banner-border: #ecd8a8;
+  --error-bg: #fbe3e0;
+  --error-text: #7a1d14;
+  --error-border: #efbcb5;
+
+  --chip: #ebe7df;
+  --chip-hover: #e0dbd0;
+  --divider: rgb(227 223 214 / 0.8);
+  --hover-faint: rgb(0 0 0 / 0.03);
+  --wip-bg: rgb(232 163 23 / 0.08);
+  --wip-hover: rgb(232 163 23 / 0.14);
+  --picked: rgb(232 163 23 / 0.28);
+
+  --hunk-header: #f0ede6;
+  --line-number: #a39e94;
+  --add: #3b7a1e;
+  --add-bg: rgb(59 122 30 / 0.1);
+  --del: #c0392b;
+  --del-bg: rgb(192 57 43 / 0.09);
+
+  --ours: #1565c0;
+  --ours-bg: rgb(21 101 192 / 0.08);
+  --theirs: #94570a;
+  --theirs-bg: rgb(232 163 23 / 0.12);
+  --conflict-open: rgb(192 57 43 / 0.5);
+  --conflict-done: rgb(59 122 30 / 0.5);
+
+  --overlay: rgb(31 29 26 / 0.25);
+  --shadow: rgb(31 29 26 / 0.18);
+
+  color-scheme: light;
 }
 
 * {
@@ -314,9 +422,9 @@ code,
   align-items: flex-start;
   gap: 12px;
   padding: 8px 12px;
-  background: #3a3220;
-  color: #ffe0a3;
-  border-bottom: 1px solid #5c4c2a;
+  background: var(--banner-bg);
+  color: var(--banner-text);
+  border-bottom: 1px solid var(--banner-border);
 }
 
 .notice-banner {
@@ -357,7 +465,7 @@ code,
 }
 
 .operation-banner .primary {
-  color: #16181c;
+  color: var(--on-brand);
 }
 
 .status-operation {
@@ -375,7 +483,7 @@ code,
   border-radius: 4px;
   background: var(--selected);
   border: 1px solid var(--brand);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  box-shadow: 0 6px 18px var(--shadow);
   font-size: 12px;
   pointer-events: none;
   white-space: nowrap;
@@ -398,9 +506,9 @@ body.ref-dragging * {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  background: #3a2326;
-  color: #ffcdd2;
-  border-bottom: 1px solid #5c3035;
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-bottom: 1px solid var(--error-border);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -746,7 +854,7 @@ body.ref-dragging * {
   padding: 0 6px;
   border: none;
   border-radius: 8px;
-  background: #2a2e35;
+  background: var(--chip);
   color: var(--muted);
   font-size: 11px;
   line-height: 18px;
@@ -755,7 +863,7 @@ body.ref-dragging * {
 
 .ref-more:hover,
 .ref-more:focus-visible {
-  background: #343944;
+  background: var(--chip-hover);
   color: var(--text);
   outline: none;
 }
@@ -799,7 +907,7 @@ body.ref-dragging * {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
-  color: #c9ccd1;
+  color: var(--text-soft);
   line-height: 1.45;
 }
 
@@ -849,24 +957,24 @@ body.ref-dragging * {
   font-size: 10px;
   font-weight: 700;
   text-align: center;
-  color: #16181c;
+  color: var(--on-status);
 }
 
 .file-status.added {
-  background: #81c784;
+  background: var(--status-added);
 }
 
 .file-status.modified {
-  background: #ffd54f;
+  background: var(--status-modified);
 }
 
 .file-status.deleted {
-  background: #e57373;
+  background: var(--status-deleted);
 }
 
 .file-status.renamed,
 .file-status.copied {
-  background: #64b5f6;
+  background: var(--status-renamed);
 }
 
 .file-path {
@@ -882,12 +990,12 @@ body.ref-dragging * {
 /* ---------- WIP row ---------- */
 
 .commit-row.wip {
-  background: rgb(245 184 46 / 0.06);
+  background: var(--wip-bg);
   cursor: pointer;
 }
 
 .commit-row.wip:hover {
-  background: rgb(245 184 46 / 0.11);
+  background: var(--wip-hover);
 }
 
 .commit-row.wip.selected {
@@ -930,17 +1038,17 @@ body.ref-dragging * {
 }
 
 .wip-chip.added {
-  background: rgb(174 213 129 / 0.14);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .wip-chip.modified {
-  background: rgb(255 183 77 / 0.14);
-  color: #ffb74d;
+  background: var(--mod-tint);
+  color: var(--mod);
 }
 
 .wip-chip.deleted {
-  background: rgb(229 115 115 / 0.14);
+  background: var(--danger-tint);
   color: var(--danger);
 }
 
@@ -967,15 +1075,15 @@ body.ref-dragging * {
 }
 
 .file-status.untracked {
-  background: #81c784;
+  background: var(--status-added);
 }
 
 .file-status.typechange {
-  background: #ba68c8;
+  background: var(--status-typechange);
 }
 
 .file-status.conflicted {
-  background: #e57373;
+  background: var(--status-deleted);
 }
 
 .stage-btn,
@@ -987,15 +1095,15 @@ body.ref-dragging * {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  color: #16181c;
+  color: var(--on-status);
 }
 
 .stage-btn {
-  background: #81c784;
+  background: var(--status-added);
 }
 
 .unstage-btn {
-  background: #e57373;
+  background: var(--status-deleted);
 }
 
 /* Throws changes away: outlined, so it doesn't look like the next step. */
@@ -1012,7 +1120,7 @@ body.ref-dragging * {
 }
 
 .discard-btn:hover:not(:disabled) {
-  background: rgb(229 115 115 / 0.14);
+  background: var(--danger-tint);
 }
 
 .stage-btn:disabled,
@@ -1166,8 +1274,8 @@ body.ref-dragging * {
   margin: 0;
   padding: 6px 8px;
   border-radius: 4px;
-  background: #3a2326;
-  color: #ffcdd2;
+  background: var(--error-bg);
+  color: var(--error-text);
   font-size: 12px;
   white-space: pre-wrap;
   user-select: text;
@@ -1278,7 +1386,7 @@ kbd {
   justify-content: space-between;
   gap: 12px;
   padding: 4px 8px;
-  background: #23262c;
+  background: var(--hunk-header);
   color: var(--muted);
   font-size: 12px;
 }
@@ -1306,7 +1414,7 @@ kbd {
   width: 1%;
   min-width: 36px;
   text-align: right;
-  color: #5d626b;
+  color: var(--line-number);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -1326,19 +1434,19 @@ kbd {
 }
 
 .line.add {
-  background: rgb(129 199 132 / 0.12);
+  background: var(--add-bg);
 }
 
 .line.add .sign {
-  color: #81c784;
+  color: var(--add);
 }
 
 .line.del {
-  background: rgb(229 115 115 / 0.12);
+  background: var(--del-bg);
 }
 
 .line.del .sign {
-  color: #e57373;
+  color: var(--del);
 }
 
 .line.pickable {
@@ -1346,11 +1454,11 @@ kbd {
 }
 
 .line.pickable:hover td {
-  background: rgb(255 255 255 / 0.04);
+  background: var(--hover-faint);
 }
 
 .line.picked td {
-  background: rgb(245 184 46 / 0.22);
+  background: var(--picked);
 }
 
 .line.picked .ln {
@@ -1363,12 +1471,6 @@ kbd {
 }
 
 /* ---------- Conflict editor ---------- */
-
-/* Ours in blue, theirs in amber, so the two sides never read as added and removed. */
-.conflict-view {
-  --ours: #64b5f6;
-  --theirs: var(--brand);
-}
 
 /* A quieter button for taking one side of the whole file. */
 .secondary-btn {
@@ -1407,11 +1509,11 @@ kbd {
 }
 
 .hunk.conflict {
-  border-color: rgb(229 115 115 / 0.6);
+  border-color: var(--conflict-open);
 }
 
 .hunk.conflict.resolved {
-  border-color: rgb(129 199 132 / 0.6);
+  border-color: var(--conflict-done);
 }
 
 .pick-btn {
@@ -1477,11 +1579,11 @@ kbd {
 }
 
 .line.ours {
-  background: rgb(100 181 246 / 0.1);
+  background: var(--ours-bg);
 }
 
 .line.theirs {
-  background: rgb(245 184 46 / 0.1);
+  background: var(--theirs-bg);
 }
 
 .conflict-empty {
@@ -1555,8 +1657,8 @@ kbd {
   padding: 8px 18px;
   border: none;
   border-radius: 6px;
-  background: var(--brand);
-  color: #16181c;
+  background: var(--brand-fill);
+  color: var(--on-brand);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1692,7 +1794,7 @@ kbd {
   flex-direction: column;
   gap: 2px;
   padding: 6px 12px;
-  border-bottom: 1px solid rgb(44 47 54 / 0.6);
+  border-bottom: 1px solid var(--divider);
   cursor: pointer;
 }
 
@@ -1820,7 +1922,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgb(0 0 0 / 0.35);
+  background: var(--overlay);
 }
 
 .loading-card {
@@ -1850,8 +1952,8 @@ kbd {
 .count-badge {
   padding: 0 5px;
   border-radius: 8px;
-  background: var(--brand);
-  color: #16181c;
+  background: var(--brand-fill);
+  color: var(--on-brand);
   font-size: 11px;
   font-weight: 700;
 }
@@ -1915,7 +2017,7 @@ kbd {
   align-items: flex-start;
   justify-content: center;
   padding-top: 15vh;
-  background: rgb(0 0 0 / 0.4);
+  background: var(--overlay);
 }
 
 .dialog {
@@ -1927,7 +2029,7 @@ kbd {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--toolbar);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  box-shadow: 0 12px 40px var(--shadow);
 }
 
 .dialog:focus {
@@ -1973,8 +2075,8 @@ kbd {
   margin: 0;
   padding: 8px 10px;
   border-radius: 4px;
-  background: #3a2326;
-  color: #ffcdd2;
+  background: var(--error-bg);
+  color: var(--error-text);
   font-family: var(--mono);
   font-size: 12px;
   white-space: pre-wrap;
@@ -2012,7 +2114,7 @@ kbd {
 button.danger {
   border: none;
   background: var(--danger);
-  color: #16181c;
+  color: var(--on-danger);
 }
 
 .dialog-buttons button:disabled {
@@ -2035,7 +2137,7 @@ button.danger {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--toolbar);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  box-shadow: 0 12px 40px var(--shadow);
 }
 
 .palette-input {
@@ -2161,7 +2263,7 @@ button.danger {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--toolbar);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  box-shadow: 0 8px 28px var(--shadow);
 }
 
 .context-menu button {
@@ -2188,7 +2290,7 @@ button.danger {
 }
 
 .context-menu button.danger:hover:not(:disabled) {
-  background: #3a2326;
+  background: var(--error-bg);
 }
 
 .context-menu button:disabled {
@@ -2317,7 +2419,7 @@ button.danger {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--brand);
+  background: var(--brand-fill);
   animation: tab-busy 1s ease-in-out infinite alternate;
 }
 
@@ -2459,7 +2561,7 @@ button.danger {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--toolbar);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  box-shadow: 0 8px 28px var(--shadow);
 }
 
 .ref-popover-item {

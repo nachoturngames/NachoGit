@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkout,
   cloneRepo,
@@ -51,6 +51,7 @@ import { startRefDrag } from "./lib/refDrag";
 import type { CommandContext } from "./lib/palette";
 import { IS_MAC } from "./lib/platform";
 import { findCommits, stepMatch } from "./lib/search";
+import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import type {
@@ -1139,6 +1140,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [active, opening]);
 
+  const themeState = useContext(ThemeContext);
   const paletteContext: CommandContext | null = paletteOpen
     ? {
         repo,
@@ -1170,6 +1172,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
         checkout: checkoutRef,
+        theme: themeState.choice,
+        setTheme: themeState.setChoice,
       }
     : null;
 

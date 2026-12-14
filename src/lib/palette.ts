@@ -3,6 +3,7 @@ import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
 import { changeCount } from "./status";
+import { THEME_CHOICES, type ThemeChoice } from "./theme";
 import { describeStep } from "./undo";
 
 export const PULL_MODES: { mode: PullMode; label: string }[] = [
@@ -55,6 +56,8 @@ export interface CommandContext {
   openPath: (path: string) => void;
   clone: () => void;
   checkout: (ref: RefInfo) => void;
+  theme: ThemeChoice;
+  setTheme: (choice: ThemeChoice) => void;
 }
 
 const BUSY = "Wait for the git operation in progress to finish";
@@ -162,6 +165,13 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     })),
     { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
+    ...THEME_CHOICES.map(({ choice, label }) => ({
+      key: `theme:${choice}`,
+      kind: "command" as const,
+      label: `Theme: ${label}`,
+      detail: choice === ctx.theme ? "Current" : undefined,
+      run: () => ctx.setTheme(choice),
+    })),
   ];
 
   const branches: PaletteCommand[] = [];

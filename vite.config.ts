@@ -34,5 +34,7 @@ export default defineConfig(() => ({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    // Lets a test read App.css as text, to check its theme variables.
+    css: { include: [/App\.css/] },
   },
 }));
