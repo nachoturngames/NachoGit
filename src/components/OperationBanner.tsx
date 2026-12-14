@@ -8,7 +8,7 @@ interface Props {
   /** A git operation is running; the buttons wait for it. */
   busy: boolean;
   onStep: (step: OperationStep) => void;
-  /** Shows a conflicted file's diff. */
+  /** Opens a conflicted file in the conflict editor. */
   onShowFile: (file: string) => void;
 }
 
@@ -26,13 +26,13 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onShowFil
         {n > 0 ? (
           <>
             <span>
-              {n === 1 ? "1 file has" : `${n} files have`} conflicts. Resolve {n === 1 ? "it" : "them"} in your editor,
-              then continue.
+              {n === 1 ? "1 file has" : `${n} files have`} conflicts. Resolve {n === 1 ? "it" : "them"} here or in your
+              editor, then continue.
             </span>
             <ul className="operation-files">
               {conflicted.map((f) => (
                 <li key={f}>
-                  <button className="link" onClick={() => onShowFile(f)} title="Show the conflict">
+                  <button className="link" onClick={() => onShowFile(f)} title="Resolve the conflict">
                     {f}
                   </button>
                 </li>
