@@ -37,3 +37,13 @@ export function initials(name: string): string {
   const last = words.length > 1 ? words[words.length - 1][0] : "";
   return (first + last).toUpperCase();
 }
+
+/**
+ * The branch a remote branch follows on its remote, which checking it out
+ * names the local branch after: "main" for "origin/main", "topic/sub" for
+ * "team/up/topic/sub". Without the backend's answer, what follows the first
+ * slash.
+ */
+export function remoteBranchName(ref: { short: string; branch?: string | null }): string {
+  return ref.branch ?? ref.short.slice(ref.short.indexOf("/") + 1);
+}

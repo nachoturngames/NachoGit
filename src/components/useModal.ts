@@ -21,7 +21,8 @@ export function useModal(
         trapTab(e, formRef.current);
         return;
       }
-      if (e.key !== "Escape") return;
+      // Escape while an input method is composing text cancels that, not the dialog.
+      if (e.key !== "Escape" || e.isComposing) return;
       e.stopPropagation();
       if (!busyRef.current) onClose();
     };

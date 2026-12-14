@@ -14,7 +14,10 @@ const snapshot: RepoSnapshot = {
   graph: { width: 1, runs: [], bends: [] },
 };
 const dirty: WorkingStatus = {
-  staged: [],
+  staged: [
+    { path: "added.txt", oldPath: null, status: "added" },
+    { path: "moved.txt", oldPath: "src/a.txt", status: "renamed" },
+  ],
   unstaged: [
     { path: "src/a.txt", oldPath: null, status: "modified" },
     { path: "new.txt", oldPath: null, status: "untracked" },
@@ -108,6 +111,23 @@ describe("file history and blame", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: "File history" })).toBeDisabled();
     expect(within(menu).getByRole("menuitem", { name: "Blame" })).toBeDisabled();
+  });
+
+  it("offers no history for a staged new file", async () => {
+    await openChanges();
+    fireEvent.contextMenu(row("added.txt"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "File history" })).toBeDisabled();
+  });
+
+  it("looks up a staged rename's history by its old name", async () => {
+    const user = userEvent.setup();
+    await openChanges();
+    fireEvent.contextMenu(row("src/a.txt → moved.txt"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Blame" })).toBeDisabled();
+    await user.click(within(menu).getByRole("menuitem", { name: "File history" }));
+    await waitFor(() => expect(fileHistory).toHaveBeenCalledWith("/repo", "src/a.txt"));
   });
 
   it("says so when blame names a commit the graph hasn't loaded", async () => {

@@ -113,6 +113,7 @@ export function StagingPanel(props: Props) {
       file: entry.path,
       oldFile: entry.oldPath,
       source: entry.status === "untracked" ? "untracked" : source,
+      status: entry.status,
     });
   }
 

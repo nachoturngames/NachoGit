@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefInfo, RepoSnapshot } from "../types";
 import { laneColor } from "../lib/colors";
-import { fullDate, relativeTime, shortId } from "../lib/format";
+import { fullDate, relativeTime, remoteBranchName, shortId } from "../lib/format";
 import { GRAPH_PAD, GraphIndex, LANE_W, ROW_H, drawGraph } from "../lib/graph";
 import { ThemeContext } from "../lib/theme";
 import { Icon } from "./Icon";
@@ -428,9 +428,9 @@ function RefBadges(props: {
   // A remote branch at the same commit as a local one of the same name is shown
   // as a cloud on the local badge, not as a badge of its own.
   const localNames = new Set(refs.filter((r) => r.kind === "local").map((r) => r.short));
-  const mirrored = (r: RefInfo) => r.kind === "remote" && localNames.has(r.short.slice(r.short.indexOf("/") + 1));
+  const mirrored = (r: RefInfo) => r.kind === "remote" && localNames.has(remoteBranchName(r));
   const shown = refs.filter((r) => !mirrored(r));
-  const synced = new Set(refs.filter(mirrored).map((r) => r.short.slice(r.short.indexOf("/") + 1)));
+  const synced = new Set(refs.filter(mirrored).map(remoteBranchName));
   const [first, ...rest] = shown;
   const { theme } = useContext(ThemeContext);
   const tint = laneColor(color, theme);

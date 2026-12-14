@@ -51,6 +51,15 @@
   --del: #e57373;
   --del-bg: rgb(229 115 115 / 0.12);
 
+  /* The conflict editor's two sides, in blue and amber so they never read as
+     added and removed, and its conflicts open and resolved. */
+  --ours: #64b5f6;
+  --ours-bg: rgb(100 181 246 / 0.1);
+  --theirs: #f5b82e;
+  --theirs-bg: rgb(245 184 46 / 0.1);
+  --conflict-open: rgb(229 115 115 / 0.6);
+  --conflict-done: rgb(129 199 132 / 0.6);
+
   --overlay: rgb(0 0 0 / 0.4);
   --shadow: rgb(0 0 0 / 0.45);
 
@@ -111,6 +120,13 @@
   --add-bg: rgb(59 122 30 / 0.1);
   --del: #c0392b;
   --del-bg: rgb(192 57 43 / 0.09);
+
+  --ours: #1565c0;
+  --ours-bg: rgb(21 101 192 / 0.08);
+  --theirs: #94570a;
+  --theirs-bg: rgb(232 163 23 / 0.12);
+  --conflict-open: rgb(192 57 43 / 0.5);
+  --conflict-done: rgb(59 122 30 / 0.5);
 
   --overlay: rgb(31 29 26 / 0.25);
   --shadow: rgb(31 29 26 / 0.18);
@@ -1454,6 +1470,172 @@ kbd {
   font-style: italic;
 }
 
+/* ---------- Conflict editor ---------- */
+
+/* A quieter button for taking one side of the whole file. */
+.secondary-btn {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondary-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.conflict-common {
+  margin: 0 12px;
+}
+
+.conflict-common .line td,
+.conflict-base .line td {
+  color: var(--muted);
+}
+
+.conflict-fold {
+  display: block;
+  margin: 2px 6px;
+  font-size: 12px;
+}
+
+.hunk.conflict {
+  border-color: var(--conflict-open);
+}
+
+.hunk.conflict.resolved {
+  border-color: var(--conflict-done);
+}
+
+.pick-btn {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pick-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pick-btn.on {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.pick-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.conflict-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border);
+}
+
+.conflict-side {
+  min-width: 0;
+}
+
+.conflict-side + .conflict-side {
+  border-left: 1px solid var(--border);
+}
+
+.conflict-side-title {
+  display: block;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.conflict-side-title .muted {
+  margin-left: 4px;
+  font-family: var(--mono);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.conflict-side.ours .conflict-side-title {
+  color: var(--ours);
+}
+
+.conflict-side.theirs .conflict-side-title {
+  color: var(--theirs);
+}
+
+.line.ours {
+  background: var(--ours-bg);
+}
+
+.line.theirs {
+  background: var(--theirs-bg);
+}
+
+.conflict-empty {
+  margin: 0;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.conflict-base {
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.conflict-base summary {
+  padding: 3px 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.conflict-result {
+  display: block;
+  border-top: 1px solid var(--border);
+}
+
+.conflict-result .conflict-side-title {
+  color: var(--ok);
+}
+
+.conflict-result textarea {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 var(--mono);
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.conflict-result textarea:focus {
+  outline: 1px solid var(--brand);
+  outline-offset: -1px;
+}
+
+.conflict-reset {
+  padding: 2px 8px 4px;
+  font-size: 12px;
+}
+
 /* ---------- Welcome ---------- */
 
 .welcome {
@@ -1475,7 +1657,7 @@ kbd {
   padding: 8px 18px;
   border: none;
   border-radius: 6px;
-  background: var(--brand);
+  background: var(--brand-fill);
   color: var(--on-brand);
   font-weight: 600;
   cursor: pointer;
@@ -2042,6 +2224,14 @@ button.danger {
 
 .palette-empty {
   padding: 12px 10px;
+}
+
+.palette-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
 }
 
 .palette-hints {

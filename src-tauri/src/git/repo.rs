@@ -39,6 +39,10 @@ pub struct RefInfo {
     pub kind: RefKind,
     /// The commit this ref points at, after peeling tags.
     pub target: String,
+    /// For a remote-tracking branch, the branch it follows on its remote,
+    /// which checking it out names the local branch after. None when no
+    /// fetch refspec maps to it.
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -191,9 +195,37 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
     })
 }
 
+/// Every remote's fetch refspecs.
+fn fetch_specs(repo: &gix::Repository) -> Vec<String> {
+    let config = repo.config_snapshot();
+    let Some(sections) = config.plumbing().sections_by_name("remote") else {
+        return Vec::new();
+    };
+    sections
+        .flat_map(|section| section.values("fetch"))
+        .map(|spec| spec.to_str_lossy().into_owned())
+        .collect()
+}
+
+/// The branch the remote-tracking ref `full` follows, as `git checkout`
+/// works it out: by the most specific fetch refspec mapping to it.
+fn remote_branch(specs: &[String], full: &str) -> Option<String> {
+    specs
+        .iter()
+        .filter_map(|spec| {
+            let (src, dst) = super::refspec::sides(spec)?;
+            let (specificity, source) = super::refspec::map(dst, src, full)?;
+            let branch = source.strip_prefix("refs/heads/")?;
+            (!branch.is_empty()).then(|| (specificity, branch.to_owned()))
+        })
+        .max_by_key(|(specificity, _)| *specificity)
+        .map(|(_, branch)| branch)
+}
+
 fn read_refs(repo: &gix::Repository) -> Result<Vec<RefInfo>> {
     use gix::refs::Category;
 
+    let specs = fetch_specs(repo);
     let mut out = Vec::new();
     for reference in repo.references()?.all()? {
         // A single unreadable ref shouldn't stop the repository from opening.
@@ -216,11 +248,15 @@ fn read_refs(repo: &gix::Repository) -> Result<Vec<RefInfo>> {
         let Ok(id) = reference.peel_to_id() else {
             continue;
         };
+        let branch = (kind == RefKind::Remote)
+            .then(|| remote_branch(&specs, &full))
+            .flatten();
         out.push(RefInfo {
             name: full,
             short,
             kind,
             target: id.to_string(),
+            branch,
         });
     }
     Ok(out)

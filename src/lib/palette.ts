@@ -1,5 +1,5 @@
 import type { CommitRow, PullMode, RefInfo, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
-import { shortId } from "./format";
+import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
 import { changeCount } from "./status";
@@ -190,7 +190,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     }
     // A remote branch with a local one of the same name is checked out through that.
     for (const ref of repo.refs.filter((r) => r.kind === "remote").sort(byName)) {
-      const name = ref.short.slice(ref.short.indexOf("/") + 1);
+      const name = remoteBranchName(ref);
       if (locals.has(name)) continue;
       branches.push({
         key: `branch:${ref.name}`,
@@ -272,32 +272,29 @@ export function searchPalette(sources: PaletteSources, query: string): PaletteIt
     }),
   ).slice(0, MAX_FILES);
 
-  // Commits by the start of their id, else by words in their message.
+  // Commits by the start of their id, else by their message.
+  const commitItem = (c: CommitRow, positions: number[]): PaletteItem => ({
+    key: `commit:${c.id}`,
+    kind: "commit",
+    label: c.summary,
+    detail: `${shortId(c.id)} · ${c.author}`,
+    positions,
+    run: () => sources.onCommit(c.id),
+  });
   const lower = q.toLowerCase();
-  const byId = /^[0-9a-f]{4,}$/.test(lower);
-  const commits: PaletteItem[] = [];
-  let named = false;
-  for (const c of sources.commits) {
-    if (commits.length === MAX_COMMITS) break;
-    const idMatch = byId && c.id.startsWith(lower);
-    const at = c.summary.toLowerCase().indexOf(lower);
-    if (!idMatch && at < 0) continue;
-    const item: PaletteItem = {
-      key: `commit:${c.id}`,
-      kind: "commit",
-      label: c.summary,
-      detail: `${shortId(c.id)} · ${c.author}`,
-      positions: at >= 0 ? Array.from({ length: lower.length }, (_, i) => at + i) : [],
-      run: () => sources.onCommit(c.id),
-    };
-    if (idMatch && !named) {
-      named = true;
-      commits.unshift(item);
-    } else {
-      commits.push(item);
-    }
-  }
+  // Looked for through every commit, before any limit, wherever it is in the graph.
+  const named = /^[0-9a-f]{4,}$/.test(lower) ? sources.commits.find((c) => c.id.startsWith(lower)) : undefined;
+  const found: { item: PaletteItem; score: number; index: number }[] = [];
+  sources.commits.forEach((c, index) => {
+    if (c === named || !inOrder(c.summary.toLowerCase(), squeezed)) return;
+    const m = fuzzyMatch(c.summary, q);
+    if (m) found.push({ item: commitItem(c, m.positions), score: m.score, index });
+  });
+  const commits = ranked(found).slice(0, MAX_COMMITS);
   // A commit named by its id is what was asked for.
-  if (named) return [...commits, ...commands, ...files];
+  if (named) {
+    const m = fuzzyMatch(named.summary, q);
+    return [commitItem(named, m?.positions ?? []), ...commands, ...files, ...commits];
+  }
   return [...commands, ...files, ...commits];
 }
