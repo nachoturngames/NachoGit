@@ -21,6 +21,7 @@ const repo: RepoSnapshot = {
   stashes: [],
   worktrees: [],
   submodules: [],
+  lfs: { patterns: [], state: "unused" },
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -34,6 +35,8 @@ function context(): CommandContext {
     "newWorktree",
     "updateSubmodules",
     "addSubmodule",
+    "trackWithLfs",
+    "pullLfs",
     "stash",
     "applyStash",
     "undo",

@@ -27,6 +27,7 @@ const repo: RepoSnapshot = {
     { name: "refs/heads/free", short: "free", kind: "local", target: "c1" },
   ],
   stashes: [],
+  lfs: { patterns: [], state: "unused" },
   submodules: [],
   worktrees: [main],
   commits: [],

@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::cli;
 use super::graph::{self, GraphData};
+use super::lfs::{self, LfsInfo, LfsState};
 use super::submodule::{self, SubmoduleInfo};
 use super::worktree::{self, WorktreeInfo};
 
@@ -30,6 +31,9 @@ pub struct RepoSnapshot {
     pub worktrees: Vec<WorktreeInfo>,
     /// The repository's submodules, by path. Nested ones aren't listed.
     pub submodules: Vec<SubmoduleInfo>,
+    /// Whether the repository stores large files with Git LFS, and whether
+    /// `git-lfs` is ready to handle them.
+    pub lfs: LfsInfo,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -215,6 +219,14 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         submodules: submodule::list(&root).unwrap_or_else(|e| {
             log::warn!("couldn't list submodules: {e:#}");
             Vec::new()
+        }),
+        // Like stashes, a failure here shouldn't stop the repository from opening.
+        lfs: lfs::info(&root).unwrap_or_else(|e| {
+            log::warn!("couldn't read how the repository uses LFS: {e:#}");
+            LfsInfo {
+                patterns: Vec::new(),
+                state: LfsState::Unused,
+            }
         }),
         commits,
         graph: graph_data,
@@ -543,7 +555,12 @@ mod tests {
     fn history_includes_a_detached_worktree_commit() {
         let dir = temp_repo("load-worktree-head");
         commit(&dir, "a.txt", "1", "base", 1_000);
-        let other = dir.with_file_name("load-worktree-head-other");
+        // Named for this process, like the repository, so parallel runs
+        // don't share it.
+        let other = dir.with_file_name(format!(
+            "{}-other",
+            dir.file_name().unwrap().to_string_lossy()
+        ));
         let _ = fs::remove_dir_all(&other);
         git(
             &dir,

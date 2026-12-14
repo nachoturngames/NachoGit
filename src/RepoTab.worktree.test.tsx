@@ -25,6 +25,7 @@ const snapshot: RepoSnapshot = {
     { name: "refs/heads/topic", short: "topic", kind: "local", target: "c1" },
   ],
   stashes: [],
+  lfs: { patterns: [], state: "unused" },
   submodules: [],
   worktrees: [worktree({}), topic],
   commits: [{ id: "c1", summary: "first", author: "Ana", time: 0, col: 0, color: 0, merge: false }],
@@ -138,6 +139,19 @@ describe("worktrees", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^topicrepo-topic/ })).toBeNull());
     await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("button", { name: /^topic$/ }) });
     expect(screen.getByRole("menuitem", { name: "Check out" })).toBeEnabled();
+  });
+
+  it("reloads history when another worktree made a commit this tab hasn't seen", async () => {
+    const tab = (active: boolean) => (
+      <RepoTab initial={{ kind: "open", path: "/code/repo" }} active={active} route={() => true} onInfo={() => {}} />
+    );
+    const { rerender } = render(tab(true));
+    await screen.findByRole("button", { name: /^topicrepo-topic/ });
+    expect(openRepo).toHaveBeenCalledTimes(1);
+    rerender(tab(false));
+    listWorktrees.mockResolvedValueOnce([worktree({}), { ...topic, head: "c9" }]);
+    rerender(tab(true));
+    await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(2));
   });
 
   it("can't remove the worktree open here", async () => {

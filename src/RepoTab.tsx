@@ -11,6 +11,10 @@ import {
   deleteBranch,
   fetchAll,
   INTERNAL_ERROR,
+  lfsInfo,
+  lfsPull,
+  lfsSetUp,
+  lfsTrack,
   logError,
   mergeBranch,
   openLogFolder,
@@ -48,6 +52,7 @@ import { Dialog, type DialogSpec } from "./components/Dialog";
 import { ConflictView } from "./components/ConflictView";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
+import { LfsBanner } from "./components/LfsBanner";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
@@ -60,6 +65,7 @@ import { Toolbar } from "./components/Toolbar";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
+import { suggestedPattern, trackedBy } from "./lib/lfs";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
@@ -190,6 +196,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
+  // The repository whose Git LFS warning was dismissed.
+  const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const planRequest = useRef(0);
@@ -349,19 +357,35 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         return null;
       }
     };
-    const [worktrees, submodules] = await Promise.all([
+    const seq = loadSeq.current;
+    const [worktrees, submodules, lfs] = await Promise.all([
       read("worktrees", () => listWorktrees(path)),
       read("submodules", () => listSubmodules(path)),
+      read("Git LFS state", () => lfsInfo(path)),
     ]);
+    // A load since then read newer lists than these.
+    const current = repoRef.current;
+    if (seq !== loadSeq.current || current?.path !== path) return;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    // A commit made in another worktree may be one history doesn't have yet.
+    const heads = (list: WorktreeInfo[]) => list.map((w) => w.head);
+    if (
+      worktrees &&
+      !same(heads(worktrees), heads(current.worktrees)) &&
+      worktrees.some((w) => w.head && !current.commits.some((c) => c.id === w.head))
+    ) {
+      await load(path, true, true);
+      return;
+    }
     setRepo((r) => {
       if (r?.path !== path) return r;
       let next = r;
       if (worktrees && !same(r.worktrees, worktrees)) next = { ...next, worktrees };
       if (submodules && !same(r.submodules, submodules)) next = { ...next, submodules };
+      if (lfs && !same(r.lfs, lfs)) next = { ...next, lfs };
       return next;
     });
-  }, []);
+  }, [load]);
 
   /** Catches up with changes made outside this tab. */
   const catchUp = useCallback(() => {
@@ -1311,6 +1335,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     hasHistory = true,
   ) {
     e.preventDefault();
+    const pattern = suggestedPattern(file.file);
+    const trackedWith = trackedBy(repo?.lfs.patterns ?? [], file.file);
     setMenu({
       x: e.clientX,
       y: e.clientY,
@@ -1326,8 +1352,47 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           title: canBlame ? undefined : "This version has no committed lines to blame",
           onSelect: () => showFileView({ ...file, mode: "blame", rev }),
         },
+        "separator",
+        {
+          label: `Track ${pattern} with Git LFS…`,
+          disabled: trackedWith !== undefined,
+          title: trackedWith ? `Already stored with Git LFS (${trackedWith})` : undefined,
+          onSelect: () => trackWithLfs(pattern),
+        },
       ],
     });
+  }
+
+  // ---------- Git LFS ----------
+
+  /** Asks for a pattern to store with Git LFS, starting from `pattern`. */
+  function trackWithLfs(pattern = "") {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: "Track with Git LFS",
+      message: (
+        <>
+          Files matching the pattern are stored with Git LFS from their next commit. NachoGit adds it to{" "}
+          <code>.gitattributes</code>, which you then commit. Files already committed stay in the history as they are.
+        </>
+      ),
+      input: { value: pattern, placeholder: "*.psd" },
+      confirmLabel: "Track",
+      onConfirm: (value) =>
+        withLock("Tracking with Git LFS…", async () => {
+          try {
+            await lfsTrack(path, value);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        }),
+    });
+  }
+
+  function setUpLfs() {
+    void runGit("Setting up Git LFS…", lfsSetUp);
   }
 
   function refMenu(e: React.MouseEvent, ref: RefInfo) {
@@ -1529,6 +1594,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
+        trackWithLfs: () => trackWithLfs(),
+        pullLfs: () => void runGit("Downloading Git LFS files…", lfsPull),
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),
@@ -1599,6 +1666,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onShowFile={showConflict}
             />
           )}
+          {repo &&
+            (repo.lfs.state === "notInstalled" || repo.lfs.state === "notSetUp") &&
+            lfsDismissed !== repo.path && (
+              <LfsBanner
+                state={repo.lfs.state}
+                busy={busy !== null}
+                onSetUp={setUpLfs}
+                onDismiss={() => setLfsDismissed(repo.path)}
+              />
+            )}
           {notice && (
             <div className="notice-banner" role="status">
               <span>{notice}</span>

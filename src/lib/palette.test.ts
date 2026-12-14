@@ -17,6 +17,7 @@ const repo: RepoSnapshot = {
   stashes: [],
   worktrees: [],
   submodules: [],
+  lfs: { patterns: [], state: "unused" },
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -48,6 +49,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     newWorktree: vi.fn(),
     updateSubmodules: vi.fn(),
     addSubmodule: vi.fn(),
+    trackWithLfs: vi.fn(),
+    pullLfs: vi.fn(),
     stash: vi.fn(),
     applyStash: vi.fn(),
     undo: vi.fn(),
@@ -180,6 +183,24 @@ describe("submodule commands", () => {
     expect(update([submodules[0]])?.disabled).toBe("Every submodule is at its recorded commit");
     const conflicted = { ...sub, path: "x", checkedOut: "b2", recorded: null, state: "conflicted" as const };
     expect(update([submodules[0], conflicted])?.disabled).toBe("No submodules can be set up or updated");
+  });
+});
+
+describe("Git LFS command", () => {
+  it("tracks files, unless Git LFS isn't installed", () => {
+    const ctx = context();
+    find(ctx, "lfs:track")?.run();
+    expect(ctx.trackWithLfs).toHaveBeenCalled();
+    const missing = context({ repo: { ...repo, lfs: { patterns: ["*.psd"], state: "notInstalled" } } });
+    expect(find(missing, "lfs:track")?.disabled).toBe("Git LFS isn't installed");
+    expect(find(missing, "lfs:track")?.detail).toBe("*.psd");
+    expect(find(missing, "lfs:pull")).toBeUndefined();
+  });
+
+  it("downloads the large files once Git LFS is ready", () => {
+    const ctx = context({ repo: { ...repo, lfs: { patterns: ["*.psd"], state: "ready" } } });
+    find(ctx, "lfs:pull")?.run();
+    expect(ctx.pullLfs).toHaveBeenCalled();
   });
 });
 

@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
+import { formatSize } from "../lib/lfs";
 import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
 import { Icon } from "./Icon";
@@ -103,6 +104,18 @@ export function DiffView({
   const working = target.kind === "working" ? target : null;
   const staging = working !== null && working.source !== "staged";
   const canPickLines = working !== null && diff !== null && diff.lineOps;
+  // A pointer's lines aren't lines of the file it stands for, so they're left
+  // out; when only one side is a pointer (a file moved into or out of LFS),
+  // the other side's lines still show.
+  const pointerLines = diff?.lfs ? (diff.lfs.old ? (diff.lfs.new ? "all" : "del") : "add") : null;
+  const hunks =
+    pointerLines === "all"
+      ? []
+      : pointerLines
+        ? (diff?.hunks ?? [])
+            .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
+            .filter((h) => h.lines.length > 0)
+        : (diff?.hunks ?? []);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -290,6 +303,7 @@ export function DiffView({
         {diff?.submodule && (
           <SubmoduleMove change={diff.submodule} onOpen={onOpenSubmodule && (() => onOpenSubmodule(diff.path))} />
         )}
+        {diff?.lfs && <LfsNote change={diff.lfs} />}
         {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
           <p className="diff-message muted">No changes left here.</p>
         )}
@@ -297,7 +311,7 @@ export function DiffView({
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
         {!diff?.submodule &&
-          diff?.hunks.map((hunk) => {
+          hunks.map((hunk) => {
             const picked = selection.get(hunk.id);
             const count = picked?.size ?? 0;
             return (
@@ -386,5 +400,32 @@ function SubmoduleMove({ change, onOpen }: { change: NonNullable<FileDiff["submo
         </button>
       )}
     </div>
+  );
+}
+
+/** A Git LFS file's change, said in words: the pointer's lines aren't lines of the file it stands for. */
+function LfsNote({ change }: { change: NonNullable<FileDiff["lfs"]> }) {
+  const { old, new: next } = change;
+  const size = (o: { size: number; oid: string }) => (
+    <span title={`SHA-256 ${o.oid}`}>
+      <strong>{formatSize(o.size)}</strong>
+    </span>
+  );
+  return (
+    <p className="diff-message muted">
+      {old && next ? (
+        old.oid === next.oid ? (
+          <>Large file stored with Git LFS, {size(next)}, unchanged.</>
+        ) : (
+          <>
+            Large file stored with Git LFS, changed from {size(old)} to {size(next)}.
+          </>
+        )
+      ) : next ? (
+        <>Large file stored with Git LFS, {size(next)}.</>
+      ) : old ? (
+        <>Large file that was stored with Git LFS, {size(old)}.</>
+      ) : null}
+    </p>
   );
 }

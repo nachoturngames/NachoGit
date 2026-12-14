@@ -20,6 +20,7 @@ const snapshot: RepoSnapshot = {
   headId: "c1",
   refs: [{ name: "refs/heads/main", short: "main", kind: "local", target: "c1" }],
   stashes: [],
+  lfs: { patterns: [], state: "unused" },
   worktrees: [],
   submodules: [
     sub({}),
