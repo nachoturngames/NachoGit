@@ -390,6 +390,17 @@ mod tests {
         assert_eq!(current(&bo), "mapped");
         assert_eq!(git(&bo, &["config", "branch.mapped.remote"]), "upstream");
 
+        // The snapshot names the same branches, for labels such as "Check out topic/sub".
+        let refs = crate::git::repo::load(&bo).unwrap().refs;
+        let followed = |short: &str| {
+            refs.iter()
+                .find(|r| r.short == short)
+                .and_then(|r| r.branch.clone())
+        };
+        assert_eq!(followed("team/up/topic/sub").as_deref(), Some("topic/sub"));
+        assert_eq!(followed("review/mapped").as_deref(), Some("mapped"));
+        assert_eq!(followed("origin/main").as_deref(), Some("main"));
+
         // Exact, mid-pattern and empty-match mappings.
         for b in ["exact", "qa1release", "qa"] {
             git(&ana, &["switch", "-q", "-c", b, "main"]);

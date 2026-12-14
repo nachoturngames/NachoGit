@@ -7,6 +7,8 @@ export interface RefInfo {
   short: string;
   kind: RefKind;
   target: string;
+  /** For a remote branch, the branch it follows on its remote, as its fetch refspec maps it. */
+  branch?: string | null;
 }
 
 export interface StashInfo {
@@ -267,6 +269,13 @@ export interface FileView {
   rev: string | null;
   /** The file's name in `rev`, when it had another then. */
   revFile?: string | null;
+}
+
+/** The files git tracks, for finding one by name. */
+export interface TrackedFiles {
+  files: string[];
+  /** The repository tracks more files than are listed. */
+  truncated: boolean;
 }
 
 /** What the diff view is showing. */

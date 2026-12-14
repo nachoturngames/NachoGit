@@ -1,0 +1,154 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CommitRow, RepoSnapshot, WorkingStatus } from "../types";
+import { buildCommands, searchPalette, type CommandContext } from "./palette";
+
+const repo: RepoSnapshot = {
+  path: "/repo",
+  name: "repo",
+  headBranch: "main",
+  headId: "c1",
+  refs: [
+    { name: "refs/heads/main", short: "main", kind: "local", target: "c1" },
+    { name: "refs/heads/feat/x", short: "feat/x", kind: "local", target: "c1" },
+    { name: "refs/remotes/origin/main", short: "origin/main", kind: "remote", target: "c1" },
+    { name: "refs/remotes/origin/spike", short: "origin/spike", kind: "remote", target: "c1" },
+    { name: "refs/tags/v1", short: "v1", kind: "tag", target: "c1" },
+  ],
+  stashes: [],
+  commits: [],
+  graph: { width: 1, runs: [], bends: [] },
+};
+const status: WorkingStatus = {
+  staged: [],
+  unstaged: [],
+  conflicted: [],
+  headId: "c1",
+  headBranch: "main",
+  upstream: "origin/main",
+  ahead: 0,
+  behind: 0,
+  operation: null,
+};
+
+function context(over: Partial<CommandContext> = {}): CommandContext {
+  return {
+    repo,
+    status,
+    idle: true,
+    pullMode: "default",
+    recent: [],
+    nextUndo: null,
+    nextRedo: null,
+    fetch: vi.fn(),
+    pull: vi.fn(),
+    push: vi.fn(),
+    newBranch: vi.fn(),
+    stash: vi.fn(),
+    applyStash: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    showChanges: vi.fn(),
+    searchCommits: vi.fn(),
+    reload: vi.fn(),
+    open: vi.fn(),
+    openPath: vi.fn(),
+    clone: vi.fn(),
+    checkout: vi.fn(),
+    ...over,
+  };
+}
+
+const find = (ctx: CommandContext, key: string) => buildCommands(ctx).find((c) => c.key === key);
+
+describe("buildCommands", () => {
+  it("says why a command can't run", () => {
+    expect(find(context(), "undo")?.disabled).toBe("Nothing to undo");
+    expect(find(context(), "stash")?.disabled).toBe("No changes to stash");
+    expect(find(context({ idle: false }), "fetch")?.disabled).toMatch(/Wait for/);
+    expect(find(context({ status: { ...status, upstream: null } }), "pull:rebase")?.disabled).toBe(
+      "main has no upstream branch",
+    );
+    expect(find(context(), "fetch")?.disabled).toBeUndefined();
+  });
+
+  it("checks out local branches, and remote ones that have no local branch", () => {
+    const ctx = context();
+    const branches = buildCommands(ctx).filter((c) => c.kind === "branch");
+    expect(branches.map((b) => [b.label, b.disabled ?? null])).toEqual([
+      ["Check out feat/x", null],
+      ["Check out main", "Already checked out"],
+      ["Check out spike", null],
+    ]);
+    branches[2].run();
+    expect(ctx.checkout).toHaveBeenCalledWith(repo.refs[3]);
+  });
+
+  it("names a remote branch as its remote's fetch mapping does", () => {
+    const nested = {
+      name: "refs/remotes/team/up/topic/sub",
+      short: "team/up/topic/sub",
+      kind: "remote" as const,
+      target: "c1",
+      branch: "topic/sub",
+    };
+    const ctx = context({ repo: { ...repo, refs: [...repo.refs, nested] } });
+    expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
+  });
+
+  it("offers only opening and cloning without a repository", () => {
+    const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
+    expect(buildCommands(ctx).map((c) => c.label)).toEqual(["Open other", "Open a repository…", "Clone a repository…"]);
+  });
+});
+
+describe("searchPalette", () => {
+  const commit = (id: string, summary: string): CommitRow =>
+    ({ id: id.padEnd(40, "0"), summary, author: "Ana" }) as CommitRow;
+  const sources = (over: Partial<Parameters<typeof searchPalette>[0]> = {}) => ({
+    commands: buildCommands(context()),
+    commits: [commit("aa11", "Fix the push button"), commit("bb22", "Add pull modes")],
+    files: ["src/components/Toolbar.tsx", "README.md"],
+    onCommit: vi.fn(),
+    onFile: vi.fn(),
+    ...over,
+  });
+
+  it("lists commands that can run first when nothing is typed", () => {
+    const items = searchPalette(sources(), "");
+    const firstDisabled = items.findIndex((i) => i.disabled);
+    expect(items.slice(firstDisabled).every((i) => i.disabled)).toBe(true);
+    expect(items.some((i) => i.kind === "file" || i.kind === "commit")).toBe(false);
+  });
+
+  it("lists commands, then files, then commits", () => {
+    const items = searchPalette(sources(), "push");
+    expect(items.map((i) => i.kind)).toEqual(["command", "commit"]);
+    expect(items[0].label).toBe("Push");
+    expect(searchPalette(sources(), "toolbar").map((i) => i.label)).toEqual(["src/components/Toolbar.tsx"]);
+  });
+
+  it("puts a commit named by its id first", () => {
+    const s = sources();
+    const items = searchPalette(s, "bb22");
+    expect(items[0].label).toBe("Add pull modes");
+    items[0].run();
+    expect(s.onCommit).toHaveBeenCalledWith("bb22".padEnd(40, "0"));
+  });
+
+  it("finds a commit by its id past any number of message matches", () => {
+    const many = Array.from({ length: 30 }, (_, i) => commit(`f${i}`.padEnd(4, "0"), "Remove dead code"));
+    const items = searchPalette(sources({ commits: [...many, commit("dead", "Tidy up")] }), "dead");
+    expect(items[0].label).toBe("Tidy up");
+    expect(items.filter((i) => i.kind === "commit")).toHaveLength(21);
+  });
+
+  it("matches commit messages fuzzily", () => {
+    expect(searchPalette(sources(), "fpb").map((i) => i.label)).toContain("Fix the push button");
+  });
+
+  it("opens a file's history", () => {
+    const s = sources();
+    searchPalette(s, "readme")[0].run();
+    expect(s.onFile).toHaveBeenCalledWith("README.md", false);
+  });
+});

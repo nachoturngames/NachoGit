@@ -1,0 +1,290 @@
+import type { CommitRow, PullMode, RefInfo, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
+import { remoteBranchName, shortId } from "./format";
+import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
+import { MOD } from "./platform";
+import { changeCount } from "./status";
+import { describeStep } from "./undo";
+
+export const PULL_MODES: { mode: PullMode; label: string }[] = [
+  { mode: "default", label: "Pull (follow git config)" },
+  { mode: "merge", label: "Pull (fast-forward if possible)" },
+  { mode: "ff-only", label: "Pull (fast-forward only)" },
+  { mode: "rebase", label: "Pull (rebase)" },
+];
+
+export type PaletteKind = "command" | "branch" | "file" | "commit";
+
+/** Something the palette lists. */
+export interface PaletteItem {
+  key: string;
+  kind: PaletteKind;
+  label: string;
+  /** Shown on the right, such as a shortcut or a path. */
+  detail?: string;
+  /** Why it can't run now. Set means it's listed but can't be chosen. */
+  disabled?: string;
+  /** Indexes of the label's characters the query matched. */
+  positions?: number[];
+  run: () => void;
+}
+
+export type PaletteCommand = Omit<PaletteItem, "positions">;
+
+/** What the commands can see and do. */
+export interface CommandContext {
+  repo: RepoSnapshot | null;
+  status: WorkingStatus | null;
+  /** Whether a git operation may start: a repository is open and nothing else is running. */
+  idle: boolean;
+  pullMode: PullMode;
+  recent: string[];
+  nextUndo: UndoStep | null;
+  nextRedo: UndoStep | null;
+  fetch: () => void;
+  pull: (mode: PullMode) => void;
+  push: () => void;
+  newBranch: () => void;
+  stash: () => void;
+  applyStash: (stash: StashInfo, pop: boolean) => void;
+  undo: () => void;
+  redo: () => void;
+  showChanges: () => void;
+  searchCommits: () => void;
+  reload: () => void;
+  open: () => void;
+  openPath: (path: string) => void;
+  clone: () => void;
+  checkout: (ref: RefInfo) => void;
+}
+
+const BUSY = "Wait for the git operation in progress to finish";
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** The palette's commands and branches, in the order they're listed before anything is typed. */
+export function buildCommands(ctx: CommandContext): PaletteCommand[] {
+  const { repo, status, idle } = ctx;
+  const repoCommands: PaletteCommand[] = [];
+  if (repo) {
+    const branch = status ? status.headBranch : repo.headBranch;
+    const upstream = status?.upstream ?? null;
+    const changes = changeCount(status);
+    const notIdle = idle ? undefined : BUSY;
+    const noPull = !branch ? "Check out a branch to pull" : !upstream ? `${branch} has no upstream branch` : notIdle;
+    const latest = repo.stashes[0];
+    repoCommands.push(
+      {
+        key: "undo",
+        kind: "command",
+        label: ctx.nextUndo ? `Undo ${describeStep(ctx.nextUndo)}` : "Undo",
+        disabled: ctx.nextUndo ? notIdle : "Nothing to undo",
+        run: ctx.undo,
+      },
+      {
+        key: "redo",
+        kind: "command",
+        label: ctx.nextRedo ? `Redo ${describeStep(ctx.nextRedo)}` : "Redo",
+        disabled: ctx.nextRedo ? notIdle : "Nothing to redo",
+        run: ctx.redo,
+      },
+      { key: "fetch", kind: "command", label: "Fetch all remotes", disabled: notIdle, run: ctx.fetch },
+      ...PULL_MODES.map(({ mode, label }) => ({
+        key: `pull:${mode}`,
+        kind: "command" as const,
+        label,
+        detail: mode === ctx.pullMode ? "Toolbar's Pull" : undefined,
+        disabled: noPull,
+        run: () => ctx.pull(mode),
+      })),
+      {
+        key: "push",
+        kind: "command",
+        label: upstream ? "Push" : "Push and track on the remote",
+        detail: branch ?? undefined,
+        disabled: branch ? notIdle : "Check out a branch to push",
+        run: ctx.push,
+      },
+      {
+        key: "branch",
+        kind: "command",
+        label: "Create branch…",
+        detail: "at the selected commit",
+        disabled: repo.commits.length === 0 ? "Make a first commit first" : notIdle,
+        run: ctx.newBranch,
+      },
+      {
+        key: "stash",
+        kind: "command",
+        label: "Stash changes…",
+        disabled: !repo.headId
+          ? "Make a first commit before stashing"
+          : changes === 0
+            ? "No changes to stash"
+            : notIdle,
+        run: ctx.stash,
+      },
+      {
+        key: "stash:pop",
+        kind: "command",
+        label: "Pop latest stash",
+        detail: latest?.message,
+        disabled: latest ? notIdle : "No stashes",
+        run: () => latest && ctx.applyStash(latest, true),
+      },
+      {
+        key: "stash:apply",
+        kind: "command",
+        label: "Apply latest stash",
+        detail: latest?.message,
+        disabled: latest ? notIdle : "No stashes",
+        run: () => latest && ctx.applyStash(latest, false),
+      },
+      {
+        key: "changes",
+        kind: "command",
+        label: "Show working changes",
+        detail: changes > 0 ? `${changes} changed` : undefined,
+        disabled: changes > 0 ? undefined : "No changes",
+        run: ctx.showChanges,
+      },
+      { key: "search", kind: "command", label: "Search commits", detail: `${MOD}F`, run: ctx.searchCommits },
+      { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
+    );
+  }
+
+  const others = ctx.recent.filter((p) => p !== repo?.path);
+  const repoSwitching: PaletteCommand[] = [
+    ...others.map((p) => ({
+      key: `open:${p}`,
+      kind: "command" as const,
+      label: `Open ${baseName(p)}`,
+      detail: p,
+      run: () => ctx.openPath(p),
+    })),
+    { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
+    { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
+  ];
+
+  const branches: PaletteCommand[] = [];
+  if (repo) {
+    const head = status ? status.headBranch : repo.headBranch;
+    const locals = new Set(repo.refs.filter((r) => r.kind === "local").map((r) => r.short));
+    const byName = (a: RefInfo, b: RefInfo) => a.short.localeCompare(b.short, undefined, { numeric: true });
+    for (const ref of repo.refs.filter((r) => r.kind === "local").sort(byName)) {
+      branches.push({
+        key: `branch:${ref.name}`,
+        kind: "branch",
+        label: `Check out ${ref.short}`,
+        disabled: ref.short === head ? "Already checked out" : idle ? undefined : BUSY,
+        run: () => ctx.checkout(ref),
+      });
+    }
+    // A remote branch with a local one of the same name is checked out through that.
+    for (const ref of repo.refs.filter((r) => r.kind === "remote").sort(byName)) {
+      const name = remoteBranchName(ref);
+      if (locals.has(name)) continue;
+      branches.push({
+        key: `branch:${ref.name}`,
+        kind: "branch",
+        label: `Check out ${name}`,
+        detail: ref.short,
+        disabled: idle ? undefined : BUSY,
+        run: () => ctx.checkout(ref),
+      });
+    }
+  }
+
+  return [...repoCommands, ...branches, ...repoSwitching];
+}
+
+/** Where the palette finds files and commits, which it only lists once something is typed. */
+export interface PaletteSources {
+  commands: PaletteCommand[];
+  commits: CommitRow[];
+  files: string[];
+  onCommit: (id: string) => void;
+  /** Opens a file's history, or with `blame` its blame. */
+  onFile: (file: string, blame: boolean) => void;
+}
+
+const MAX_FILES = 30;
+const MAX_COMMITS = 20;
+
+/** Sorts matches best first; among equals, ones that can run come first, then the original order. */
+function ranked<T extends { disabled?: string }>(found: { item: T; score: number; index: number }[]): T[] {
+  return found
+    .sort(
+      (a, b) =>
+        b.score - a.score || Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || a.index - b.index,
+    )
+    .map((f) => f.item);
+}
+
+/** Whether `query`'s characters all appear in `text`, in order. */
+function inOrder(text: string, query: string): boolean {
+  let from = 0;
+  for (const c of query) {
+    from = text.indexOf(c, from) + 1;
+    if (from === 0) return false;
+  }
+  return true;
+}
+
+/**
+ * The palette's list for `query`: matching commands and branches, then
+ * files, then commits. A blank query lists every command and branch, with
+ * those that can run first.
+ */
+export function searchPalette(sources: PaletteSources, query: string): PaletteItem[] {
+  const q = query.trim();
+  const commands = ranked(
+    sources.commands.flatMap((c, index) => {
+      const m = fuzzyMatch(c.label, q);
+      return m ? [{ item: { ...c, positions: m.positions }, score: m.score, index }] : [];
+    }),
+  );
+  if (!q) return commands;
+  const squeezed = q.toLowerCase().replace(/\s+/g, "");
+
+  const files = ranked(
+    sources.files.flatMap((file, index) => {
+      // Most paths fail this quick test, which keeps a big repository quick to search.
+      if (!inOrder(file.toLowerCase(), squeezed)) return [];
+      const m = fuzzyMatchPath(file, q);
+      if (!m) return [];
+      const item: PaletteItem = {
+        key: `file:${file}`,
+        kind: "file",
+        label: file,
+        positions: m.positions,
+        run: () => sources.onFile(file, false),
+      };
+      return [{ item, score: m.score, index }];
+    }),
+  ).slice(0, MAX_FILES);
+
+  // Commits by the start of their id, else by their message.
+  const commitItem = (c: CommitRow, positions: number[]): PaletteItem => ({
+    key: `commit:${c.id}`,
+    kind: "commit",
+    label: c.summary,
+    detail: `${shortId(c.id)} · ${c.author}`,
+    positions,
+    run: () => sources.onCommit(c.id),
+  });
+  const lower = q.toLowerCase();
+  // Looked for through every commit, before any limit, wherever it is in the graph.
+  const named = /^[0-9a-f]{4,}$/.test(lower) ? sources.commits.find((c) => c.id.startsWith(lower)) : undefined;
+  const found: { item: PaletteItem; score: number; index: number }[] = [];
+  sources.commits.forEach((c, index) => {
+    if (c === named || !inOrder(c.summary.toLowerCase(), squeezed)) return;
+    const m = fuzzyMatch(c.summary, q);
+    if (m) found.push({ item: commitItem(c, m.positions), score: m.score, index });
+  });
+  const commits = ranked(found).slice(0, MAX_COMMITS);
+  // A commit named by its id is what was asked for.
+  if (named) {
+    const m = fuzzyMatch(named.summary, q);
+    return [commitItem(named, m?.positions ?? []), ...commands, ...files, ...commits];
+  }
+  return [...commands, ...files, ...commits];
+}

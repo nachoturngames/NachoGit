@@ -28,6 +28,7 @@ import {
   workingStatus,
 } from "./api";
 import { CloneDialog } from "./components/CloneDialog";
+import { CommandPalette } from "./components/CommandPalette";
 import { CommitGraph } from "./components/CommitGraph";
 import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
@@ -43,10 +44,12 @@ import { StagingPanel } from "./components/StagingPanel";
 import { TabActive } from "./components/TabActive";
 import { Toolbar } from "./components/Toolbar";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
-import { shortId } from "./lib/format";
+import { remoteBranchName, shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
+import type { CommandContext } from "./lib/palette";
+import { IS_MAC } from "./lib/platform";
 import { findCommits, stepMatch } from "./lib/search";
 import { changeCount, changeKinds } from "./lib/status";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
@@ -97,6 +100,8 @@ function checkoutTarget(ref: RefInfo): CheckoutTarget {
   if (ref.kind === "remote") return { kind: "remote", name: ref.short };
   return { kind: "detached", target: ref.name };
 }
+
+const EMPTY_COMMITS: CommitRow[] = [];
 
 const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 
@@ -156,6 +161,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [matchPos, setMatchPos] = useState(-1);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
@@ -1050,7 +1056,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       {
         label:
           ref.kind === "remote"
-            ? `Check out ${ref.short.slice(ref.short.indexOf("/") + 1)}`
+            ? `Check out ${remoteBranchName(ref)}`
             : ref.kind === "tag"
               ? "Check out (detached HEAD)"
               : "Check out",
@@ -1082,7 +1088,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
     // A remote branch with a local branch of the same name here would just
     // switch to that local branch, so list it once.
-    const refs = here.filter((r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)));
+    const refs = here.filter((r) => r.kind === "local" || !localNames.has(remoteBranchName(r)));
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
       ...refs
@@ -1095,6 +1101,82 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       },
     ];
     setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
+  // ---------- Command palette ----------
+
+  // What the palette chose, run once it has closed and handed focus back.
+  const paletteRun = useRef<(() => void) | null>(null);
+  const closePalette = useCallback((run?: () => void) => {
+    paletteRun.current = run ?? null;
+    setPaletteOpen(false);
+  }, []);
+  useEffect(() => {
+    if (paletteOpen) return;
+    const run = paletteRun.current;
+    paletteRun.current = null;
+    run?.();
+  }, [paletteOpen]);
+
+  function openPalette() {
+    if (opening || document.querySelector('[aria-modal="true"]')) return;
+    setMenu(null);
+    setPaletteOpen(true);
+  }
+
+  // ⌘K (Ctrl+K elsewhere) in the tab on screen.
+  useEffect(() => {
+    if (!active || opening) return;
+    const onKey = (e: KeyboardEvent) => {
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      setMenu(null);
+      setPaletteOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, opening]);
+
+  const paletteContext: CommandContext | null = paletteOpen
+    ? {
+        repo,
+        status,
+        idle: repo !== null && busy === null && opening === null,
+        pullMode,
+        recent,
+        nextUndo: nextStep(history, repo?.path ?? null, "undo"),
+        nextRedo: nextStep(history, repo?.path ?? null, "redo"),
+        fetch: doFetch,
+        pull: (mode) => {
+          changePullMode(mode);
+          doPull(mode);
+        },
+        push: doPush,
+        newBranch: () => newBranch(),
+        stash: stashChanges,
+        applyStash,
+        undo: () => undoOrRedo("undo"),
+        redo: () => undoOrRedo("redo"),
+        showChanges,
+        searchCommits: () => {
+          const input = document.querySelector<HTMLInputElement>(".shell:not([hidden]) .search input");
+          input?.focus();
+          input?.select();
+        },
+        reload: () => repo && void load(repo.path, true),
+        open: chooseRepo,
+        openPath: (p) => void openPath(p),
+        clone: () => openCloneDialog(),
+        checkout: checkoutRef,
+      }
+    : null;
+
+  /** Opens a file's history or blame from the palette, as it is in the working folder. */
+  function fileFromPalette(file: string, blame: boolean) {
+    setDiffTarget(null);
+    setFileView({ file, mode: blame ? "blame" : "history", rev: null });
   }
 
   return (
@@ -1128,6 +1210,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onStash={stashChanges}
           onApplyStash={applyStash}
           onMenu={setMenu}
+          onPalette={openPalette}
         />
 
         <div className="banners">
@@ -1345,6 +1428,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         {dialog && <Dialog key={dialog.title} spec={dialog} onClose={() => closeDialog(dialog)} />}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
+        {paletteContext && (
+          <CommandPalette
+            repoPath={repo?.path ?? null}
+            context={paletteContext}
+            commits={repo?.commits ?? EMPTY_COMMITS}
+            onCommit={jumpTo}
+            onFile={fileFromPalette}
+            onClose={closePalette}
+          />
+        )}
 
         {opening && (
           <div className="loading-overlay">

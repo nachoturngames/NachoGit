@@ -18,6 +18,7 @@ import type {
   OperationStep,
   PullMode,
   RepoSnapshot,
+  TrackedFiles,
   UndoStep,
   WorkingStatus,
 } from "./types";
@@ -120,6 +121,11 @@ export function fileHistory(path: string, file: string): Promise<FileHistory> {
 /** Which commit last changed each line of `file`, in commit `rev` or, if null, in the working folder. */
 export function blame(path: string, file: string, rev: string | null): Promise<Blame> {
   return invoke("blame", { path, file, rev });
+}
+
+/** The files git tracks, for the command palette to find one by name. */
+export function trackedFiles(path: string): Promise<TrackedFiles> {
+  return invoke("tracked_files", { path });
 }
 
 export function stageFiles(path: string, files: string[]): Promise<void> {

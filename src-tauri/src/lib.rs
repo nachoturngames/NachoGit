@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
-use git::history::{Blame, FileHistory};
+use git::history::{Blame, FileHistory, TrackedFiles};
 use git::merge::{OperationKind, Step as OperationStep};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RepoSnapshot};
@@ -229,6 +229,12 @@ async fn file_history(path: PathBuf, file: String) -> Result<FileHistory, String
 #[tauri::command]
 async fn blame(path: PathBuf, file: String, rev: Option<String>) -> Result<Blame, String> {
     blocking(move || git::history::blame(&path, &file, rev.as_deref())).await
+}
+
+/// The files git tracks, for the command palette to find one by name.
+#[tauri::command]
+async fn tracked_files(path: PathBuf) -> Result<TrackedFiles, String> {
+    blocking(move || git::history::tracked_files(&path)).await
 }
 
 /// Reads a conflicted file for the conflict editor.
@@ -491,6 +497,7 @@ pub fn run() {
             commit_file_diff,
             file_history,
             blame,
+            tracked_files,
             stage_files,
             unstage_files,
             stage_all,
