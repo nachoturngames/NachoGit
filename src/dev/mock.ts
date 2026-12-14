@@ -27,6 +27,16 @@ function blameOf(file: string) {
   };
 }
 
+/** The files named by the recorded diffs, standing in for the files git tracks. */
+function trackedFiles() {
+  const files = new Set<string>();
+  for (const key of Object.keys(data)) {
+    const m = /^diff:[^:]+:(.+)$/.exec(key);
+    if (m) files.add(m[1]);
+  }
+  return { files: [...files].sort(), truncated: false };
+}
+
 mockWindows("main");
 mockIPC(
   (cmd, raw) => {
@@ -49,6 +59,8 @@ mockIPC(
         return historyOf(args.file);
       case "blame":
         return blameOf(args.file);
+      case "tracked_files":
+        return trackedFiles();
       default:
         return null;
     }

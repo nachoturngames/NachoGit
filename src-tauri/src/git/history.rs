@@ -17,6 +17,41 @@ const MAX_HISTORY: usize = 2_000;
 /// The most lines blame shows; past this the file is cut short.
 const MAX_BLAME_LINES: usize = 20_000;
 
+/// The most file names `tracked_files` returns.
+const MAX_FILES: usize = 100_000;
+
+/// The files git tracks, for finding one by name.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackedFiles {
+    pub files: Vec<String>,
+    /// The repository tracks more files than are listed.
+    pub truncated: bool,
+}
+
+/// The files in the index, in git's order. A name that isn't valid UTF-8 is
+/// left out: history and blame can't be asked for it by name.
+pub fn tracked_files(dir: &Path) -> Result<TrackedFiles> {
+    let out = cli::read(dir, &["ls-files", "-z"])?;
+    let mut files: Vec<String> = Vec::new();
+    let mut truncated = false;
+    for name in out.split(|&b| b == 0).filter(|n| !n.is_empty()) {
+        let Ok(name) = std::str::from_utf8(name) else {
+            continue;
+        };
+        // A conflicted file is listed once per stage.
+        if files.last().is_some_and(|last| last == name) {
+            continue;
+        }
+        if files.len() == MAX_FILES {
+            truncated = true;
+            break;
+        }
+        files.push(name.to_owned());
+    }
+    Ok(TrackedFiles { files, truncated })
+}
+
 /// The commits that changed a file, newest first.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -277,6 +312,18 @@ mod tests {
 
     fn head(dir: &Path) -> String {
         git(dir, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    #[test]
+    fn lists_tracked_files_once_each() {
+        let dir = temp_repo("tracked-files");
+        commit(&dir, "b.txt", "b\n", "one", 1);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        commit(&dir, "sub/a b.txt", "a\n", "two", 2);
+        fs::write(dir.join("untracked.txt"), "u\n").unwrap();
+        let got = tracked_files(&dir).unwrap();
+        assert_eq!(got.files, ["b.txt", "sub/a b.txt"]);
+        assert!(!got.truncated);
     }
 
     #[test]

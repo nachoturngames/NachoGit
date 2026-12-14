@@ -226,6 +226,13 @@ export interface FileView {
   rev: string | null;
 }
 
+/** The files git tracks, for finding one by name. */
+export interface TrackedFiles {
+  files: string[];
+  /** The repository tracks more files than are listed. */
+  truncated: boolean;
+}
+
 /** What the diff view is showing. */
 export type DiffTarget =
   | { kind: "working"; file: string; oldFile: string | null; source: DiffSource }

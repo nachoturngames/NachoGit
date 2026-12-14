@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef } from "react";
+import { PULL_MODES } from "../lib/palette";
 import { IS_MAC, MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
 import { historyTitle } from "../lib/undo";
@@ -6,13 +7,6 @@ import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from 
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
 import { TabActive } from "./TabActive";
-
-const PULL_MODES: { mode: PullMode; label: string }[] = [
-  { mode: "default", label: "Pull (follow git config)" },
-  { mode: "merge", label: "Pull (fast-forward if possible)" },
-  { mode: "ff-only", label: "Pull (fast-forward only)" },
-  { mode: "rebase", label: "Pull (rebase)" },
-];
 
 export interface CommitSearch {
   query: string;
@@ -52,6 +46,8 @@ interface Props {
   onStash: () => void;
   onApplyStash: (stash: StashInfo, pop: boolean) => void;
   onMenu: (menu: MenuSpec) => void;
+  /** Opens the command palette. */
+  onPalette: () => void;
 }
 
 /** ⌘F (Ctrl+F elsewhere) in the tab on screen puts the cursor in commit search. */
@@ -284,6 +280,15 @@ export function Toolbar(props: Props) {
           title="Reload the repository"
         >
           <Icon name="refresh" />
+        </button>
+        <button
+          className="tool icon-only"
+          onClick={props.onPalette}
+          disabled={props.opening}
+          aria-label="Command palette"
+          title={`Find a command, branch, file or commit (${MOD}K)`}
+        >
+          <Icon name="command" />
         </button>
       </nav>
 

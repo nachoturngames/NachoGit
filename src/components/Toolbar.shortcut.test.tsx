@@ -44,6 +44,7 @@ function renderToolbar(active: boolean) {
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}
+        onPalette={vi.fn()}
       />
     </TabActive.Provider>,
   );

@@ -1848,6 +1848,127 @@ button.danger {
   cursor: default;
 }
 
+/* ---------- Command palette ---------- */
+
+.palette-backdrop {
+  padding-top: 12vh;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 90vw);
+  max-height: 70vh;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--toolbar);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+.palette-input {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.palette-heading {
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.palette-item[aria-selected="true"] {
+  background: var(--selected);
+}
+
+.palette-item.disabled {
+  cursor: default;
+}
+
+.palette-item.disabled .palette-label {
+  color: var(--muted);
+}
+
+.palette-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-path {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.palette-label mark {
+  background: none;
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.palette-detail {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-empty {
+  padding: 12px 10px;
+}
+
+.palette-hints {
+  display: flex;
+  gap: 16px;
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.palette-hints kbd {
+  margin-right: 3px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font: 10px/14px var(--mono);
+}
+
 /* ---------- Context menu ---------- */
 
 .context-menu {

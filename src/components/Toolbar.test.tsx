@@ -41,6 +41,7 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     onStash: vi.fn(),
     onApplyStash: vi.fn(),
     onMenu: vi.fn(),
+    onPalette: vi.fn(),
   };
   const onQuery = vi.fn();
   const onStep = vi.fn();
@@ -98,6 +99,7 @@ describe("Toolbar commit search", () => {
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}
+        onPalette={vi.fn()}
       />,
     );
     expect(screen.queryByRole("searchbox")).toBeNull();
@@ -176,7 +178,7 @@ describe("Toolbar stash", () => {
   const stash = { name: "stash@{0}", id: "s1", message: "On main: wip" };
 
   function renderStash(opts: { dirty: boolean; headId?: string | null; stashes?: (typeof stash)[] }) {
-    const handlers = { onStash: vi.fn(), onApplyStash: vi.fn(), onMenu: vi.fn() };
+    const handlers = { onStash: vi.fn(), onApplyStash: vi.fn(), onMenu: vi.fn(), onPalette: vi.fn() };
     render(
       <Toolbar
         repo={{ ...repo, headId: opts.headId === undefined ? "abc" : opts.headId, stashes: opts.stashes ?? [] }}
@@ -280,6 +282,7 @@ describe("Toolbar undo and redo", () => {
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}
+        onPalette={vi.fn()}
         {...handlers}
       />,
     );
