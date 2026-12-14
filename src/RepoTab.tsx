@@ -341,17 +341,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const refreshLists = useCallback(async () => {
     const path = repoRef.current?.path;
     if (!path) return;
-    const read = async <T,>(what: string, list: (path: string) => Promise<T>): Promise<T | null> => {
+    const read = async <T,>(what: string, list: () => Promise<T>): Promise<T | null> => {
       try {
-        return await list(path);
+        return await list();
       } catch (e) {
         logError(`Couldn't re-read the ${what}: ${e}`);
         return null;
       }
     };
     const [worktrees, submodules] = await Promise.all([
-      read("worktrees", listWorktrees),
-      read("submodules", listSubmodules),
+      read("worktrees", () => listWorktrees(path)),
+      read("submodules", () => listSubmodules(path)),
     ]);
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     setRepo((r) => {
