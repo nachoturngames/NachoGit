@@ -159,16 +159,22 @@ pub fn write_no_editor(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     )
 }
 
-/// Runs `git rebase -i`, with `editor` as the shell command git runs on its
-/// todo list (it appends the list's path), and no editor for messages.
-pub fn write_rebase_interactive(dir: &Path, args: &[&str], editor: &str) -> Result<Vec<u8>> {
+/// Runs a rebase command with `editor` as the shell command git runs on
+/// messages, and `sequence_editor`, if any, on the todo list. Git appends
+/// the file's path to each.
+pub fn write_rebase(
+    dir: &Path,
+    args: &[&str],
+    editor: &str,
+    sequence_editor: Option<&str>,
+) -> Result<Vec<u8>> {
     run_with(
         dir,
         Access::Write,
         args,
         Opts {
-            no_editor: true,
-            sequence_editor: Some(editor),
+            editor: Some(editor),
+            sequence_editor,
             ..Opts::default()
         },
     )
@@ -260,6 +266,8 @@ struct Opts<'a> {
     no_editor: bool,
     /// The command git runs to edit a rebase's todo list.
     sequence_editor: Option<&'a str>,
+    /// The command git runs to edit a message, in place of `no_editor`'s.
+    editor: Option<&'a str>,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -271,6 +279,7 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         watch,
         no_editor,
         sequence_editor,
+        editor,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
@@ -279,7 +288,9 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         // The C locale turns off git's translations.
         cmd.env("LC_ALL", "C");
     }
-    if no_editor {
+    if let Some(editor) = editor {
+        cmd.env("GIT_EDITOR", editor);
+    } else if no_editor {
         cmd.env("GIT_EDITOR", "true");
     }
     if let Some(editor) = sequence_editor {

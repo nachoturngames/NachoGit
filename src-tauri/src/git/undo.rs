@@ -599,11 +599,17 @@ pub fn rebase(dir: &Path, branch: &str, onto: &str) -> Result<Integration> {
     record_branch_move(dir, "rebase", branch, || merge::rebase(dir, branch, onto))
 }
 
-/// Edits the commits after `base` on the branch checked out (see
-/// [`rebase::run`]) and returns how to undo it.
-pub fn interactive_rebase(dir: &Path, base: &str, todo: &[TodoItem]) -> Result<Integration> {
-    let branch = rebase::checked_out_branch(dir)?;
-    record_branch_move(dir, "rebase", &branch, || rebase::run(dir, base, todo))
+/// Edits the commits after `base` on `branch`, which must be checked out
+/// (see [`rebase::run`]), and returns how to undo it.
+pub fn interactive_rebase(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    todo: &[TodoItem],
+) -> Result<Integration> {
+    record_branch_move(dir, "rebase", branch, || {
+        rebase::run(dir, branch, base, todo)
+    })
 }
 
 /// Runs `work`, a merge into or rebase of local branch `branch` that may

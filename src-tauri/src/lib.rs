@@ -215,14 +215,15 @@ async fn rebase_plan(path: PathBuf, base: String) -> Result<RebasePlan, String> 
     blocking(move || git::rebase::plan(&path, &base)).await
 }
 
-/// Edits the commits after `base` on the branch checked out, as `todo` says.
+/// Edits the commits after `base` on `branch`, which must be checked out, as `todo` says.
 #[tauri::command]
 async fn rebase_interactive(
     path: PathBuf,
+    branch: String,
     base: String,
     todo: Vec<TodoItem>,
 ) -> Result<Integration, String> {
-    blocking(move || git::undo::interactive_rebase(&path, &base, &todo)).await
+    blocking(move || git::undo::interactive_rebase(&path, &branch, &base, &todo)).await
 }
 
 /// Continues, skips a commit of, or aborts a stopped merge or rebase.

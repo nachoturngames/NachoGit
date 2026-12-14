@@ -230,9 +230,12 @@ export function rebasePlan(path: string, base: string): Promise<RebasePlan> {
   return invoke("rebase_plan", { path, base });
 }
 
-/** Rebases the branch checked out onto `base` as `todo` (every planned commit, oldest first) says. */
-export function rebaseInteractive(path: string, base: string, todo: TodoItem[]): Promise<Integration> {
-  return invoke("rebase_interactive", { path, base, todo });
+/**
+ * Rebases `branch` onto `base` as `todo` (every planned commit, oldest first) says. Refuses if
+ * `branch` is no longer checked out.
+ */
+export function rebaseInteractive(path: string, branch: string, base: string, todo: TodoItem[]): Promise<Integration> {
+  return invoke("rebase_interactive", { path, branch, base, todo });
 }
 
 /**

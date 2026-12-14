@@ -4,7 +4,7 @@
 //! finished like any other (see [`merge::resolve`]).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -65,13 +65,17 @@ pub struct TodoItem {
 }
 
 /// The branch checked out, or an error saying one must be.
-pub(super) fn checked_out_branch(dir: &Path) -> Result<String> {
-    let out = cli::read(dir, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
-    let name = String::from_utf8_lossy(&out).trim().to_owned();
-    if name.is_empty() {
-        bail!("Check out a branch first: interactive rebase rewrites the branch checked out.");
+fn checked_out_branch(dir: &Path) -> Result<String> {
+    // The full name, not --short: with a tag of the same name, that's
+    // "heads/main".
+    let out = cli::read(dir, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
+    match String::from_utf8_lossy(&out)
+        .trim()
+        .strip_prefix("refs/heads/")
+    {
+        Some(name) if !name.is_empty() => Ok(name.to_owned()),
+        _ => bail!("Check out a branch first: interactive rebase rewrites the branch checked out."),
     }
-    Ok(name)
 }
 
 /// What an interactive rebase from `base` would replay: the commits on the
@@ -100,6 +104,7 @@ pub fn plan(dir: &Path, base: &str) -> Result<RebasePlan> {
         dir,
         &[
             "log",
+            "--no-show-signature",
             "-z",
             "--topo-order",
             &count,
@@ -133,10 +138,12 @@ pub fn plan(dir: &Path, base: &str) -> Result<RebasePlan> {
         );
     }
     commits.reverse();
-    let base_summary =
-        String::from_utf8_lossy(&cli::read(dir, &["log", "-1", "--format=%s", &base])?)
-            .trim()
-            .to_owned();
+    let base_summary = String::from_utf8_lossy(&cli::read(
+        dir,
+        &["log", "--no-show-signature", "-1", "--format=%s", &base],
+    )?)
+    .trim()
+    .to_owned();
     Ok(RebasePlan {
         branch,
         base,
@@ -152,12 +159,8 @@ fn sh_quote(s: &str) -> String {
 }
 
 /// Checks `todo` against the commits it must cover, and writes git's todo
-/// list for it, with `message_file(i)` naming where reword `i`'s message is.
-fn todo_text(
-    plan: &[String],
-    todo: &[TodoItem],
-    message_file: impl Fn(usize) -> String,
-) -> Result<String> {
+/// list for it.
+fn todo_text(plan: &[String], todo: &[TodoItem]) -> Result<String> {
     let mut wanted: Vec<&str> = plan.iter().map(String::as_str).collect();
     let mut given: Vec<&str> = todo.iter().map(|t| t.id.as_str()).collect();
     wanted.sort_unstable();
@@ -166,83 +169,124 @@ fn todo_text(
         bail!("The branch has changed since the list was made. Close it and start again.");
     }
     let mut lines = Vec::new();
-    // A reword waits for the squashes and fixups melded into it, so its
-    // message is the last word.
-    let mut pending: Option<String> = None;
     let mut kept_any = false;
-    for (i, item) in todo.iter().enumerate() {
+    for item in todo {
         let id = &item.id;
+        let verb = match item.action {
+            Action::Pick => "pick",
+            Action::Reword => "reword",
+            Action::Squash => "squash",
+            Action::Fixup => "fixup",
+            Action::Drop => "drop",
+        };
         match item.action {
-            Action::Drop => {
-                lines.push(format!("drop {id}"));
-                continue;
+            Action::Squash | Action::Fixup if !kept_any => bail!(
+                "The first commit kept can't be squashed or fixed up: there's no commit \
+                 before it to meld it into."
+            ),
+            Action::Reword if new_message(item).is_empty() => {
+                bail!("A reworded commit needs a message.")
             }
-            Action::Squash | Action::Fixup => {
-                if !kept_any {
-                    bail!(
-                        "The first commit kept can't be squashed or fixed up: there's no \
-                         commit before it to meld it into."
-                    );
-                }
-                let verb = if item.action == Action::Squash {
-                    "squash"
-                } else {
-                    "fixup"
-                };
-                lines.push(format!("{verb} {id}"));
-                continue;
-            }
-            Action::Pick | Action::Reword => {}
+            Action::Pick | Action::Reword => kept_any = true,
+            _ => {}
         }
-        if let Some(exec) = pending.take() {
-            lines.push(exec);
-        }
-        kept_any = true;
-        lines.push(format!("pick {id}"));
-        if item.action == Action::Reword {
-            let message = item.message.as_deref().unwrap_or("").trim();
-            if message.is_empty() {
-                bail!("A reworded commit needs a message.");
-            }
-            pending = Some(format!(
-                "exec git commit --amend --allow-empty --no-verify --cleanup=strip -F {}",
-                sh_quote(&message_file(i))
-            ));
-        }
-    }
-    if let Some(exec) = pending {
-        lines.push(exec);
+        lines.push(format!("{verb} {id}"));
     }
     lines.push(String::new());
     Ok(lines.join("\n"))
 }
 
-/// Rebases the branch checked out onto `base` as `todo` says, oldest
-/// first. `todo` must name every commit [`plan`] lists, each once.
-pub fn run(dir: &Path, base: &str, todo: &[TodoItem]) -> Result<Outcome> {
+fn new_message(item: &TodoItem) -> &str {
+    item.message.as_deref().unwrap_or("").trim()
+}
+
+/// Where NachoGit keeps a rebase's todo list, new messages and editor, in
+/// the git directory: a rebase that stops is continued later.
+fn work_dir(dir: &Path) -> Result<PathBuf> {
+    Ok(merge::git_dir(dir)?.join("nachogit-rebase"))
+}
+
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// The editor git runs on messages during the rebase. When the last todo
+/// line done is a reword, it puts that commit's new message in place;
+/// otherwise, as for a squash's combined message, it keeps git's own. So a
+/// reworded commit that's skipped takes its new message with it.
+fn editor_script(git_dir: &Path, work: &Path) -> String {
+    let done = sh_quote(&slashed(&git_dir.join("rebase-merge").join("done")));
+    let work = sh_quote(&slashed(work));
+    format!(
+        r#"# NachoGit's message editor for an interactive rebase. $1 is the message file.
+last=$(tail -n 1 {done} 2>/dev/null)
+cmd=${{last%% *}}
+rest=${{last#* }}
+sha=${{rest%% *}}
+case "$cmd" in reword|r) ;; *) exit 0 ;; esac
+[ -n "$sha" ] || exit 0
+for f in {work}/message-*; do
+  case "${{f##*/message-}}" in "$sha"*) cat "$f" > "$1"; exit $? ;; esac
+done
+exit 0
+"#
+    )
+}
+
+/// The editor to continue a stopped interactive rebase with, if NachoGit
+/// started it: one that still has new messages to put in.
+pub(super) fn message_editor(dir: &Path) -> Option<String> {
+    let git_dir = merge::git_dir(dir).ok()?;
+    let work = git_dir.join("nachogit-rebase");
+    let started = fs::read_to_string(work.join("orig-head")).ok()?;
+    let now = fs::read_to_string(git_dir.join("rebase-merge").join("orig-head")).ok()?;
+    (started.trim() == now.trim())
+        .then(|| format!("sh {}", sh_quote(&slashed(&work.join("editor.sh")))))
+}
+
+/// Removes what [`run`] kept for a rebase once it's no longer in progress.
+pub(super) fn clean_up(dir: &Path) {
+    if let Ok(None) = merge::in_progress(dir)
+        && let Ok(work) = work_dir(dir)
+    {
+        let _ = fs::remove_dir_all(work);
+    }
+}
+
+/// Rebases `branch`, which must be checked out, onto `base` as `todo`
+/// says, oldest first. `todo` must name every commit [`plan`] lists, each
+/// once.
+pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Outcome> {
     let plan = plan(dir, base)?;
+    if plan.branch != branch {
+        bail!(
+            "{branch} is no longer checked out: {} is. Close the list and start again.",
+            plan.branch
+        );
+    }
     merge::ready(dir)?;
     let ids: Vec<String> = plan.commits.iter().map(|c| c.id.clone()).collect();
+    let text = todo_text(&ids, todo)?;
 
-    // The todo list and messages live in the git directory: messages are
-    // read by `exec` lines that may run only after a stop on conflicts.
-    let work = merge::git_dir(dir)?.join("nachogit-rebase");
+    let git_dir = merge::git_dir(dir)?;
+    let work = work_dir(dir)?;
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work)?;
-    let path_of = |name: &str| work.join(name).to_string_lossy().replace('\\', "/");
-    let text = todo_text(&ids, todo, |i| path_of(&format!("message-{i}")))?;
-    for (i, item) in todo.iter().enumerate() {
-        if item.action == Action::Reword {
-            let message = item.message.as_deref().unwrap_or("").trim();
-            fs::write(work.join(format!("message-{i}")), format!("{message}\n"))?;
-        }
+    for item in todo.iter().filter(|t| t.action == Action::Reword) {
+        fs::write(
+            work.join(format!("message-{}", item.id)),
+            format!("{}\n", new_message(item)),
+        )?;
     }
-    let todo_path = path_of("todo");
-    fs::write(&todo_path, text)?;
+    fs::write(work.join("todo"), text)?;
+    fs::write(work.join("editor.sh"), editor_script(&git_dir, &work))?;
+    // Ties the messages to this rebase, which git notes the same way.
+    fs::write(work.join("orig-head"), merge::commit_of(dir, "HEAD")?)?;
 
-    let editor = format!("cp {}", sh_quote(&todo_path));
-    // No autosquash or update-refs from the user's config: the list is
-    // exactly what they chose.
+    let sequence_editor = format!("cp {}", sh_quote(&slashed(&work.join("todo"))));
+    let editor = format!("sh {}", sh_quote(&slashed(&work.join("editor.sh"))));
+    // The list is exactly what was chosen: none of the user's settings that
+    // add to it or shorten it.
     let args = [
         "-c",
         "rebase.autoSquash=false",
@@ -250,11 +294,15 @@ pub fn run(dir: &Path, base: &str, todo: &[TodoItem]) -> Result<Outcome> {
         "rebase.updateRefs=false",
         "-c",
         "rebase.missingCommitsCheck=ignore",
+        "-c",
+        "rebase.abbreviateCommands=false",
         "rebase",
         "-i",
         &plan.base,
     ];
-    if let Err(e) = cli::write_rebase_interactive(dir, &args, &editor) {
+    let result = cli::write_rebase(dir, &args, &editor, Some(&sequence_editor));
+    clean_up(dir);
+    if let Err(e) = result {
         return match merge::stopped(dir, OperationKind::Rebase)? {
             Some(conflicts) => Ok(conflicts),
             None => Err(e),
@@ -289,27 +337,23 @@ mod tests {
             item("b", Action::Drop),
             item("d", Action::Fixup),
         ];
-        let text = todo_text(&plan, &todo, |i| format!("/g it's/m-{i}")).unwrap();
-        assert_eq!(
-            text,
-            "pick a\nsquash c\ndrop b\nfixup d\n\
-             exec git commit --amend --allow-empty --no-verify --cleanup=strip -F '/g it'\\''s/m-0'\n"
-        );
+        let text = todo_text(&plan, &todo).unwrap();
+        assert_eq!(text, "reword a\nsquash c\ndrop b\nfixup d\n");
     }
 
     #[test]
     fn refuses_a_list_that_doesnt_match() {
         let plan = ["a", "b"].map(String::from);
-        assert!(todo_text(&plan, &[item("a", Action::Pick)], |_| String::new()).is_err());
+        assert!(todo_text(&plan, &[item("a", Action::Pick)]).is_err());
         let twice = [item("a", Action::Pick), item("a", Action::Pick)];
-        assert!(todo_text(&plan, &twice, |_| String::new()).is_err());
+        assert!(todo_text(&plan, &twice).is_err());
     }
 
     #[test]
     fn refuses_squashing_the_first_kept_commit() {
         let plan = ["a", "b"].map(String::from);
         let todo = [item("a", Action::Drop), item("b", Action::Fixup)];
-        let e = todo_text(&plan, &todo, |_| String::new()).unwrap_err();
+        let e = todo_text(&plan, &todo).unwrap_err();
         assert!(e.to_string().contains("can't be squashed"));
     }
 
@@ -318,7 +362,7 @@ mod tests {
         let plan = ["a"].map(String::from);
         let mut reword = item("a", Action::Reword);
         reword.message = Some("  \n".into());
-        assert!(todo_text(&plan, &[reword], |_| String::new()).is_err());
+        assert!(todo_text(&plan, &[reword]).is_err());
     }
 
     /// main: base, then one, two, three, each adding its own file.
@@ -341,7 +385,7 @@ mod tests {
     }
 
     fn messages(dir: &Path) -> Vec<String> {
-        git(dir, &["log", "--format=%B%x00", "main"])
+        git(dir, &["log", "--format=%B%x00", "refs/heads/main"])
             .split('\0')
             .map(|m| m.trim().to_owned())
             .filter(|m| !m.is_empty())
@@ -349,7 +393,7 @@ mod tests {
     }
 
     fn files(dir: &Path) -> String {
-        git(dir, &["ls-tree", "--name-only", "main"])
+        git(dir, &["ls-tree", "--name-only", "refs/heads/main"])
     }
 
     #[test]
@@ -404,7 +448,7 @@ mod tests {
             item(&ids[0], Action::Fixup),
             item(&ids[1], Action::Drop),
         ];
-        let done = undo::interactive_rebase(&dir, &base, &todo).unwrap();
+        let done = undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
         assert_eq!(done.outcome, Outcome::Rebased);
         assert_eq!(messages(&dir), ["Three, reworded\n\nWith a body.", "base"]);
         assert_eq!(files(&dir), "base.txt\none.txt\nthree.txt");
@@ -423,7 +467,7 @@ mod tests {
             item(&ids[1], Action::Squash),
             item(&ids[2], Action::Pick),
         ];
-        undo::interactive_rebase(&dir, &base, &todo).unwrap();
+        undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
         assert_eq!(messages(&dir), ["three", "one\n\ntwo", "base"]);
     }
 
@@ -445,7 +489,7 @@ mod tests {
             },
             item(&one, Action::Pick),
         ];
-        let stopped = undo::interactive_rebase(&dir, &base, &todo).unwrap();
+        let stopped = undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
         assert_eq!(
             stopped.outcome,
             Outcome::Conflicts {
@@ -474,9 +518,81 @@ mod tests {
         let (dir, base, ids) = line("irebase-dirty");
         std::fs::write(dir.join("one.txt"), "changed\n").unwrap();
         let todo: Vec<_> = ids.iter().map(|i| item(i, Action::Pick)).collect();
-        let e = undo::interactive_rebase(&dir, &base, &todo)
+        let e = undo::interactive_rebase(&dir, "main", &base, &todo)
             .unwrap_err()
             .to_string();
         assert!(e.contains("uncommitted"), "{e}");
+    }
+
+    fn reword(id: &str, message: &str) -> TodoItem {
+        TodoItem {
+            id: id.into(),
+            action: Action::Reword,
+            message: Some(message.into()),
+        }
+    }
+
+    /// base, then one and two, each rewriting a.txt.
+    fn clashing(name: &str) -> (PathBuf, String, String, String) {
+        let dir = temp_repo(name);
+        commit(&dir, "a.txt", "base\n", "base", 1_000);
+        let base = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "a.txt", "one\n", "one", 2_000);
+        let one = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "a.txt", "two\n", "two", 3_000);
+        let two = git(&dir, &["rev-parse", "HEAD"]);
+        (dir, base, one, two)
+    }
+
+    #[test]
+    fn skipping_a_reworded_commit_leaves_the_others_alone() {
+        let (dir, base, one, two) = clashing("irebase-skip");
+        let todo = [reword(&two, "Two first"), item(&one, Action::Pick)];
+        let stopped = undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
+        assert!(matches!(stopped.outcome, Outcome::Conflicts { .. }));
+        let done = undo::resolve_operation(&dir, OperationKind::Rebase, merge::Step::Skip).unwrap();
+        assert_eq!(done.outcome, Outcome::Rebased);
+        // Two is gone with its new message; base keeps its own.
+        assert_eq!(messages(&dir), ["one", "base"]);
+        assert_eq!(git(&dir, &["rev-parse", "main~1"]), base);
+        assert!(!work_dir(&dir).unwrap().exists());
+    }
+
+    #[test]
+    fn squashing_into_a_reworded_commit_keeps_both_messages() {
+        let (dir, base, ids) = line("irebase-squash-reword");
+        let todo = [
+            reword(&ids[0], "One, reworded"),
+            item(&ids[1], Action::Squash),
+            item(&ids[2], Action::Pick),
+        ];
+        undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
+        assert_eq!(messages(&dir), ["three", "One, reworded\n\ntwo", "base"]);
+    }
+
+    #[test]
+    fn undoes_a_branch_that_shares_its_name_with_a_tag() {
+        let (dir, base, ids) = line("irebase-tag");
+        git(&dir, &["tag", "main", &base]);
+        let todo = [
+            item(&ids[0], Action::Pick),
+            item(&ids[1], Action::Drop),
+            item(&ids[2], Action::Pick),
+        ];
+        let done = undo::interactive_rebase(&dir, "main", &base, &todo).unwrap();
+        assert_eq!(files(&dir), "base.txt\none.txt\nthree.txt");
+        undo::undo(&dir, &done.step.expect("an undo step"), false).unwrap();
+        assert_eq!(git(&dir, &["rev-parse", "refs/heads/main"]), ids[2]);
+    }
+
+    #[test]
+    fn refuses_once_another_branch_is_checked_out() {
+        let (dir, base, ids) = line("irebase-switched");
+        git(&dir, &["switch", "-q", "-c", "other"]);
+        let todo: Vec<_> = ids.iter().map(|i| item(i, Action::Pick)).collect();
+        let e = undo::interactive_rebase(&dir, "main", &base, &todo)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("main is no longer checked out"), "{e}");
     }
 }

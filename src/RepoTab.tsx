@@ -173,6 +173,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
+  const planRequest = useRef(0);
   const [cloning, setCloning] = useState<{
     job: CloneJob;
     progress: CloneProgress | null;
@@ -1112,11 +1113,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       });
       return;
     }
+    // Only the latest request counts, so the list and its base come from one plan.
+    const request = ++planRequest.current;
     try {
       const plan = await rebasePlan(path, id);
-      if (path === activePath.current) setRebasing({ path, plan });
+      if (request === planRequest.current && path === activePath.current) setRebasing({ path, plan });
     } catch (e) {
-      if (path === activePath.current) setError(e);
+      if (request === planRequest.current && path === activePath.current) setError(e);
     }
   }
 
@@ -1127,7 +1130,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const { branch, base } = current.plan;
     void runGit(
       `Rebasing ${branch}…`,
-      async (path) => reportOutcome(await rebaseInteractive(path, base, todo), `${branch} is unchanged.`),
+      async (path) => reportOutcome(await rebaseInteractive(path, branch, base, todo), `${branch} is unchanged.`),
       {
         selectHead: true,
         followUp: (message) =>
@@ -1494,7 +1497,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
         {dialog && <Dialog key={dialog.title} spec={dialog} onClose={() => closeDialog(dialog)} />}
         {rebasing && rebasing.path === repo?.path && (
-          <RebaseEditor plan={rebasing.plan} onStart={startRebase} onClose={() => setRebasing(null)} />
+          <RebaseEditor
+            key={`${rebasing.plan.branch} ${rebasing.plan.base}`}
+            plan={rebasing.plan}
+            onStart={startRebase}
+            onClose={() => setRebasing(null)}
+          />
         )}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}

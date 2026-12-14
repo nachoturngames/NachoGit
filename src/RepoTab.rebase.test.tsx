@@ -87,12 +87,34 @@ describe("editing commits", () => {
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "What to do with Third" }), "squash");
     await user.click(within(dialog).getByRole("button", { name: "Start rebase" }));
     await waitFor(() =>
-      expect(rebaseInteractive).toHaveBeenCalledWith("/repo", "c1", [
+      expect(rebaseInteractive).toHaveBeenCalledWith("/repo", "main", "c1", [
         { id: "c2", action: "pick", message: null },
         { id: "c3", action: "squash", message: null },
       ]),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens the list for the latest commit asked for, not the one answered last", async () => {
+    const user = userEvent.setup();
+    let answerFirst: (p: RebasePlan) => void = () => {};
+    rebasePlan.mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)));
+    const later: RebasePlan = { ...plan, base: "c2", baseSummary: "Second", commits: plan.commits.slice(1) };
+    rebasePlan.mockImplementationOnce(() => Promise.resolve(later));
+    await openRepo();
+    await user.click((await menuFor(user, "First")).getByRole("menuitem", { name: "Edit commits after this one…" }));
+    await user.click((await menuFor(user, "Second")).getByRole("menuitem", { name: "Edit commits after this one…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit commits on main" });
+    answerFirst(plan);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "What to do with Third" }), "drop");
+    await user.click(within(dialog).getByRole("button", { name: "Start rebase" }));
+    await waitFor(() =>
+      expect(rebaseInteractive).toHaveBeenCalledWith("/repo", "main", "c2", [
+        { id: "c3", action: "drop", message: null },
+      ]),
+    );
   });
 
   it("can't edit after the newest commit", async () => {
