@@ -710,13 +710,14 @@ fn history_and_blame_of_an_odd_name_in_a_crlf_file() {
     fs::create_dir_all(dir.join("dossier é")).unwrap();
     let old = "dossier é/ça va.txt";
     commit(&dir, old, "un\r\ndeux\r\n", "one", 1_000);
-    git(&dir, &["mv", old, "dossier é/* tous.txt"]);
+    // `[a]` would match "a" as a pattern; Windows allows it in names, unlike `*`.
+    let new = "dossier é/[a] tous.txt";
+    git(&dir, &["mv", old, new]);
     git(&dir, &["commit", "-q", "-m", "rename"]);
-    let new = "dossier é/* tous.txt";
     commit(&dir, new, "un\r\nDEUX\r\n", "two", 3_000);
 
-    // The name holds a `*`, which must not match as a pattern.
-    commit(&dir, "dossier é/x tous.txt", "other\n", "other", 4_000);
+    // The name is taken literally, not as a pattern matching this file.
+    commit(&dir, "dossier é/a tous.txt", "other\n", "other", 4_000);
     let h = history::file_history(&dir, new).unwrap();
     let got: Vec<_> = h
         .entries
