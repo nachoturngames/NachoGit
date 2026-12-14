@@ -199,7 +199,12 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
           kind: "command",
           label: "Set up and update submodules",
           detail: behind.length > 0 ? `${behind.length} to update` : undefined,
-          disabled: behind.length > 0 ? notIdle : "Every submodule is at its recorded commit",
+          disabled:
+            behind.length > 0
+              ? notIdle
+              : repo.submodules.every((s) => s.state === "inStep")
+                ? "Every submodule is at its recorded commit"
+                : "No submodules can be set up or updated",
           run: () => ctx.updateSubmodules(behind),
         },
         // Submodules open in a tab of their own, like other repositories.

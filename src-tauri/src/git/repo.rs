@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use super::cli;
 use super::graph::{self, GraphData};
-use super::worktree::{self, WorktreeInfo};
 use super::submodule::{self, SubmoduleInfo};
+use super::worktree::{self, WorktreeInfo};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

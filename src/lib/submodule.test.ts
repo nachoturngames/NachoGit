@@ -31,7 +31,8 @@ describe("submodule helpers", () => {
     expect(title).toContain("From https://example.com/lib.git");
     expect(title).toContain("Recorded: aaaaaaa");
     expect(title).toContain("Checked out: bbbbbbb");
-    expect(submoduleTitle(sub({ url: null }))).toContain("Not listed in .gitmodules");
+    expect(submoduleTitle(sub({ name: null, url: null }))).toContain("Not listed in .gitmodules");
+    expect(submoduleTitle(sub({ url: null }))).toContain("No URL in .gitmodules");
   });
 
   it("lists the ones an update would change", () => {

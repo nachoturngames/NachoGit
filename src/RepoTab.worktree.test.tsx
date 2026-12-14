@@ -53,6 +53,7 @@ vi.mock("./api", () => ({
   addWorktree,
   removeWorktree,
   listWorktrees,
+  listSubmodules: () => Promise.resolve([]),
   pickWorktreeFolder: () => Promise.resolve(null),
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),

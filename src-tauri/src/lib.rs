@@ -339,6 +339,13 @@ async fn update_submodules(path: PathBuf, paths: Vec<String>) -> Result<(), Stri
     blocking(move || git::submodule::update(&path, &paths)).await
 }
 
+/// The repository's submodules, re-read on their own so a tab can catch up
+/// with what another tab changed inside one.
+#[tauri::command]
+async fn list_submodules(path: PathBuf) -> Result<Vec<git::submodule::SubmoduleInfo>, String> {
+    blocking(move || git::submodule::list(&path)).await
+}
+
 /// Copies submodule URLs from `.gitmodules` into the repository's config.
 #[tauri::command]
 async fn sync_submodules(path: PathBuf) -> Result<(), String> {
@@ -613,6 +620,7 @@ pub fn run() {
             prune_worktrees,
             list_worktrees,
             update_submodules,
+            list_submodules,
             sync_submodules,
             add_submodule,
             undo,

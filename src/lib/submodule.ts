@@ -26,8 +26,9 @@ export function submoduleStatus(sub: SubmoduleInfo): string {
 /** A submodule's tooltip: where it comes from and which commits it's at. */
 export function submoduleTitle(sub: SubmoduleInfo): string {
   const lines = [sub.path];
-  if (sub.url) lines.push(`From ${sub.url}`);
-  else lines.push("Not listed in .gitmodules");
+  if (sub.name === null) lines.push("Not listed in .gitmodules");
+  else if (sub.url) lines.push(`From ${sub.url}`);
+  else lines.push("No URL in .gitmodules");
   if (sub.recorded) lines.push(`Recorded: ${shortId(sub.recorded)}`);
   if (sub.checkedOut && sub.checkedOut !== sub.recorded) lines.push(`Checked out: ${shortId(sub.checkedOut)}`);
   if (sub.state === "notSetUp") lines.push("Not set up here yet");

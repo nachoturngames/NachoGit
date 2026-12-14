@@ -222,12 +222,18 @@ fn changed_inside(root: &Path, paths: &[&str]) -> Result<std::collections::HashS
         args.extend(batch.iter().copied());
         let out = cli::read(root, &args)?;
         for entry in String::from_utf8_lossy(&out).split('\0') {
-            // `1 XY S<c><m><u> <mH> <mI> <mW> <hH> <hI> <path>`
-            let fields: Vec<&str> = entry.splitn(9, ' ').collect();
-            if fields.len() == 9 && fields[0] == "1" {
+            // `1 XY S<c><m><u> <mH> <mI> <mW> <hH> <hI> <path>`, or for a
+            // conflicted one `u XY S<c><m><u> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`.
+            let n = match entry.split(' ').next() {
+                Some("1") => 9,
+                Some("u") => 11,
+                _ => continue,
+            };
+            let fields: Vec<&str> = entry.splitn(n, ' ').collect();
+            if fields.len() == n {
                 let sub = fields[2].as_bytes();
                 if sub.len() == 4 && sub[0] == b'S' && (sub[2] == b'M' || sub[3] == b'U') {
-                    changed.insert(fields[8].to_owned());
+                    changed.insert(fields[n - 1].to_owned());
                 }
             }
         }
@@ -256,16 +262,22 @@ fn check_paths(root: &Path, paths: &[String]) -> Result<()> {
 /// changes inside one.
 pub fn update(root: &Path, paths: &[String]) -> Result<()> {
     check_paths(root, paths)?;
-    let mut args = vec![
-        "submodule",
-        "update",
-        "--init",
-        "--recursive",
-        "--progress",
-        "--",
-    ];
-    args.extend(paths.iter().map(String::as_str));
-    cli::network(root, Access::Write, &args)?;
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    for batch in cli::path_batches(&paths) {
+        // `--checkout` overrides a configured merge or rebase, which would
+        // move the submodule's branch instead of checking out the commit.
+        let mut args = vec![
+            "submodule",
+            "update",
+            "--init",
+            "--checkout",
+            "--recursive",
+            "--progress",
+            "--",
+        ];
+        args.extend(batch.iter().copied());
+        cli::network(root, Access::Write, &args)?;
+    }
     Ok(())
 }
 
@@ -290,7 +302,11 @@ pub fn add(root: &Path, url: &str, path: &str) -> Result<()> {
     if path.is_empty() {
         bail!("enter the folder to put the submodule in");
     }
+    // Checked by hand as well, since `/abs` isn't absolute to Windows (it
+    // lacks a drive) and `C:abs` isn't to anything else.
     if Path::new(path).is_absolute()
+        || path.starts_with(['/', '\\'])
+        || path.as_bytes().get(1) == Some(&b':')
         || path
             .split(['/', '\\'])
             .any(|part| part == ".." || part == ".git")
@@ -409,7 +425,9 @@ mod tests {
         assert_eq!(s.state, SubmoduleState::InStep);
         assert!(dir.join("lib").join("lib.txt").is_file());
 
-        // A moved submodule goes back to the recorded commit.
+        // A moved submodule goes back to the recorded commit, even when it's
+        // set to update by merging, which would leave it where it is.
+        git(&dir, &["config", "submodule.lib.update", "merge"]);
         commit(&dir.join("lib"), "lib.txt", "v2\n", "lib v2", 3_000);
         assert_eq!(list(&dir).unwrap()[0].state, SubmoduleState::Moved);
         update(&dir, &["lib".into()]).unwrap();
@@ -462,6 +480,8 @@ mod tests {
         assert!(err("https://example.com/r.git", " ").contains("folder"));
         assert!(err("https://example.com/r.git", "../out").contains("inside"));
         assert!(err("https://example.com/r.git", "/abs").contains("inside"));
+        assert!(err("https://example.com/r.git", "\\abs").contains("inside"));
+        assert!(err("https://example.com/r.git", "C:abs").contains("inside"));
         assert!(err("https://example.com/r.git", "a.txt").contains("already exists"));
         cleanup(&[&dir]);
     }
@@ -490,6 +510,11 @@ mod tests {
         let s = &list(&dir).unwrap()[0];
         assert_eq!(s.state, SubmoduleState::Conflicted);
         assert_eq!(s.recorded, None);
+        assert!(!s.changes);
+
+        // Changes inside a conflicted one still show.
+        fs::write(inner.join("new.txt"), "n\n").unwrap();
+        assert!(list(&dir).unwrap()[0].changes);
         cleanup(&[&dir, &lib]);
     }
 }

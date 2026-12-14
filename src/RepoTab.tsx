@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   addWorktree,
+  listSubmodules,
   listWorktrees,
   addSubmodule,
   checkout,
@@ -336,27 +337,37 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }, [load, setError]);
 
   // Another tab (or a terminal) may have added, removed or switched a
-  // worktree meanwhile, which doesn't move this one's HEAD.
-  const refreshWorktrees = useCallback(async () => {
+  // worktree, or moved a submodule, meanwhile; neither moves this one's HEAD.
+  const refreshLists = useCallback(async () => {
     const path = repoRef.current?.path;
     if (!path) return;
-    let worktrees: WorktreeInfo[];
-    try {
-      worktrees = await listWorktrees(path);
-    } catch (e) {
-      logError(`Couldn't re-read the worktrees: ${e}`);
-      return;
-    }
-    setRepo((r) =>
-      r?.path === path && JSON.stringify(r.worktrees) !== JSON.stringify(worktrees) ? { ...r, worktrees } : r,
-    );
+    const read = async <T,>(what: string, list: (path: string) => Promise<T>): Promise<T | null> => {
+      try {
+        return await list(path);
+      } catch (e) {
+        logError(`Couldn't re-read the ${what}: ${e}`);
+        return null;
+      }
+    };
+    const [worktrees, submodules] = await Promise.all([
+      read("worktrees", listWorktrees),
+      read("submodules", listSubmodules),
+    ]);
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    setRepo((r) => {
+      if (r?.path !== path) return r;
+      let next = r;
+      if (worktrees && !same(r.worktrees, worktrees)) next = { ...next, worktrees };
+      if (submodules && !same(r.submodules, submodules)) next = { ...next, submodules };
+      return next;
+    });
   }, []);
 
   /** Catches up with changes made outside this tab. */
   const catchUp = useCallback(() => {
     void refreshStatus();
-    void refreshWorktrees();
-  }, [refreshStatus, refreshWorktrees]);
+    void refreshLists();
+  }, [refreshStatus, refreshLists]);
 
   useEffect(() => {
     if (!active) return;
@@ -1667,10 +1678,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   withLock={withLock}
                   onConfirm={openDialog}
                   onFileView={showFileView}
-                  onOpenSubmodule={(file) => {
-                    const sub = repo.submodules.find((s) => s.path === file);
-                    if (sub) openSubmodule(sub);
-                  }}
+                  onOpenSubmodule={
+                    // Only one that's set up has a folder to open.
+                    repo.submodules.some((s) => s.path === diffTarget.file && s.checkedOut)
+                      ? (file) => {
+                          const sub = repo.submodules.find((s) => s.path === file);
+                          if (sub) openSubmodule(sub);
+                        }
+                      : undefined
+                  }
                 />
               ) : fileView ? (
                 <FileHistoryView

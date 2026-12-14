@@ -20,6 +20,7 @@ import type {
   PullMode,
   RebasePlan,
   RepoSnapshot,
+  SubmoduleInfo,
   TodoItem,
   TrackedFiles,
   UndoStep,
@@ -138,6 +139,11 @@ export function listWorktrees(path: string): Promise<WorktreeInfo[]> {
 /** Forgets worktrees whose folders are gone. */
 export function pruneWorktrees(path: string): Promise<void> {
   return invoke("prune_worktrees", { path });
+}
+
+/** Re-reads the submodules, which another tab may have moved. */
+export function listSubmodules(path: string): Promise<SubmoduleInfo[]> {
+  return invoke("list_submodules", { path });
 }
 
 /** Sets up the submodules at `paths` if needed and checks out the commit the repository records in each. */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CommitRow, RepoSnapshot, WorkingStatus } from "../types";
+import type { CommitRow, RepoSnapshot, SubmoduleInfo, WorkingStatus } from "../types";
 import { buildCommands, searchPalette, type CommandContext } from "./palette";
 
 const repo: RepoSnapshot = {
@@ -172,6 +172,14 @@ describe("submodule commands", () => {
     expect(find(ctx, "submodule:fonts")).toBeUndefined();
     find(ctx, "submodule:lib")?.run();
     expect(ctx.openPath).toHaveBeenCalledWith("/repo/lib");
+  });
+
+  it("says why there's nothing to update", () => {
+    const update = (subs: SubmoduleInfo[]) =>
+      find(context({ repo: { ...repo, submodules: subs } }), "submodule:update");
+    expect(update([submodules[0]])?.disabled).toBe("Every submodule is at its recorded commit");
+    const conflicted = { ...sub, path: "x", checkedOut: "b2", recorded: null, state: "conflicted" as const };
+    expect(update([submodules[0], conflicted])?.disabled).toBe("No submodules can be set up or updated");
   });
 });
 

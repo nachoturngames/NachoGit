@@ -43,6 +43,7 @@ const clean: WorkingStatus = {
 const updateSubmodules = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const syncSubmodules = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const addSubmodule = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const listSubmodules = vi.fn(() => Promise.resolve(snapshot.submodules));
 vi.mock("./api", () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
@@ -51,6 +52,8 @@ vi.mock("./api", () => ({
   updateSubmodules,
   syncSubmodules,
   addSubmodule,
+  listSubmodules,
+  listWorktrees: () => Promise.resolve([]),
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),
   logError: vi.fn(),
@@ -108,6 +111,21 @@ describe("submodules", () => {
     await user.click(await screen.findByRole("button", { name: /^vendor\/lib/ }));
     await user.click(screen.getByRole("menuitem", { name: "Sync URLs from .gitmodules" }));
     await waitFor(() => expect(syncSubmodules).toHaveBeenCalledWith("/code/app"));
+  });
+
+  it("catches up when a submodule moved while away", async () => {
+    const tab = (active: boolean) => (
+      <RepoTab initial={{ kind: "open", path: "/code/app" }} active={active} route={() => true} onInfo={() => {}} />
+    );
+    const { rerender } = render(tab(true));
+    expect(await screen.findByRole("button", { name: /^vendor\/lib/ })).not.toHaveTextContent("moved");
+    rerender(tab(false));
+    listSubmodules.mockResolvedValueOnce([
+      sub({ state: "moved", checkedOut: "ccccccc333" }),
+      ...snapshot.submodules.slice(1),
+    ]);
+    rerender(tab(true));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^vendor\/lib/ })).toHaveTextContent("moved"));
   });
 
   it("adds a submodule", async () => {
