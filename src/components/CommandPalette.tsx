@@ -55,6 +55,10 @@ export function CommandPalette(props: Props) {
   const { repoPath, onClose } = props;
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<string[]>([]);
+  const [filesCut, setFilesCut] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  // Bumped to ask git for the files again after an error.
+  const [filesTry, setFilesTry] = useState(0);
   const [selected, setSelected] = useState(0);
   const backdropRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -69,13 +73,18 @@ export function CommandPalette(props: Props) {
   useEffect(() => {
     if (!repoPath) return;
     let current = true;
+    setFilesError(null);
     trackedFiles(repoPath)
-      .then((t) => current && setFiles(t.files))
-      .catch(() => {});
+      .then((t) => {
+        if (!current) return;
+        setFiles(t.files);
+        setFilesCut(t.truncated);
+      })
+      .catch((e) => current && setFilesError(String(e)));
     return () => {
       current = false;
     };
-  }, [repoPath]);
+  }, [repoPath, filesTry]);
 
   // Not deferred: Enter must run what's listed for the query as typed.
   const { context, commits, onCommit, onFile } = props;
@@ -99,6 +108,8 @@ export function CommandPalette(props: Props) {
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
+    // Keys that pick or confirm text in an input method (as for Japanese) are its own.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const mod = IS_MAC ? e.metaKey : e.ctrlKey;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -157,6 +168,23 @@ export function CommandPalette(props: Props) {
             />
           ))}
           {items.length === 0 && <li className="palette-empty muted">Nothing matches.</li>}
+          {query.trim() && filesError && (
+            <li className="palette-note" role="presentation">
+              <span>Couldn't list the files: {filesError}</span>
+              <button
+                className="link"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setFilesTry((n) => n + 1)}
+              >
+                Retry
+              </button>
+            </li>
+          )}
+          {query.trim() && filesCut && (
+            <li className="palette-note muted" role="presentation">
+              Only the first {files.length.toLocaleString()} files are searched.
+            </li>
+          )}
         </ul>
         <div className="palette-hints muted" aria-hidden>
           <span>

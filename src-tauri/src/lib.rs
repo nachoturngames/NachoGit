@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use git::branch::CheckoutTarget;
+use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
 use git::history::{Blame, FileHistory, TrackedFiles};
 use git::merge::{OperationKind, Step as OperationStep};
@@ -234,6 +235,35 @@ async fn blame(path: PathBuf, file: String, rev: Option<String>) -> Result<Blame
 #[tauri::command]
 async fn tracked_files(path: PathBuf) -> Result<TrackedFiles, String> {
     blocking(move || git::history::tracked_files(&path)).await
+}
+
+/// Reads a conflicted file for the conflict editor.
+#[tauri::command]
+async fn conflict_file(path: PathBuf, file: String) -> Result<ConflictFile, String> {
+    blocking(move || git::conflict::read(&path, &file)).await
+}
+
+/// Saves a conflicted file's resolved text and stages it, if the file is
+/// still as it was read (`fingerprint`).
+#[tauri::command]
+async fn resolve_conflict(
+    path: PathBuf,
+    file: String,
+    text: String,
+    fingerprint: String,
+) -> Result<(), String> {
+    blocking(move || git::conflict::resolve(&path, &file, &text, &fingerprint)).await
+}
+
+/// Resolves a conflicted file by taking one side's whole version.
+#[tauri::command]
+async fn take_conflict_side(
+    path: PathBuf,
+    file: String,
+    side: ConflictSide,
+    fingerprint: String,
+) -> Result<(), String> {
+    blocking(move || git::conflict::take_side(&path, &file, side, &fingerprint)).await
 }
 
 #[tauri::command]
@@ -486,6 +516,9 @@ pub fn run() {
             merge_branch,
             rebase_branch,
             resolve_operation,
+            conflict_file,
+            resolve_conflict,
+            take_conflict_side,
             undo,
             redo,
             fetch,

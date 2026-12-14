@@ -33,6 +33,7 @@ import { CommitGraph } from "./components/CommitGraph";
 import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
+import { ConflictView } from "./components/ConflictView";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { OperationBanner } from "./components/OperationBanner";
@@ -43,7 +44,7 @@ import { StagingPanel } from "./components/StagingPanel";
 import { TabActive } from "./components/TabActive";
 import { Toolbar } from "./components/Toolbar";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
-import { shortId } from "./lib/format";
+import { remoteBranchName, shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
@@ -877,10 +878,53 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
-  /** Shows a conflicted file's diff, with the working changes alongside. */
+  /** Whether the conflict editor on screen has choices not saved yet. */
+  const conflictEdited = useRef(false);
+  const setConflictEdited = useCallback((edited: boolean) => {
+    conflictEdited.current = edited;
+  }, []);
+
+  /** Runs `go`, which leaves the conflict editor, asking first if that would lose unsaved choices. */
+  function leaveConflict(go: () => void) {
+    if (!conflictEdited.current) return go();
+    openDialog({
+      title: "Leave without saving?",
+      message: "Your choices in the conflict editor aren't saved yet.",
+      confirmLabel: "Leave",
+      danger: true,
+      onConfirm: () => go(),
+    });
+  }
+
+  /** Opens a file in the diff view or the conflict editor, asking first if that loses unsaved choices. */
+  function openWorkingFile(target: DiffTarget) {
+    const same = diffTarget?.kind === "working" && target.kind === "working" && diffTarget.file === target.file;
+    if (same) openDiff(target);
+    else leaveConflict(() => openDiff(target));
+  }
+
+  /** Opens a conflicted file in the conflict editor, with the working changes alongside. */
   function showConflict(file: string) {
+    openWorkingFile({ kind: "working", file, oldFile: null, source: "unstaged" });
     setWipSelected(true);
-    setDiffTarget({ kind: "working", file, oldFile: null, source: "unstaged" });
+  }
+
+  /**
+   * After `resolved` is saved: opens the next file still in conflict, or goes
+   * back to the graph. Only if its editor is still open; a save that finishes
+   * after the user went elsewhere leaves them there.
+   */
+  function showNextConflict(resolved: string) {
+    conflictEdited.current = false;
+    const left = status?.conflicted.map((e) => e.path).filter((p) => p !== resolved) ?? [];
+    const after = left.find((p) => p > resolved) ?? left[0];
+    setDiffTarget((t) =>
+      t?.kind === "working" && t.file === resolved
+        ? after
+          ? { kind: "working", file: after, oldFile: null, source: "unstaged" }
+          : null
+        : t,
+    );
   }
 
   // ---------- Stashes ----------
@@ -954,8 +998,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // ---------- File history and blame ----------
 
   function showFileView(view: FileView) {
-    setDiffTarget(null);
-    setFileView(view);
+    leaveConflict(() => {
+      setDiffTarget(null);
+      setFileView(view);
+    });
   }
 
   /** Opens a file's diff from a panel, leaving any history or blame behind. */
@@ -970,8 +1016,18 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     else setNotice(`Commit ${shortId(id)} isn't among the commits loaded in the graph.`);
   }
 
-  /** A file row's right-click menu. `rev` is the commit to blame in, or null for the working folder. */
-  function fileMenu(e: React.MouseEvent, file: string, rev: string | null, canBlame: boolean, hasHistory = true) {
+  /**
+   * A file row's right-click menu. `file` names the file, with its name in
+   * HEAD if that differs; `rev` is the commit to blame in, or null for the
+   * working folder.
+   */
+  function fileMenu(
+    e: React.MouseEvent,
+    file: Pick<FileView, "file" | "historyFile">,
+    rev: string | null,
+    canBlame: boolean,
+    hasHistory = true,
+  ) {
     e.preventDefault();
     setMenu({
       x: e.clientX,
@@ -980,13 +1036,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         {
           label: "File history",
           disabled: !hasHistory,
-          onSelect: () => showFileView({ file, mode: "history", rev: null }),
+          onSelect: () => showFileView({ ...file, mode: "history", rev: null }),
         },
         {
           label: rev ? "Blame this version" : "Blame",
           disabled: !canBlame,
           title: canBlame ? undefined : "This version has no committed lines to blame",
-          onSelect: () => showFileView({ file, mode: "blame", rev }),
+          onSelect: () => showFileView({ ...file, mode: "blame", rev }),
         },
       ],
     });
@@ -1000,7 +1056,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       {
         label:
           ref.kind === "remote"
-            ? `Check out ${ref.short.slice(ref.short.indexOf("/") + 1)}`
+            ? `Check out ${remoteBranchName(ref)}`
             : ref.kind === "tag"
               ? "Check out (detached HEAD)"
               : "Check out",
@@ -1032,7 +1088,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const localNames = new Set(here.filter((r) => r.kind === "local").map((r) => r.short));
     // A remote branch with a local branch of the same name here would just
     // switch to that local branch, so list it once.
-    const refs = here.filter((r) => r.kind === "local" || !localNames.has(r.short.slice(r.short.indexOf("/") + 1)));
+    const refs = here.filter((r) => r.kind === "local" || !localNames.has(remoteBranchName(r)));
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
       ...refs
@@ -1208,7 +1264,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               repo={repo}
               headBranch={status?.headBranch ?? repo.headBranch}
               ahead={status?.ahead ?? 0}
-              onJump={jumpTo}
+              onJump={(id) => leaveConflict(() => jumpTo(id))}
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
@@ -1217,7 +1273,21 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
             />
             <main className="graph">
-              {diffTarget ? (
+              {diffTarget?.kind === "working" && status?.conflicted.some((e) => e.path === diffTarget.file) ? (
+                <ConflictView
+                  key={diffTarget.file}
+                  repoPath={repo.path}
+                  file={diffTarget.file}
+                  operation={status.operation?.kind ?? null}
+                  onClose={() => setDiffTarget(null)}
+                  onResolved={showNextConflict}
+                  onChanged={refreshStatus}
+                  gitBusy={busy !== null}
+                  withLock={withLock}
+                  onConfirm={openDialog}
+                  onEditedChange={setConflictEdited}
+                />
+              ) : diffTarget ? (
                 <DiffView
                   repoPath={repo.path}
                   target={diffTarget}
@@ -1264,16 +1334,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 headBranch={repo.headBranch}
                 status={status}
                 openFile={diffTarget}
-                onOpenFile={openDiff}
-                onFileMenu={(e, entry) =>
+                onOpenFile={openWorkingFile}
+                onFileMenu={(e, entry) => {
+                  const renamed = entry.status === "renamed" || entry.status === "copied";
                   fileMenu(
                     e,
-                    entry.path,
+                    { file: entry.path, historyFile: renamed ? entry.oldPath : null },
                     null,
-                    !["untracked", "added", "deleted", "conflicted"].includes(entry.status),
-                    entry.status !== "untracked",
-                  )
-                }
+                    !["untracked", "added", "deleted", "conflicted", "renamed", "copied"].includes(entry.status),
+                    entry.status !== "untracked" && entry.status !== "added",
+                  );
+                }}
                 onChanged={refreshStatus}
                 onCommitted={(step) => {
                   record(repo.path, step);
@@ -1296,9 +1367,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 onJump={jumpTo}
                 openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
                 onOpenFile={(f) =>
-                  selectedId && openDiff({ kind: "commit", id: selectedId, file: f.path, oldFile: f.oldPath })
+                  details && openDiff({ kind: "commit", id: details.id, file: f.path, oldFile: f.oldPath })
                 }
-                onFileMenu={(e, f) => selectedId && fileMenu(e, f.path, selectedId, f.status !== "deleted")}
+                // The commit whose files are listed, which may not be the one just selected.
+                onFileMenu={(e, f) => details && fileMenu(e, { file: f.path }, details.id, f.status !== "deleted")}
               />
             )}
             <PanelResizer />

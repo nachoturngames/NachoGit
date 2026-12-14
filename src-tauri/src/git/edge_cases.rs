@@ -7,7 +7,9 @@ use std::fs;
 use std::path::Path;
 
 use super::branch::{self, CheckoutTarget};
+use super::conflict::{self, Region};
 use super::diff::{self, DiffSource, HunkPick, LineKind};
+use super::merge::{self, OperationKind, Step as OperationStep};
 use super::remote::{self, PullMode};
 use super::repo;
 use super::status::{self, ChangeKind};
@@ -400,6 +402,101 @@ fn a_rebase_stopped_on_a_conflict() {
         status::read(&dir).unwrap().head_branch.as_deref(),
         Some("topic")
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- Resolving conflicts in the app ----------
+
+/// The text a conflict editor would save: each conflict resolved with `pick`.
+fn resolved(
+    file: &conflict::ConflictFile,
+    pick: impl Fn(&[String], &[String]) -> Vec<String>,
+) -> String {
+    let mut lines = Vec::new();
+    for region in file.regions.as_ref().expect("the file can be edited") {
+        match region {
+            Region::Common { lines: l } => lines.extend(l.iter().cloned()),
+            Region::Conflict { ours, theirs, .. } => lines.extend(pick(ours, theirs)),
+        }
+    }
+    let mut text = lines.join("\n");
+    if file.final_newline {
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn a_rebase_conflict_resolved_in_the_app_then_continued() {
+    let dir = diverged("edge-resolve-rebase");
+    let out = merge::rebase(&dir, "topic", "refs/heads/main").unwrap();
+    assert!(matches!(out, merge::Outcome::Conflicts { .. }), "{out:?}");
+
+    let file = conflict::read(&dir, "a.txt").unwrap();
+    // Mid-rebase, ours is the branch being rebased onto and theirs the
+    // commit being replayed.
+    let Some(
+        [
+            Region::Conflict {
+                ours,
+                theirs,
+                theirs_label,
+                ..
+            },
+        ],
+    ) = file.regions.as_deref()
+    else {
+        panic!("one conflict: {:?}", file.regions);
+    };
+    assert_eq!(
+        (ours.as_slice(), theirs.as_slice()),
+        (&["main".to_owned()][..], &["topic".to_owned()][..])
+    );
+    assert!(theirs_label.contains("topic change"), "{theirs_label}");
+
+    // Both, ours first.
+    let text = resolved(&file, |o, t| [o, t].concat());
+    conflict::resolve(&dir, "a.txt", &text, &file.fingerprint).unwrap();
+    assert!(status::read(&dir).unwrap().conflicted.is_empty());
+    merge::resolve(&dir, OperationKind::Rebase, OperationStep::Continue).unwrap();
+    assert!(merge::in_progress(&dir).unwrap().is_none());
+    assert_eq!(git(&dir, &["show", "topic~1:a.txt"]), "main\ntopic");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_diff3_conflict_in_a_crlf_file_with_an_odd_name() {
+    let dir = temp_repo("edge-resolve-diff3");
+    git(&dir, &["config", "merge.conflictStyle", "diff3"]);
+    let name = "dossier é/ça va.txt";
+    fs::create_dir_all(dir.join("dossier é")).unwrap();
+    commit(&dir, name, "one\r\ntwo\r\nthree\r\n", "base", 1_000);
+    git(&dir, &["checkout", "-q", "-b", "topic"]);
+    commit(&dir, name, "one\r\nTWO\r\nthree\r\n", "topic", 2_000);
+    git(&dir, &["checkout", "-q", "main"]);
+    commit(&dir, name, "one\r\n2\r\nthree\r\n", "main", 3_000);
+    let out = merge::merge(&dir, "refs/heads/topic", "main", false).unwrap();
+    assert!(matches!(out, merge::Outcome::Conflicts { .. }), "{out:?}");
+
+    let file = conflict::read(&dir, name).unwrap();
+    assert!(file.crlf && file.final_newline);
+    let regions = file.regions.clone().unwrap();
+    assert!(
+        regions.iter().any(|r| matches!(r,
+            Region::Conflict { base: Some(base), .. } if base == &["two".to_owned()])),
+        "{regions:?}"
+    );
+
+    let text = resolved(&file, |_, t| t.to_vec());
+    assert!(!text.contains('\r'));
+    conflict::resolve(&dir, name, &text, &file.fingerprint).unwrap();
+    // Written back with the file's own CRLF endings.
+    assert_eq!(
+        fs::read(dir.join(name)).unwrap(),
+        b"one\r\nTWO\r\nthree\r\n"
+    );
+    merge::resolve(&dir, OperationKind::Merge, OperationStep::Continue).unwrap();
+    assert!(status::read(&dir).unwrap().is_clean());
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,6 +145,32 @@ describe("CommandPalette", () => {
     expect(closed).toHaveBeenCalledWith(undefined);
     await waitFor(() => expect(opener).toHaveFocus());
     opener.remove();
+  });
+
+  it("leaves Enter alone while an input method is composing", async () => {
+    const { ctx, input } = renderPalette();
+    fireEvent.change(input, { target: { value: "fetch" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(ctx.fetch).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("says when the files couldn't be listed, and tries again", async () => {
+    const user = userEvent.setup();
+    trackedFiles.mockRejectedValueOnce("git failed");
+    const { input } = renderPalette();
+    await user.type(input, "guide");
+    expect(await screen.findByText("Couldn't list the files: git failed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("option", { name: "docs/guide.md" })).toBeInTheDocument();
+  });
+
+  it("says when only some files are searched", async () => {
+    const user = userEvent.setup();
+    trackedFiles.mockResolvedValueOnce({ files: ["a.ts"], truncated: true });
+    const { input } = renderPalette();
+    await user.type(input, "a");
+    expect(await screen.findByText("Only the first 1 files are searched.")).toBeInTheDocument();
   });
 
   it("says when nothing matches", async () => {

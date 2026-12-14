@@ -32,23 +32,58 @@ function score(text: string, positions: number[], whole: boolean): FuzzyMatch | 
   return { score: total, positions };
 }
 
-/** Picks each query character's next occurrence, at a word start if there's one, else anywhere. */
-function pick(text: string, lower: string, query: string, preferStarts: boolean): number[] | null {
-  const positions: number[] = [];
-  let from = 0;
-  for (const c of query) {
-    let at = lower.indexOf(c, from);
-    if (at < 0) return null;
-    if (preferStarts && !wordStart(text, at)) {
-      for (let i = lower.indexOf(c, at + 1); i >= 0; i = lower.indexOf(c, i + 1)) {
-        if (wordStart(text, i)) {
-          at = i;
-          break;
-        }
+/** What starting a run inside a word costs, so the best match has as few of those as it can. */
+const SCATTER_COST = 100;
+
+/**
+ * The positions matching `query` in order that score best: fewest runs
+ * starting inside words first, then the most word starts and adjacent
+ * characters. Null if the characters aren't all there in order.
+ */
+function pick(text: string, lower: string, query: string): number[] | null {
+  const n = lower.length;
+  const starts = Array.from({ length: n }, (_, j) => wordStart(text, j));
+  const bonus = (j: number) => 1 + (starts[j] ? 8 : 0);
+  // value[j] is the best total with the current query character at j.
+  let value = new Float64Array(n).fill(-Infinity);
+  const from: Int32Array[] = [];
+  for (let j = 0; j < n; j++) {
+    if (lower[j] === query[0]) value[j] = bonus(j) - (starts[j] ? 0 : SCATTER_COST);
+  }
+  from.push(new Int32Array(n).fill(-1));
+  for (let i = 1; i < query.length; i++) {
+    const next = new Float64Array(n).fill(-Infinity);
+    const back = new Int32Array(n).fill(-1);
+    // The best value, and where, among positions at least two before j.
+    let bestBefore = -Infinity;
+    let bestAt = -1;
+    for (let j = 1; j < n; j++) {
+      if (j >= 2 && value[j - 2] > bestBefore) {
+        bestBefore = value[j - 2];
+        bestAt = j - 2;
+      }
+      if (lower[j] !== query[i]) continue;
+      const adjacent = value[j - 1] + 5;
+      const apart = bestBefore - (starts[j] ? 0 : SCATTER_COST);
+      if (adjacent === -Infinity && apart === -Infinity) continue;
+      if (adjacent >= apart) {
+        next[j] = adjacent + bonus(j);
+        back[j] = j - 1;
+      } else {
+        next[j] = apart + bonus(j);
+        back[j] = bestAt;
       }
     }
-    positions.push(at);
-    from = at + 1;
+    value = next;
+    from.push(back);
+  }
+  let end = -1;
+  for (let j = 0; j < n; j++) if (value[j] > -Infinity && (end < 0 || value[j] > value[end])) end = j;
+  if (end < 0) return null;
+  const positions = new Array<number>(query.length);
+  for (let i = query.length - 1, j = end; i >= 0; i--) {
+    positions[i] = j;
+    j = from[i][j];
   }
   return positions;
 }
@@ -69,13 +104,8 @@ export function fuzzyMatch(text: string, query: string): FuzzyMatch | null {
     const positions = phrase.split("").flatMap((c, i) => (c === " " ? [] : [at + i]));
     return score(text, positions, true);
   }
-  let best: FuzzyMatch | null = null;
-  for (const preferStarts of [true, false]) {
-    const positions = pick(text, lower, q, preferStarts);
-    const m = positions && score(text, positions, false);
-    if (m && (!best || m.score > best.score)) best = m;
-  }
-  return best;
+  const positions = pick(text, lower, q);
+  return positions && score(text, positions, false);
 }
 
 /**

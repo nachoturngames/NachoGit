@@ -15,6 +15,10 @@ describe("fuzzyMatch", () => {
     expect(fuzzyMatch("CommitGraph", "cg")?.positions).toEqual([0, 6]);
   });
 
+  it("finds the word starts past an earlier, scattered way to match", () => {
+    expect(fuzzyMatch("aab-AbleCat.ts", "abc")?.positions).toEqual([4, 5, 8]);
+  });
+
   it("needs the characters in order", () => {
     expect(fuzzyMatch("Push", "hsup")).toBeNull();
   });

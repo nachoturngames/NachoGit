@@ -7,6 +7,8 @@ import type {
   CheckoutTarget,
   CloneProgress,
   CommitDetails,
+  ConflictFile,
+  ConflictSide,
   DiffSource,
   FileDiff,
   FileHistory,
@@ -227,6 +229,24 @@ export function rebaseBranch(path: string, branch: string, onto: string): Promis
  */
 export function resolveOperation(path: string, kind: OperationKind, step: OperationStep): Promise<Integration> {
   return invoke("resolve_operation", { path, kind, step });
+}
+
+/** Reads a conflicted file for the conflict editor. */
+export function conflictFile(path: string, file: string): Promise<ConflictFile> {
+  return invoke("conflict_file", { path, file });
+}
+
+/**
+ * Saves a conflicted file's resolved text (lines joined with "\n") and stages
+ * it. Fails if the file changed since it was read with `fingerprint`.
+ */
+export function resolveConflict(path: string, file: string, text: string, fingerprint: string): Promise<void> {
+  return invoke("resolve_conflict", { path, file, text, fingerprint });
+}
+
+/** Resolves a conflicted file by taking one side's whole version, and stages it. */
+export function takeConflictSide(path: string, file: string, side: ConflictSide, fingerprint: string): Promise<void> {
+  return invoke("take_conflict_side", { path, file, side, fingerprint });
 }
 
 /**

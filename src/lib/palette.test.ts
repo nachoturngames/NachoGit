@@ -83,6 +83,18 @@ describe("buildCommands", () => {
     expect(ctx.checkout).toHaveBeenCalledWith(repo.refs[3]);
   });
 
+  it("names a remote branch as its remote's fetch mapping does", () => {
+    const nested = {
+      name: "refs/remotes/team/up/topic/sub",
+      short: "team/up/topic/sub",
+      kind: "remote" as const,
+      target: "c1",
+      branch: "topic/sub",
+    };
+    const ctx = context({ repo: { ...repo, refs: [...repo.refs, nested] } });
+    expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
+  });
+
   it("offers only opening and cloning without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
     expect(buildCommands(ctx).map((c) => c.label)).toEqual(["Open other", "Open a repository…", "Clone a repository…"]);
@@ -121,6 +133,17 @@ describe("searchPalette", () => {
     expect(items[0].label).toBe("Add pull modes");
     items[0].run();
     expect(s.onCommit).toHaveBeenCalledWith("bb22".padEnd(40, "0"));
+  });
+
+  it("finds a commit by its id past any number of message matches", () => {
+    const many = Array.from({ length: 30 }, (_, i) => commit(`f${i}`.padEnd(4, "0"), "Remove dead code"));
+    const items = searchPalette(sources({ commits: [...many, commit("dead", "Tidy up")] }), "dead");
+    expect(items[0].label).toBe("Tidy up");
+    expect(items.filter((i) => i.kind === "commit")).toHaveLength(21);
+  });
+
+  it("matches commit messages fuzzily", () => {
+    expect(searchPalette(sources(), "fpb").map((i) => i.label)).toContain("Fix the push button");
   });
 
   it("opens a file's history", () => {
