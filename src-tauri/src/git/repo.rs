@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::cli;
 use super::graph::{self, GraphData};
+use super::worktree::{self, WorktreeInfo};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,8 @@ pub struct RepoSnapshot {
     pub head_id: Option<String>,
     pub refs: Vec<RefInfo>,
     pub stashes: Vec<StashInfo>,
+    /// Every worktree of the repository, the main one first.
+    pub worktrees: Vec<WorktreeInfo>,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -190,6 +193,11 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         head_id: head_id.map(|id| id.to_string()),
         refs,
         stashes: read_stashes(&root),
+        // Like stashes, a failure here shouldn't stop the repository from opening.
+        worktrees: worktree::list(&root).unwrap_or_else(|e| {
+            log::warn!("couldn't list worktrees: {e:#}");
+            Vec::new()
+        }),
         commits,
         graph: graph_data,
     })

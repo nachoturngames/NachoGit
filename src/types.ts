@@ -17,6 +17,39 @@ export interface StashInfo {
   message: string;
 }
 
+/** Mirrors `WorktreeInfo` in src-tauri/src/git/worktree.rs. */
+export interface WorktreeInfo {
+  /** Absolute path of the worktree's folder, as git records it. */
+  path: string;
+  /** The commit checked out there; null in a bare repository or before the first commit. */
+  head: string | null;
+  /** The branch checked out there; null when detached. */
+  branch: string | null;
+  /** The repository's original checkout, which can't be removed. */
+  main: boolean;
+  /** A bare repository's entry, which has no files checked out. */
+  bare: boolean;
+  /** Whether this is the worktree open in this tab. */
+  current: boolean;
+  /** The reason it was locked with, which may be empty; null when unlocked. */
+  locked: string | null;
+  /** Why git would prune it, usually that its folder is gone; null when it's fine. */
+  prunable: string | null;
+}
+
+/** What the New worktree dialog asks git to make. */
+export interface NewWorktree {
+  /** The folder to make the worktree's folder in, and that folder's name. */
+  parent: string;
+  name: string;
+  branch: string;
+  /** Make `branch` as a new branch at `start` (HEAD when null), rather than check out an existing one. */
+  create: boolean;
+  start: string | null;
+  /** Open the new worktree in a tab of its own. */
+  open: boolean;
+}
+
 export interface CommitRow {
   id: string;
   summary: string;
@@ -42,6 +75,8 @@ export interface RepoSnapshot {
   headId: string | null;
   refs: RefInfo[];
   stashes: StashInfo[];
+  /** Every worktree of the repository, the main one first. */
+  worktrees: WorktreeInfo[];
   commits: CommitRow[];
   graph: GraphData;
 }

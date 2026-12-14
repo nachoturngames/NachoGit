@@ -15,6 +15,7 @@ const snapshot: RepoSnapshot = {
   headId: "c2",
   refs,
   stashes: [],
+  worktrees: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };

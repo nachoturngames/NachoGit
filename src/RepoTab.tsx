@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  addWorktree,
   checkout,
   cloneRepo,
   commitDetails,
@@ -12,12 +13,14 @@ import {
   openLogFolder,
   openRepo,
   pickRepoFolder,
+  pruneWorktrees,
   pull,
   push,
   rebaseBranch,
   rebaseInteractive,
   rebasePlan,
   redoStep,
+  removeWorktree,
   renameBranch,
   repoRoot,
   resolveOperation,
@@ -27,6 +30,8 @@ import {
   stashPush,
   UNDO_LOCAL_CHANGES,
   undoStep,
+  unlockWorktree,
+  lockWorktree,
   workingStatus,
 } from "./api";
 import { CloneDialog } from "./components/CloneDialog";
@@ -46,6 +51,7 @@ import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
 import { TabActive } from "./components/TabActive";
 import { Toolbar } from "./components/Toolbar";
+import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
@@ -56,6 +62,7 @@ import { IS_MAC } from "./lib/platform";
 import { findCommits, stepMatch } from "./lib/search";
 import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
+import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import type {
   CheckoutTarget,
@@ -66,6 +73,7 @@ import type {
   DiffTarget,
   FileView,
   Integration,
+  NewWorktree,
   OperationStep,
   PullMode,
   RebasePlan,
@@ -76,6 +84,7 @@ import type {
   TodoItem,
   UndoStep,
   WorkingStatus,
+  WorktreeInfo,
 } from "./types";
 
 /** An error to show in the banner, with an optional follow-up such as "Force push…". */
@@ -171,6 +180,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
+  const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const planRequest = useRef(0);
@@ -1004,6 +1014,143 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Worktrees ----------
+
+  function openWorktreeDialog(initial: WorktreeDialogInitial = {}) {
+    if (!repo || repo.commits.length === 0) return;
+    setMenu(null);
+    setWorktreeDialog(initial);
+  }
+
+  /** Makes the worktree the dialog asked for. Resolves with an error to show in the dialog. */
+  function createWorktree(job: NewWorktree): Promise<string | void> {
+    const path = repo?.path;
+    if (!path) return Promise.resolve();
+    return withLock("Adding worktree…", async () => {
+      let dest: string;
+      try {
+        dest = await addWorktree(path, job);
+      } catch (e) {
+        return String(e);
+      }
+      await load(path, true, true);
+      if (job.open) void openPath(dest);
+    });
+  }
+
+  function openWorktree(worktree: WorktreeInfo) {
+    if (cantOpen(worktree) === null) void openPath(worktree.path);
+  }
+
+  function worktreeMenu(e: React.MouseEvent, worktree: WorktreeInfo) {
+    e.preventDefault();
+    const idle = busy === null;
+    const name = folderName(worktree.path);
+    const items: MenuItem[] = [
+      {
+        label: "Open in a new tab",
+        disabled: cantOpen(worktree) !== null,
+        title: cantOpen(worktree) ?? undefined,
+        onSelect: () => openWorktree(worktree),
+      },
+    ];
+    if (!worktree.main) {
+      items.push(
+        "separator",
+        worktree.locked !== null
+          ? {
+              label: "Unlock",
+              disabled: !idle,
+              onSelect: () => void runGit(`Unlocking ${name}…`, (path) => unlockWorktree(path, worktree.path)),
+            }
+          : { label: "Lock…", disabled: !idle, onSelect: () => lockWorktreeDialog(worktree) },
+        {
+          label: "Remove…",
+          danger: true,
+          disabled: !idle || cantRemove(worktree) !== null,
+          title: cantRemove(worktree) ?? undefined,
+          onSelect: () => removeWorktreeDialog(worktree),
+        },
+      );
+    }
+    if (repo?.worktrees.some((w) => w.prunable !== null && w.locked === null)) {
+      items.push("separator", {
+        label: "Clean up missing worktrees",
+        disabled: !idle,
+        title: "Forgets worktrees whose folders are gone. Locked ones are kept.",
+        onSelect: () => void runGit("Cleaning up worktrees…", pruneWorktrees),
+      });
+    }
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
+  function lockWorktreeDialog(worktree: WorktreeInfo) {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: `Lock ${folderName(worktree.path)}`,
+      message:
+        "A locked worktree isn't cleaned up when its folder goes missing, as on a drive that isn't always connected.",
+      input: { value: "", placeholder: "Reason (optional)", optional: true },
+      confirmLabel: "Lock",
+      onConfirm: (reason) =>
+        withLock("Locking worktree…", async () => {
+          try {
+            await lockWorktree(path, worktree.path, reason);
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        }),
+    });
+  }
+
+  function removeWorktreeDialog(worktree: WorktreeInfo) {
+    if (!repo) return;
+    const path = repo.path;
+    const name = folderName(worktree.path);
+    const remove = (force: boolean) =>
+      withLock("Removing worktree…", async () => {
+        try {
+          await removeWorktree(path, worktree.path, force);
+        } catch (e) {
+          if (force) return String(e);
+          // Usually uncommitted changes. Show git's reason and offer to force it.
+          openDialog({
+            title: `${name} wasn't removed`,
+            message: (
+              <>
+                <pre className="git-output">{String(e)}</pre>
+                Removing it anyway deletes its uncommitted changes and untracked files.
+              </>
+            ),
+            confirmLabel: "Remove anyway",
+            danger: true,
+            onConfirm: () => remove(true),
+          });
+          return;
+        }
+        await load(path, true, true);
+      });
+    openDialog({
+      title: `Remove worktree ${name}?`,
+      message: (
+        <>
+          Deletes the folder <code>{worktree.path}</code>.
+          {worktree.branch ? (
+            <>
+              {" "}
+              The branch <code>{worktree.branch}</code> stays.
+            </>
+          ) : null}
+        </>
+      ),
+      confirmLabel: "Remove",
+      danger: true,
+      onConfirm: () => remove(false),
+    });
+  }
+
   // ---------- File history and blame ----------
 
   function showFileView(view: FileView) {
@@ -1061,6 +1208,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     e.preventDefault();
     const headBranch = status?.headBranch ?? repo?.headBranch;
     const isHead = ref.kind === "local" && ref.short === headBranch;
+    // Checked out in another worktree, so git won't check it out here too.
+    const elsewhere =
+      ref.kind === "local" && !isHead ? worktreeWithBranch(repo?.worktrees ?? [], ref.short) : undefined;
     const items: MenuItem[] = [
       {
         label:
@@ -1069,9 +1219,32 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             : ref.kind === "tag"
               ? "Check out (detached HEAD)"
               : "Check out",
-        disabled: isHead,
+        disabled: isHead || elsewhere !== undefined,
+        title: elsewhere ? `Checked out in ${elsewhere.path}` : undefined,
         onSelect: () => checkoutRef(ref),
       },
+      elsewhere
+        ? {
+            label: `Open worktree ${folderName(elsewhere.path)}`,
+            disabled: cantOpen(elsewhere) !== null,
+            title: cantOpen(elsewhere) ?? elsewhere.path,
+            onSelect: () => openWorktree(elsewhere),
+          }
+        : {
+            label: ref.kind === "tag" ? "New worktree here…" : "Check out in a new worktree…",
+            disabled: isHead,
+            title: isHead ? "It's checked out here" : undefined,
+            onSelect: () =>
+              openWorktreeDialog(
+                ref.kind === "local"
+                  ? { branch: ref.short }
+                  : {
+                      // A new branch named after a remote branch tracks it; a tag only gives the start.
+                      branch: ref.kind === "remote" ? remoteBranchName(ref) : undefined,
+                      start: { rev: ref.name, label: ref.short },
+                    },
+              ),
+          },
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
     const integrate = branchActions(ref, headBranch ?? null);
@@ -1151,6 +1324,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const refs = here.filter((r) => r.kind === "local" || !localNames.has(remoteBranchName(r)));
     const items: MenuItem[] = [
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
+      {
+        label: "New worktree here…",
+        onSelect: () => openWorktreeDialog({ start: { rev: c.id, label: shortId(c.id) } }),
+      },
       ...refs
         .filter((r) => !(r.kind === "local" && r.short === headBranch))
         .map((r) => ({ label: `Check out ${r.short}`, onSelect: () => checkoutRef(r) })),
@@ -1223,6 +1400,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         },
         push: doPush,
         newBranch: () => newBranch(),
+        newWorktree: () => openWorktreeDialog(),
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),
@@ -1341,6 +1519,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onRefDragStart={startDrag}
               onNewBranch={() => newBranch()}
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
+              onOpenWorktree={openWorktree}
+              onWorktreeMenu={worktreeMenu}
+              onNewWorktree={repo.commits.length > 0 ? () => openWorktreeDialog() : undefined}
             />
             <main className="graph">
               {diffTarget?.kind === "working" && status?.conflicted.some((e) => e.path === diffTarget.file) ? (
@@ -1502,6 +1683,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             plan={rebasing.plan}
             onStart={startRebase}
             onClose={() => setRebasing(null)}
+          />
+        )}
+        {worktreeDialog && repo && (
+          <WorktreeDialog
+            repo={repo}
+            initial={worktreeDialog}
+            onCreate={createWorktree}
+            onClose={() => setWorktreeDialog(null)}
           />
         )}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}

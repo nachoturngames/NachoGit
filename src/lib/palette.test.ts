@@ -15,6 +15,7 @@ const repo: RepoSnapshot = {
     { name: "refs/tags/v1", short: "v1", kind: "tag", target: "c1" },
   ],
   stashes: [],
+  worktrees: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -43,6 +44,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     pull: vi.fn(),
     push: vi.fn(),
     newBranch: vi.fn(),
+    newWorktree: vi.fn(),
     stash: vi.fn(),
     applyStash: vi.fn(),
     undo: vi.fn(),
@@ -115,6 +117,31 @@ describe("buildCommands", () => {
     expect(themes.map((t) => t.detail ?? null)).toEqual([null, null, "Current"]);
     themes[1].run();
     expect(ctx.setTheme).toHaveBeenCalledWith("daylight");
+  });
+});
+
+describe("worktree commands", () => {
+  const wt = { head: "c1", main: false, bare: false, current: false, locked: null, prunable: null };
+  const worktrees = [
+    { ...wt, path: "/repo", branch: "main", main: true, current: true },
+    { ...wt, path: "/repo-x", branch: "feat/x" },
+    { ...wt, path: "/repo-gone", branch: null, prunable: "gone" },
+  ];
+
+  it("makes a worktree once there's a commit to start from", () => {
+    const ctx = context();
+    expect(find(ctx, "worktree")?.disabled).toBe("Make a first commit first");
+    const withCommit = context({ repo: { ...repo, commits: [{ id: "c1" } as CommitRow] } });
+    find(withCommit, "worktree")?.run();
+    expect(withCommit.newWorktree).toHaveBeenCalled();
+  });
+
+  it("opens the other worktrees that are there", () => {
+    const ctx = context({ repo: { ...repo, worktrees } });
+    const open = buildCommands(ctx).filter((c) => c.key.startsWith("worktree:"));
+    expect(open.map((c) => [c.label, c.detail])).toEqual([["Open worktree repo-x", "feat/x"]]);
+    open[0].run();
+    expect(ctx.openPath).toHaveBeenCalledWith("/repo-x");
   });
 });
 

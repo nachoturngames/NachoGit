@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { RefInfo, RepoSnapshot } from "../types";
+import type { RefInfo, RepoSnapshot, WorktreeInfo } from "../types";
 import { Sidebar } from "./Sidebar";
 
 const stash = { name: "stash@{0}", id: "s1", message: "On main: half-done notes" };
@@ -12,6 +12,7 @@ const repo: RepoSnapshot = {
   headId: "abc",
   refs: [],
   stashes: [stash],
+  worktrees: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
@@ -121,5 +122,85 @@ describe("Sidebar branch folders", () => {
   it("disables the stash button when there's nothing to stash", () => {
     renderBranches({ onNewBranch: vi.fn() });
     expect(screen.getByRole("button", { name: "No changes to stash" })).toBeDisabled();
+  });
+});
+
+const worktree = (over: Partial<WorktreeInfo>): WorktreeInfo => ({
+  path: "/code/repo",
+  head: "abc",
+  branch: "main",
+  main: true,
+  bare: false,
+  current: true,
+  locked: null,
+  prunable: null,
+  ...over,
+});
+
+describe("Sidebar worktrees", () => {
+  const worktrees = [
+    worktree({}),
+    worktree({ path: "/code/repo-topic", head: "def", branch: "topic", main: false, current: false }),
+    worktree({ path: "/code/repo-gone", branch: "gone", main: false, current: false, prunable: "folder missing" }),
+  ];
+
+  function renderWorktrees(props: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
+    const handlers = { onJump: vi.fn(), onOpenWorktree: vi.fn(), onWorktreeMenu: vi.fn(), onCheckout: vi.fn() };
+    render(
+      <Sidebar
+        repo={{ ...repo, refs: [ref("local", "main"), ref("local", "topic", "def")], worktrees }}
+        headBranch="main"
+        ahead={0}
+        onRefMenu={vi.fn()}
+        onStashMenu={vi.fn()}
+        {...handlers}
+        {...props}
+      />,
+    );
+    return handlers;
+  }
+
+  it("lists every worktree with what it has checked out", () => {
+    renderWorktrees();
+    expect(screen.getByRole("button", { name: /Worktrees/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /^repo-topic/ })).toHaveTextContent("topic");
+    expect(screen.getByRole("button", { name: /^repo-gone/ })).toHaveTextContent("missing");
+    // The one open here is marked.
+    expect(screen.getByRole("button", { name: /^repomain$/ })).toHaveClass("active");
+  });
+
+  it("jumps on click, opens on double-click and shows its menu on right-click", async () => {
+    const user = userEvent.setup();
+    const h = renderWorktrees();
+    const topic = screen.getByRole("button", { name: /^repo-topic/ });
+    await user.dblClick(topic);
+    expect(h.onJump).toHaveBeenCalledWith("def");
+    expect(h.onOpenWorktree).toHaveBeenCalledWith(worktrees[1]);
+    await user.pointer({ keys: "[MouseRight]", target: topic });
+    expect(h.onWorktreeMenu).toHaveBeenCalledWith(expect.anything(), worktrees[1]);
+    // A missing one, or the one open here, doesn't open.
+    h.onOpenWorktree.mockClear();
+    await user.dblClick(screen.getByRole("button", { name: /^repo-gone/ }));
+    await user.dblClick(screen.getByRole("button", { name: /^repomain$/ }));
+    expect(h.onOpenWorktree).not.toHaveBeenCalled();
+  });
+
+  it("opens a branch's worktree on double-click rather than checking it out", async () => {
+    const user = userEvent.setup();
+    const h = renderWorktrees();
+    const branch = screen.getByRole("button", { name: /^topicrepo-topic/ });
+    expect(branch).toHaveAttribute("title", expect.stringContaining("checked out in /code/repo-topic"));
+    await user.dblClick(branch);
+    expect(h.onOpenWorktree).toHaveBeenCalledWith(worktrees[1]);
+    expect(h.onCheckout).not.toHaveBeenCalled();
+  });
+
+  it("starts closed with only the main worktree, and offers New worktree", async () => {
+    const user = userEvent.setup();
+    const onNewWorktree = vi.fn();
+    renderWorktrees({ repo: { ...repo, worktrees: [worktrees[0]] }, onNewWorktree });
+    expect(screen.getByRole("button", { name: /Worktrees/ })).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("button", { name: "New worktree…" }));
+    expect(onNewWorktree).toHaveBeenCalledOnce();
   });
 });

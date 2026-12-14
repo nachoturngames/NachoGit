@@ -12,6 +12,7 @@ const repo: RepoSnapshot = {
   headId: "abc",
   refs: [],
   stashes: [],
+  worktrees: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 };
