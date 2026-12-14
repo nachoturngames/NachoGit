@@ -43,6 +43,7 @@ const clean: WorkingStatus = {
 const openRepo = vi.fn(() => Promise.resolve(snapshot));
 const addWorktree = vi.fn<(...args: unknown[]) => Promise<string>>(() => Promise.resolve("/code/repo-new"));
 const removeWorktree = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const listWorktrees = vi.fn(() => Promise.resolve(snapshot.worktrees));
 vi.mock("./api", () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo,
@@ -50,6 +51,7 @@ vi.mock("./api", () => ({
   workingStatus: () => Promise.resolve(clean),
   addWorktree,
   removeWorktree,
+  listWorktrees,
   pickWorktreeFolder: () => Promise.resolve(null),
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),
@@ -118,6 +120,22 @@ describe("worktrees", () => {
     await user.click(await screen.findByRole("button", { name: "Remove anyway" }));
     await waitFor(() => expect(removeWorktree).toHaveBeenCalledWith("/code/repo", "/code/repo-topic", true));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("catches up when another tab switched a worktree's branch", async () => {
+    const user = userEvent.setup();
+    const route = vi.fn((_target: TabTarget, empty: boolean) => empty);
+    const tab = (active: boolean) => (
+      <RepoTab initial={{ kind: "open", path: "/code/repo" }} active={active} route={route} onInfo={() => {}} />
+    );
+    const { rerender } = render(tab(true));
+    await screen.findByRole("button", { name: /^topicrepo-topic/ });
+    rerender(tab(false));
+    listWorktrees.mockResolvedValueOnce([worktree({}), { ...topic, branch: "other" }]);
+    rerender(tab(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^topicrepo-topic/ })).toBeNull());
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("button", { name: /^topic$/ }) });
+    expect(screen.getByRole("menuitem", { name: "Check out" })).toBeEnabled();
   });
 
   it("can't remove the worktree open here", async () => {

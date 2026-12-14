@@ -24,6 +24,7 @@ import type {
   TrackedFiles,
   UndoStep,
   WorkingStatus,
+  WorktreeInfo,
 } from "./types";
 
 export function openRepo(path: string): Promise<RepoSnapshot> {
@@ -127,6 +128,11 @@ export function lockWorktree(path: string, worktree: string, reason: string): Pr
 
 export function unlockWorktree(path: string, worktree: string): Promise<void> {
   return invoke("unlock_worktree", { path, worktree });
+}
+
+/** Re-reads the worktree list, which another tab may have changed. */
+export function listWorktrees(path: string): Promise<WorktreeInfo[]> {
+  return invoke("list_worktrees", { path });
 }
 
 /** Forgets worktrees whose folders are gone. */

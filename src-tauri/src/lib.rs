@@ -319,6 +319,13 @@ async fn unlock_worktree(path: PathBuf, worktree: String) -> Result<(), String> 
     blocking(move || git::worktree::unlock(&path, &worktree)).await
 }
 
+/// Every worktree of the repository at `path`, re-read on its own so a tab
+/// can catch up with what another tab changed.
+#[tauri::command]
+async fn list_worktrees(path: PathBuf) -> Result<Vec<git::worktree::WorktreeInfo>, String> {
+    blocking(move || git::worktree::list(&path)).await
+}
+
 /// Forgets worktrees whose folders are gone.
 #[tauri::command]
 async fn prune_worktrees(path: PathBuf) -> Result<(), String> {
@@ -585,6 +592,7 @@ pub fn run() {
             lock_worktree,
             unlock_worktree,
             prune_worktrees,
+            list_worktrees,
             undo,
             redo,
             fetch,

@@ -121,12 +121,12 @@ pub fn add(
         }
         let start = start.unwrap_or("HEAD");
         verify_commit(dir, start)?;
-        cli::write(
+        run_add(
             dir,
+            &dest,
             &[
                 "worktree", "add", "-q", "-b", branch, "--", &dest_arg, start,
             ],
-            None,
         )?;
     } else {
         if start.is_some() {
@@ -135,13 +135,33 @@ pub fn add(
         if branch.starts_with('-') || !branch::local_exists(dir, branch)? {
             bail!("there's no local branch named '{branch}'");
         }
-        cli::write(
+        run_add(
             dir,
+            &dest,
             &["worktree", "add", "-q", "--", &dest_arg, branch],
-            None,
         )?;
     }
     Ok(dest)
+}
+
+/// Runs `git worktree add`. A post-checkout hook runs last, and git keeps the
+/// worktree when it fails; the error then says the worktree is there, so the
+/// user doesn't take it for nothing having happened.
+fn run_add(dir: &Path, dest: &Path, args: &[&str]) -> Result<()> {
+    let Err(e) = cli::write(dir, args, None) else {
+        return Ok(());
+    };
+    let dest = canonical(dest);
+    let made = list(dir)
+        .map(|all| all.iter().any(|w| canonical(Path::new(&w.path)) == dest))
+        .unwrap_or(false);
+    if made {
+        bail!(
+            "the worktree was made at {}, but something after it failed: {e:#}",
+            dest.display()
+        );
+    }
+    Err(e)
 }
 
 /// Fails unless `rev` names a commit.
@@ -382,6 +402,32 @@ worktree /w 2\0HEAD 0000000000000000000000000000000000000000\0branch refs/heads/
         assert_eq!(
             git(&tracking, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
             "origin/feature"
+        );
+        cleanup(&dir, &parent);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn add_says_when_the_worktree_was_made_but_a_hook_failed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_repo("worktree-hook");
+        commit(&dir, "a.txt", "1\n", "first", 1_000);
+        let hook = dir.join(".git/hooks/post-checkout");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\necho hook says no >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let parent = parent_for(&dir);
+
+        let err = add(&dir, &parent, "hooked", "hooked", true, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("the worktree was made at"), "{err}");
+        assert!(err.contains("hook says no"), "{err}");
+        assert!(
+            list(&dir)
+                .unwrap()
+                .iter()
+                .any(|w| w.path.ends_with("hooked"))
         );
         cleanup(&dir, &parent);
     }

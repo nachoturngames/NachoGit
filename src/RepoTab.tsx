@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   addWorktree,
+  listWorktrees,
   checkout,
   cloneRepo,
   commitDetails,
@@ -327,12 +328,34 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     }
   }, [load, setError]);
 
+  // Another tab (or a terminal) may have added, removed or switched a
+  // worktree meanwhile, which doesn't move this one's HEAD.
+  const refreshWorktrees = useCallback(async () => {
+    const path = repoRef.current?.path;
+    if (!path) return;
+    let worktrees: WorktreeInfo[];
+    try {
+      worktrees = await listWorktrees(path);
+    } catch (e) {
+      logError(`Couldn't re-read the worktrees: ${e}`);
+      return;
+    }
+    setRepo((r) =>
+      r?.path === path && JSON.stringify(r.worktrees) !== JSON.stringify(worktrees) ? { ...r, worktrees } : r,
+    );
+  }, []);
+
+  /** Catches up with changes made outside this tab. */
+  const catchUp = useCallback(() => {
+    void refreshStatus();
+    void refreshWorktrees();
+  }, [refreshStatus, refreshWorktrees]);
+
   useEffect(() => {
     if (!active) return;
-    const onFocus = () => void refreshStatus();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refreshStatus, active]);
+    window.addEventListener("focus", catchUp);
+    return () => window.removeEventListener("focus", catchUp);
+  }, [catchUp, active]);
 
   // Back on this tab, catch up with what changed meanwhile; leaving it closes
   // its menu, which would otherwise answer keys from the tab on screen.
@@ -340,11 +363,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   useEffect(() => {
     if (active && !wasActive.current) {
       setRecent(recentRepos());
-      void refreshStatus();
+      catchUp();
     }
     if (!active) setMenu(null);
     wasActive.current = active;
-  }, [active, refreshStatus]);
+  }, [active, catchUp]);
 
   // Tell the tab bar what this tab shows. Through a ref, so a new callback
   // from the host on each render doesn't report again.
@@ -1031,6 +1054,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       try {
         dest = await addWorktree(path, job);
       } catch (e) {
+        // A failing hook can leave the worktree made; show it if so.
+        await load(path, true, true);
         return String(e);
       }
       await load(path, true, true);
