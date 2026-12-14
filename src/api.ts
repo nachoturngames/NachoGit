@@ -13,6 +13,7 @@ import type {
   FileDiff,
   FileHistory,
   HunkPick,
+  NewWorktree,
   Integration,
   OperationKind,
   OperationStep,
@@ -23,6 +24,7 @@ import type {
   TrackedFiles,
   UndoStep,
   WorkingStatus,
+  WorktreeInfo,
 } from "./types";
 
 export function openRepo(path: string): Promise<RepoSnapshot> {
@@ -55,6 +57,17 @@ export async function pickCloneFolder(start: string | null): Promise<string | nu
     directory: true,
     multiple: false,
     title: "Choose where to clone",
+    defaultPath: start ?? undefined,
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Shows a folder picker for where to put a new worktree. Resolves to null if the user cancels. */
+export async function pickWorktreeFolder(start: string | null): Promise<string | null> {
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    title: "Choose where to put the worktree",
     defaultPath: start ?? undefined,
   });
   return typeof picked === "string" ? picked : null;
@@ -96,6 +109,35 @@ export function cloneRepo(
   const cancel = () =>
     void ready.then(() => invoke("cancel_clone", { id })).catch((e) => logError(`Couldn't cancel a clone: ${e}`));
   return { done, cancel };
+}
+
+/** Adds a worktree as `job` says and resolves to its folder's path. */
+export function addWorktree(path: string, job: Omit<NewWorktree, "open">): Promise<string> {
+  const { parent, name, branch, create, start } = job;
+  return invoke("add_worktree", { path, parent, name, branch, create, start });
+}
+
+/** Removes the linked worktree at `worktree`; `force` also throws away its uncommitted changes. */
+export function removeWorktree(path: string, worktree: string, force: boolean): Promise<void> {
+  return invoke("remove_worktree", { path, worktree, force });
+}
+
+export function lockWorktree(path: string, worktree: string, reason: string): Promise<void> {
+  return invoke("lock_worktree", { path, worktree, reason });
+}
+
+export function unlockWorktree(path: string, worktree: string): Promise<void> {
+  return invoke("unlock_worktree", { path, worktree });
+}
+
+/** Re-reads the worktree list, which another tab may have changed. */
+export function listWorktrees(path: string): Promise<WorktreeInfo[]> {
+  return invoke("list_worktrees", { path });
+}
+
+/** Forgets worktrees whose folders are gone. */
+export function pruneWorktrees(path: string): Promise<void> {
+  return invoke("prune_worktrees", { path });
 }
 
 export function workingStatus(path: string): Promise<WorkingStatus> {

@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::cli;
 use super::graph::{self, GraphData};
+use super::worktree::{self, WorktreeInfo};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +25,8 @@ pub struct RepoSnapshot {
     pub head_id: Option<String>,
     pub refs: Vec<RefInfo>,
     pub stashes: Vec<StashInfo>,
+    /// Every worktree of the repository, the main one first.
+    pub worktrees: Vec<WorktreeInfo>,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -153,11 +156,25 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
 
     let refs = read_refs(&repo)?;
 
+    // Like stashes, a failure here shouldn't stop the repository from opening.
+    let worktrees = worktree::list(&root).unwrap_or_else(|e| {
+        log::warn!("couldn't list worktrees: {e:#}");
+        Vec::new()
+    });
+
     let mut tips: Vec<ObjectId> = refs
         .iter()
         .filter_map(|r| ObjectId::from_hex(r.target.as_bytes()).ok())
         .collect();
     tips.extend(head_id);
+    // Another worktree may be on a detached commit no ref reaches; without it
+    // its row in the sidebar would lead nowhere.
+    tips.extend(
+        worktrees
+            .iter()
+            .filter_map(|w| w.head.as_deref())
+            .filter_map(|id| ObjectId::from_hex(id.as_bytes()).ok()),
+    );
 
     let history = read_history(&repo, tips)?;
     let layout = graph::layout(&history.parents);
@@ -190,6 +207,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         head_id: head_id.map(|id| id.to_string()),
         refs,
         stashes: read_stashes(&root),
+        worktrees,
         commits,
         graph: graph_data,
     })
@@ -512,6 +530,25 @@ mod tests {
     use super::*;
     use crate::git::test_support::{commit, git, git_at, temp_repo};
     use std::fs;
+
+    #[test]
+    fn history_includes_a_detached_worktree_commit() {
+        let dir = temp_repo("load-worktree-head");
+        commit(&dir, "a.txt", "1", "base", 1_000);
+        let other = dir.with_file_name("load-worktree-head-other");
+        let _ = fs::remove_dir_all(&other);
+        git(
+            &dir,
+            &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+        );
+        commit(&other, "b.txt", "1", "only in the other worktree", 2_000);
+
+        let snap = load(&dir).unwrap();
+        let summaries: Vec<&str> = snap.commits.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(summaries, ["only in the other worktree", "base"]);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
+    }
 
     #[test]
     fn loads_branches_merge_and_tags() {

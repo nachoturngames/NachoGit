@@ -284,6 +284,54 @@ async fn take_conflict_side(
     blocking(move || git::conflict::take_side(&path, &file, side, &fingerprint)).await
 }
 
+/// Adds a worktree in folder `name` inside `parent`, checking out the local
+/// branch `branch`, or with `create` a new one starting at `start`, and
+/// returns its path.
+#[tauri::command]
+async fn add_worktree(
+    path: PathBuf,
+    parent: PathBuf,
+    name: String,
+    branch: String,
+    create: bool,
+    start: Option<String>,
+) -> Result<String, String> {
+    blocking(move || {
+        git::worktree::add(&path, &parent, &name, &branch, create, start.as_deref())
+            .map(|dest| dest.display().to_string())
+    })
+    .await
+}
+
+/// Removes the linked worktree at `worktree`; `force` also throws away its changes.
+#[tauri::command]
+async fn remove_worktree(path: PathBuf, worktree: String, force: bool) -> Result<(), String> {
+    blocking(move || git::worktree::remove(&path, &worktree, force)).await
+}
+
+#[tauri::command]
+async fn lock_worktree(path: PathBuf, worktree: String, reason: String) -> Result<(), String> {
+    blocking(move || git::worktree::lock(&path, &worktree, &reason)).await
+}
+
+#[tauri::command]
+async fn unlock_worktree(path: PathBuf, worktree: String) -> Result<(), String> {
+    blocking(move || git::worktree::unlock(&path, &worktree)).await
+}
+
+/// Every worktree of the repository at `path`, re-read on its own so a tab
+/// can catch up with what another tab changed.
+#[tauri::command]
+async fn list_worktrees(path: PathBuf) -> Result<Vec<git::worktree::WorktreeInfo>, String> {
+    blocking(move || git::worktree::list(&path)).await
+}
+
+/// Forgets worktrees whose folders are gone.
+#[tauri::command]
+async fn prune_worktrees(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::worktree::prune(&path)).await
+}
+
 #[tauri::command]
 async fn fetch(path: PathBuf) -> Result<(), String> {
     blocking(move || git::remote::fetch(&path)).await
@@ -539,6 +587,12 @@ pub fn run() {
             conflict_file,
             resolve_conflict,
             take_conflict_side,
+            add_worktree,
+            remove_worktree,
+            lock_worktree,
+            unlock_worktree,
+            prune_worktrees,
+            list_worktrees,
             undo,
             redo,
             fetch,

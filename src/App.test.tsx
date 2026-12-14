@@ -11,6 +11,7 @@ const snapshot = (path: string): RepoSnapshot => ({
   headId: null,
   refs: [],
   stashes: [],
+  worktrees: [],
   commits: [],
   graph: { width: 1, runs: [], bends: [] },
 });

@@ -5,6 +5,7 @@ import { MOD } from "./platform";
 import { changeCount } from "./status";
 import { THEME_CHOICES, type ThemeChoice } from "./theme";
 import { describeStep } from "./undo";
+import { cantOpen, folderName, worktreeCheckout } from "./worktree";
 
 export const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "default", label: "Pull (follow git config)" },
@@ -45,6 +46,7 @@ export interface CommandContext {
   pull: (mode: PullMode) => void;
   push: () => void;
   newBranch: () => void;
+  newWorktree: () => void;
   stash: () => void;
   applyStash: (stash: StashInfo, pop: boolean) => void;
   undo: () => void;
@@ -151,6 +153,23 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       },
       { key: "search", kind: "command", label: "Search commits", detail: `${MOD}F`, run: ctx.searchCommits },
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
+      {
+        key: "worktree",
+        kind: "command",
+        label: "New worktree…",
+        disabled: repo.commits.length === 0 ? "Make a first commit first" : notIdle,
+        run: ctx.newWorktree,
+      },
+      // Other worktrees open in a tab of their own, like other repositories.
+      ...repo.worktrees
+        .filter((w) => cantOpen(w) === null)
+        .map((w) => ({
+          key: `worktree:${w.path}`,
+          kind: "command" as const,
+          label: `Open worktree ${folderName(w.path)}`,
+          detail: worktreeCheckout(w),
+          run: () => ctx.openPath(w.path),
+        })),
     );
   }
 

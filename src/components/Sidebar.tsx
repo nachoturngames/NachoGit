@@ -2,7 +2,8 @@ import { useContext, useMemo, useRef, useState } from "react";
 import { laneColor } from "../lib/colors";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
-import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
+import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
+import type { RefInfo, RepoSnapshot, StashInfo, WorktreeInfo } from "../types";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -24,6 +25,11 @@ interface Props {
   onStash?: () => void;
   /** A press on a branch or tag, which may become a drag onto another. */
   onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
+  /** Double-click on a worktree, or on a branch checked out in one: opens it in a tab. */
+  onOpenWorktree?: (worktree: WorktreeInfo) => void;
+  onWorktreeMenu?: (e: React.MouseEvent, worktree: WorktreeInfo) => void;
+  /** The + on the Worktrees header; undefined shows it disabled. */
+  onNewWorktree?: () => void;
 }
 
 export function Sidebar(props: Props) {
@@ -65,6 +71,7 @@ export function Sidebar(props: Props) {
   const shownLocal = local.filter((r) => matches(r.short));
   const shownTags = tags.filter((r) => matches(r.short));
   const shownStashes = repo.stashes.filter((s) => matches(s.message));
+  const shownWorktrees = repo.worktrees.filter((w) => matches(w.path) || matches(w.branch ?? ""));
   const shownRemotes = remotes
     .map(([name, refs]) => [name, refs.filter((r) => matches(r.short))] as const)
     .filter(([, refs]) => refs.length > 0);
@@ -76,27 +83,35 @@ export function Sidebar(props: Props) {
   const folderOpen = (key: string) => needle !== "" || (toggled.get(key) ?? headFolders.has(key));
   const toggleFolder = (key: string) => setToggled((m) => new Map(m).set(key, !folderOpen(key)));
 
-  const branchItem = (r: RefInfo, label: string) => (
-    <Item
-      key={r.name}
-      label={label}
-      active={r.kind === "local" && r.short === headBranch}
-      dot={dot(r)}
-      meta={r.kind === "local" && r.short === headBranch && ahead > 0 ? `↑${ahead}` : undefined}
-      title={
-        r.kind === "local" && r.short === headBranch
-          ? `${r.short} (checked out)`
-          : `${r.short} · double-click to check out`
-      }
-      onClick={() => onJump(r.target)}
-      onDoubleClick={() => onCheckout(r)}
-      onContextMenu={(e) => onRefMenu(e, r)}
-      dragRef={r.name}
-      onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
-    />
-  );
+  const branchItem = (r: RefInfo, label: string) => {
+    const isHead = r.kind === "local" && r.short === headBranch;
+    // Checked out in another worktree, so git won't check it out here too.
+    const elsewhere = r.kind === "local" && !isHead ? worktreeWithBranch(repo.worktrees, r.short) : undefined;
+    const openElsewhere = elsewhere && props.onOpenWorktree && cantOpen(elsewhere) === null;
+    return (
+      <Item
+        key={r.name}
+        label={label}
+        active={isHead}
+        dot={dot(r)}
+        meta={isHead && ahead > 0 ? `↑${ahead}` : elsewhere ? folderName(elsewhere.path) : undefined}
+        title={
+          isHead
+            ? `${r.short} (checked out)`
+            : elsewhere
+              ? `${r.short} · checked out in ${elsewhere.path}${openElsewhere ? " · double-click to open it" : ""}`
+              : `${r.short} · double-click to check out`
+        }
+        onClick={() => onJump(r.target)}
+        onDoubleClick={() => (elsewhere ? openElsewhere && props.onOpenWorktree?.(elsewhere) : onCheckout(r))}
+        onContextMenu={(e) => onRefMenu(e, r)}
+        dragRef={r.name}
+        onPointerDown={onRefDragStart && ((e) => onRefDragStart(e, r))}
+      />
+    );
+  };
 
-  const sections = 4;
+  const sections = 5;
   return (
     <aside className="sidebar">
       <input
@@ -169,6 +184,29 @@ export function Sidebar(props: Props) {
               title={`${s.name} · click to apply, pop or drop`}
               onClick={(e) => onStashMenu(e, s)}
               onContextMenu={(e) => onStashMenu(e, s)}
+            />
+          ))}
+        </Section>
+        <Section
+          title="Worktrees"
+          count={shownWorktrees.length}
+          startOpen={repo.worktrees.length > 1}
+          index={4}
+          of={sections}
+          action={{ label: "New worktree…", run: props.onNewWorktree }}
+        >
+          {shownWorktrees.map((w) => (
+            <Item
+              key={w.path}
+              label={folderName(w.path)}
+              icon="folder"
+              active={w.current}
+              faded={w.prunable !== null}
+              meta={`${worktreeCheckout(w)}${w.locked !== null ? " · locked" : ""}${w.prunable ? " · missing" : ""}`}
+              title={worktreeTitle(w)}
+              onClick={() => w.head && onJump(w.head)}
+              onDoubleClick={() => cantOpen(w) === null && props.onOpenWorktree?.(w)}
+              onContextMenu={(e) => props.onWorktreeMenu?.(e, w)}
             />
           ))}
         </Section>
@@ -303,9 +341,11 @@ function Item(props: {
   label: string;
   /** A lane-colored dot, or else an icon. */
   dot?: string;
-  icon?: "tag" | "stash";
+  icon?: "tag" | "stash" | "folder";
   meta?: string;
   active?: boolean;
+  /** Dims the row, for something that's gone missing. */
+  faded?: boolean;
   title?: string;
   onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
@@ -316,7 +356,7 @@ function Item(props: {
 }) {
   return (
     <button
-      className={`item${props.active ? " active" : ""}`}
+      className={`item${props.active ? " active" : ""}${props.faded ? " faded" : ""}`}
       data-ref={props.dragRef}
       onPointerDown={props.onPointerDown}
       onClick={props.onClick}
@@ -340,4 +380,15 @@ function Item(props: {
       {props.meta && <span className="item-meta">{props.meta}</span>}
     </button>
   );
+}
+
+/** A worktree row's tooltip: where it is, what's wrong with it, and what a double-click does. */
+function worktreeTitle(w: WorktreeInfo): string {
+  const lines = [w.path];
+  if (w.main) lines.push("The main worktree");
+  if (w.locked !== null) lines.push(w.locked ? `Locked: ${w.locked}` : "Locked");
+  if (w.prunable) lines.push(`Missing: ${w.prunable}`);
+  if (w.current) lines.push("Open in this tab");
+  else if (cantOpen(w) === null) lines.push("Double-click to open it in a tab");
+  return lines.join("\n");
 }

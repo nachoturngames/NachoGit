@@ -16,6 +16,7 @@ pub mod repo;
 pub mod stash;
 pub mod status;
 pub mod undo;
+pub mod worktree;
 
 #[cfg(test)]
 mod edge_cases;

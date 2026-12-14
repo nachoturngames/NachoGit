@@ -660,6 +660,28 @@
         "message": "On main: WIP on login tweaks",
         "name": "stash@{0}"
       }
+    ],
+    "worktrees": [
+      {
+        "bare": false,
+        "branch": "main",
+        "current": true,
+        "head": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+        "locked": null,
+        "main": true,
+        "path": "/home/ada/demo",
+        "prunable": null
+      },
+      {
+        "bare": false,
+        "branch": "feature/login",
+        "current": false,
+        "head": "98cd4f7f5bf736bebe3fa3a2c482ae2a301cfeba",
+        "locked": null,
+        "main": false,
+        "path": "/home/ada/demo-feature-login",
+        "prunable": null
+      }
     ]
   },
   "status": {

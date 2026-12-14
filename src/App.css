@@ -668,6 +668,10 @@ body.ref-dragging * {
   cursor: default;
 }
 
+.item.faded .item-label {
+  color: var(--muted);
+}
+
 .item.active {
   border-radius: 6px;
   background: var(--selected);
