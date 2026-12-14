@@ -114,7 +114,7 @@ export function DiffView({
       : pointerLines
         ? (diff?.hunks ?? [])
             .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
-            .filter((h) => h.lines.some((l) => l.kind !== "context"))
+            .filter((h) => h.lines.length > 0)
         : (diff?.hunks ?? []);
 
   async function run(action: () => Promise<void>) {

@@ -16,7 +16,7 @@ describe("lfs helpers", () => {
     expect(suggestedPattern(".env")).toBe(".env");
     expect(suggestedPattern("trailing.")).toBe("trailing.");
     expect(suggestedPattern("[draft]")).toBe("\\[draft\\]");
-    expect(suggestedPattern("a.p?d")).toBe("*.p\\?d");
+    expect(suggestedPattern("art/a.p?d")).toBe("art/a.p\\?d");
   });
 
   it("finds the pattern that already tracks a file", () => {

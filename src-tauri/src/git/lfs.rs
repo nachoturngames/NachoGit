@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use super::cli::{self, Access};
@@ -151,8 +151,31 @@ pub fn track(root: &Path, pattern: &str) -> Result<()> {
     if !installed(root) {
         bail!(NOT_INSTALLED);
     }
-    cli::write(root, &["lfs", "track", pattern], None)?;
+    // git-lfs rewrites backslashes in a pattern (doubling them, or turning
+    // them into `/` on Windows), so a file's own name, its glob characters
+    // escaped, goes through `--filename`, which escapes them itself.
+    match literal(pattern) {
+        Some(name) => cli::write(root, &["lfs", "track", "--filename", &name], None)?,
+        None => cli::write(root, &["lfs", "track", pattern], None)?,
+    };
     Ok(())
+}
+
+/// The one file name `pattern` matches, with `\[`, `\]`, `\*`, `\?` and `\\`
+/// unescaped; None if it has an unescaped glob character.
+fn literal(pattern: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if matches!(chars.peek(), Some('[' | ']' | '*' | '?' | '\\')) => {
+                name.extend(chars.next());
+            }
+            '[' | ']' | '*' | '?' => return None,
+            c => name.push(c),
+        }
+    }
+    Some(name)
 }
 
 /// Sets LFS up for the user's account (`git lfs install`, which adds its
@@ -163,6 +186,20 @@ pub fn set_up(root: &Path) -> Result<()> {
         bail!(NOT_INSTALLED);
     }
     cli::write(root, &["lfs", "install"], None)?;
+    // Set up from here on, so the banner offering this is gone; say how to
+    // try the download again.
+    pull(root).context(
+        "Git LFS is set up, but downloading the large files failed. \
+         Try again with \"Download Git LFS files\" in the command palette",
+    )
+}
+
+/// Downloads the large files of the commit checked out, in place of their
+/// pointers.
+pub fn pull(root: &Path) -> Result<()> {
+    if !installed(root) {
+        bail!(NOT_INSTALLED);
+    }
     // git-lfs keeps quiet when it isn't writing to a terminal, and the idle
     // timeout would take a long, quiet download for a hung one.
     cli::network(
@@ -256,6 +293,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_literal_file_name() {
+        assert_eq!(literal("bin/tool").as_deref(), Some("bin/tool"));
+        assert_eq!(literal("\\[draft\\]").as_deref(), Some("[draft]"));
+        assert_eq!(literal("a\\\\b").as_deref(), Some("a\\b"));
+        // A backslash before anything else stays, as in a Windows path.
+        assert_eq!(literal("dir\\file").as_deref(), Some("dir\\file"));
+        assert_eq!(literal("*.psd"), None);
+        assert_eq!(literal("[draft]"), None);
+    }
+
+    #[test]
     fn track_adds_a_pattern() {
         let dir = temp_repo("lfs-track");
         commit(&dir, "a.txt", "1\n", "first", 1_000);
@@ -271,6 +319,13 @@ mod tests {
         let attrs = fs::read_to_string(dir.join(".gitattributes")).unwrap();
         assert!(attrs.contains("*.psd filter=lfs"), "{attrs}");
         assert_eq!(super::info(&dir).unwrap().patterns, ["*.psd"]);
+
+        // A file whose name has glob characters is tracked by that name.
+        track(&dir, "\\[draft\\]").unwrap();
+        let filter = |file: &str| git(&dir, &["check-attr", "filter", "--", file]);
+        assert_eq!(filter("[draft]"), "[draft]: filter: lfs");
+        assert_eq!(filter("d"), "d: filter: unspecified");
+        assert_eq!(filter("a.psd"), "a.psd: filter: lfs");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -364,6 +364,19 @@ async fn lfs_track(path: PathBuf, pattern: String) -> Result<(), String> {
     blocking(move || git::lfs::track(&path, &pattern)).await
 }
 
+/// Downloads the large files of the commit checked out.
+#[tauri::command]
+async fn lfs_pull(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::lfs::pull(&path)).await
+}
+
+/// Whether the repository uses Git LFS and git-lfs is ready, re-read on its
+/// own so a tab can catch up with an install made outside the app.
+#[tauri::command]
+async fn lfs_info(path: PathBuf) -> Result<git::lfs::LfsInfo, String> {
+    blocking(move || git::lfs::info(&path)).await
+}
+
 /// Runs `git lfs install`, then downloads the repository's large files.
 #[tauri::command]
 async fn lfs_set_up(path: PathBuf) -> Result<(), String> {
@@ -637,6 +650,8 @@ pub fn run() {
             add_submodule,
             lfs_track,
             lfs_set_up,
+            lfs_pull,
+            lfs_info,
             undo,
             redo,
             fetch,

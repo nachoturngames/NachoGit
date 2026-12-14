@@ -29,6 +29,7 @@ const status: WorkingStatus = {
   operation: null,
 };
 const lfsSetUp = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const lfsInfo = vi.fn(() => Promise.resolve(snapshot().lfs));
 const lfsTrack = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 vi.mock("./api", () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
@@ -39,6 +40,7 @@ vi.mock("./api", () => ({
   lfsTrack,
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
+  lfsInfo,
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),
   logError: vi.fn(),
@@ -83,6 +85,18 @@ describe("Git LFS", () => {
     expect(screen.queryByRole("button", { name: "Set up Git LFS" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("status", { name: "Git LFS" })).toBeNull();
+  });
+
+  it("drops the banner once Git LFS was set up outside the app", async () => {
+    const tab = (active: boolean) => (
+      <RepoTab initial={{ kind: "open", path: "/code/app" }} active={active} route={() => true} onInfo={() => {}} />
+    );
+    const { rerender } = render(tab(true));
+    expect(await screen.findByRole("status", { name: "Git LFS" })).toBeInTheDocument();
+    rerender(tab(false));
+    lfsInfo.mockResolvedValueOnce({ patterns: ["*.psd"], state: "ready" });
+    rerender(tab(true));
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Git LFS" })).toBeNull());
   });
 
   it("shows nothing when Git LFS is ready", async () => {

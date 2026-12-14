@@ -36,6 +36,7 @@ function context(): CommandContext {
     "updateSubmodules",
     "addSubmodule",
     "trackWithLfs",
+    "pullLfs",
     "stash",
     "applyStash",
     "undo",

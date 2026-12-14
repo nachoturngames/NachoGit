@@ -62,6 +62,8 @@ export interface CommandContext {
   addSubmodule: () => void;
   /** Asks for a pattern to store with Git LFS. */
   trackWithLfs: () => void;
+  /** Downloads the large files of the commit checked out. */
+  pullLfs: () => void;
   stash: () => void;
   applyStash: (stash: StashInfo, pop: boolean) => void;
   undo: () => void;
@@ -201,6 +203,16 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         run: ctx.trackWithLfs,
       },
     );
+    // Also how to try again after setting up downloaded nothing.
+    if (repo.lfs.state === "ready") {
+      repoCommands.push({
+        key: "lfs:pull",
+        kind: "command",
+        label: "Download Git LFS files",
+        disabled: notIdle,
+        run: ctx.pullLfs,
+      });
+    }
     if (repo.submodules.length > 0) {
       const behind = outOfStep(repo.submodules);
       repoCommands.push(

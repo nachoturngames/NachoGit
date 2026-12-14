@@ -11,6 +11,8 @@ import {
   deleteBranch,
   fetchAll,
   INTERNAL_ERROR,
+  lfsInfo,
+  lfsPull,
   lfsSetUp,
   lfsTrack,
   logError,
@@ -355,19 +357,35 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         return null;
       }
     };
-    const [worktrees, submodules] = await Promise.all([
+    const seq = loadSeq.current;
+    const [worktrees, submodules, lfs] = await Promise.all([
       read("worktrees", () => listWorktrees(path)),
       read("submodules", () => listSubmodules(path)),
+      read("Git LFS state", () => lfsInfo(path)),
     ]);
+    // A load since then read newer lists than these.
+    const current = repoRef.current;
+    if (seq !== loadSeq.current || current?.path !== path) return;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    // A commit made in another worktree may be one history doesn't have yet.
+    const heads = (list: WorktreeInfo[]) => list.map((w) => w.head);
+    if (
+      worktrees &&
+      !same(heads(worktrees), heads(current.worktrees)) &&
+      worktrees.some((w) => w.head && !current.commits.some((c) => c.id === w.head))
+    ) {
+      await load(path, true, true);
+      return;
+    }
     setRepo((r) => {
       if (r?.path !== path) return r;
       let next = r;
       if (worktrees && !same(r.worktrees, worktrees)) next = { ...next, worktrees };
       if (submodules && !same(r.submodules, submodules)) next = { ...next, submodules };
+      if (lfs && !same(r.lfs, lfs)) next = { ...next, lfs };
       return next;
     });
-  }, []);
+  }, [load]);
 
   /** Catches up with changes made outside this tab. */
   const catchUp = useCallback(() => {
@@ -1577,6 +1595,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
+        pullLfs: () => void runGit("Downloading Git LFS files…", lfsPull),
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),

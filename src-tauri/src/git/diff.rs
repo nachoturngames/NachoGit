@@ -180,6 +180,9 @@ pub fn commit_file(dir: &Path, id: &str, path: &str, old_path: Option<&str>) -> 
         "--no-ext-diff",
         "--no-textconv",
         "-U3",
+        // As in the working folder's diffs, so a submodule's commits read the
+        // same whatever diff.submodule says.
+        "--submodule=short",
         "-M",
         "-m",
         "--first-parent",
@@ -387,17 +390,26 @@ fn submodule_change(hunks: &[Hunk]) -> SubmoduleChange {
 /// The LFS pointers on each side of a diff, if either side is one. A pointer
 /// is three short lines, so the default context shows the whole of it.
 fn lfs_change(hunks: &[Hunk]) -> Option<LfsChange> {
-    let side = |keep: &dyn Fn(LineKind) -> bool| {
-        let lines: Vec<&str> = hunks
+    // A pointer is a whole file, so a side is one only when the diff shows
+    // all of it: one hunk, from its first line. (A pointer quoted in a longer
+    // text file fails the line checks in `lfs_pointer`, or this.)
+    let [hunk] = hunks else {
+        return None;
+    };
+    let side = |keep: &dyn Fn(LineKind) -> bool, start: u32| {
+        if start > 1 {
+            return None;
+        }
+        let lines: Vec<&str> = hunk
+            .lines
             .iter()
-            .flat_map(|h| &h.lines)
             .filter(|l| keep(l.kind))
             .map(|l| l.text.as_str())
             .collect();
         lfs_pointer(&lines)
     };
-    let old = side(&|k| k != LineKind::Add);
-    let new = side(&|k| k != LineKind::Del);
+    let old = side(&|k| k != LineKind::Add, hunk.old_start);
+    let new = side(&|k| k != LineKind::Del, hunk.new_start);
     (old.is_some() || new.is_some()).then_some(LfsChange { old, new })
 }
 
@@ -409,6 +421,19 @@ fn lfs_pointer(lines: &[&str]) -> Option<LfsObject> {
         .starts_with("version https://git-lfs.github.com/spec/")
         || lines.len() > 10
     {
+        return None;
+    }
+    // Nothing but `key value` lines, as the spec has them.
+    let key_value = |l: &&str| {
+        l.split_once(' ').is_some_and(|(key, value)| {
+            !key.is_empty()
+                && !value.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        })
+    };
+    if !lines.iter().all(key_value) {
         return None;
     }
     let oid = lines.iter().find_map(|l| l.strip_prefix("oid sha256:"))?;
@@ -784,6 +809,20 @@ index 1111111..2222222 100644
         let text = "diff --git a/t b/t\nindex 1111111..2222222 100644\n--- a/t\n+++ b/t\n\
              @@ -1 +1 @@\n-version https://git-lfs.github.com/spec/v1\n+oid sha256:short\n";
         assert_eq!(parse("t", text.as_bytes()).lfs, None);
+
+        // Nor is a text file quoting one: with a line of its own changed, or
+        // with the quote further down the file.
+        let quoting = format!(
+            "diff --git a/doc.md b/doc.md\nindex 1111111..2222222 100644\n--- a/doc.md\n+++ b/doc.md\n\
+             @@ -1,4 +1,4 @@\n version https://git-lfs.github.com/spec/v1\n oid sha256:{a}\n size 10\n\
+             -Some prose.\n+Other prose.\n"
+        );
+        assert_eq!(parse("doc.md", quoting.as_bytes()).lfs, None);
+        let lower = format!(
+            "diff --git a/doc.md b/doc.md\nindex 1111111..2222222 100644\n--- a/doc.md\n+++ b/doc.md\n\
+             @@ -8,3 +8,3 @@\n version https://git-lfs.github.com/spec/v1\n-oid sha256:{a}\n+oid sha256:{a}\n size 10\n"
+        );
+        assert_eq!(parse("doc.md", lower.as_bytes()).lfs, None);
     }
 
     #[test]

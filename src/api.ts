@@ -13,6 +13,7 @@ import type {
   FileDiff,
   FileHistory,
   HunkPick,
+  LfsInfo,
   NewWorktree,
   Integration,
   OperationKind,
@@ -164,6 +165,16 @@ export function addSubmodule(path: string, url: string, folder: string): Promise
 /** Stores files matching `pattern` with Git LFS from their next commit, adding it to `.gitattributes`. */
 export function lfsTrack(path: string, pattern: string): Promise<void> {
   return invoke("lfs_track", { path, pattern });
+}
+
+/** Downloads the large files of the commit checked out, in place of their pointers. */
+export function lfsPull(path: string): Promise<void> {
+  return invoke("lfs_pull", { path });
+}
+
+/** Re-reads whether the repository uses Git LFS and git-lfs is ready, which can change outside the app. */
+export function lfsInfo(path: string): Promise<LfsInfo> {
+  return invoke("lfs_info", { path });
 }
 
 /** Runs `git lfs install`, then downloads the repository's large files. */

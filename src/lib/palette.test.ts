@@ -50,6 +50,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     updateSubmodules: vi.fn(),
     addSubmodule: vi.fn(),
     trackWithLfs: vi.fn(),
+    pullLfs: vi.fn(),
     stash: vi.fn(),
     applyStash: vi.fn(),
     undo: vi.fn(),
@@ -193,6 +194,13 @@ describe("Git LFS command", () => {
     const missing = context({ repo: { ...repo, lfs: { patterns: ["*.psd"], state: "notInstalled" } } });
     expect(find(missing, "lfs:track")?.disabled).toBe("Git LFS isn't installed");
     expect(find(missing, "lfs:track")?.detail).toBe("*.psd");
+    expect(find(missing, "lfs:pull")).toBeUndefined();
+  });
+
+  it("downloads the large files once Git LFS is ready", () => {
+    const ctx = context({ repo: { ...repo, lfs: { patterns: ["*.psd"], state: "ready" } } });
+    find(ctx, "lfs:pull")?.run();
+    expect(ctx.pullLfs).toHaveBeenCalled();
   });
 });
 

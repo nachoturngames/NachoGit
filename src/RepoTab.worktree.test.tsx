@@ -141,6 +141,19 @@ describe("worktrees", () => {
     expect(screen.getByRole("menuitem", { name: "Check out" })).toBeEnabled();
   });
 
+  it("reloads history when another worktree made a commit this tab hasn't seen", async () => {
+    const tab = (active: boolean) => (
+      <RepoTab initial={{ kind: "open", path: "/code/repo" }} active={active} route={() => true} onInfo={() => {}} />
+    );
+    const { rerender } = render(tab(true));
+    await screen.findByRole("button", { name: /^topicrepo-topic/ });
+    expect(openRepo).toHaveBeenCalledTimes(1);
+    rerender(tab(false));
+    listWorktrees.mockResolvedValueOnce([worktree({}), { ...topic, head: "c9" }]);
+    rerender(tab(true));
+    await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(2));
+  });
+
   it("can't remove the worktree open here", async () => {
     const user = userEvent.setup();
     await openTab();

@@ -36,7 +36,9 @@ function literal(pattern: string): string | null {
 export function suggestedPattern(file: string): string {
   const name = file.split("/").pop() ?? file;
   const dot = name.lastIndexOf(".");
-  return dot > 0 && dot < name.length - 1 ? `*${escapeGlob(name.slice(dot))}` : escapeGlob(file);
+  const ext = name.slice(dot);
+  // An extension with glob characters of its own gets the file's name instead.
+  return dot > 0 && dot < name.length - 1 && literal(ext) === ext ? `*${ext}` : escapeGlob(file);
 }
 
 /** Whether `.gitattributes` already stores `file` with LFS, by a pattern git-lfs writes: `*.ext`, or the path itself. */

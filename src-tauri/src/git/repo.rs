@@ -555,7 +555,12 @@ mod tests {
     fn history_includes_a_detached_worktree_commit() {
         let dir = temp_repo("load-worktree-head");
         commit(&dir, "a.txt", "1", "base", 1_000);
-        let other = dir.with_file_name("load-worktree-head-other");
+        // Named for this process, like the repository, so parallel runs
+        // don't share it.
+        let other = dir.with_file_name(format!(
+            "{}-other",
+            dir.file_name().unwrap().to_string_lossy()
+        ));
         let _ = fs::remove_dir_all(&other);
         git(
             &dir,
