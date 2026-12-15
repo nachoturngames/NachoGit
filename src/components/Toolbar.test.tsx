@@ -234,7 +234,7 @@ describe("Toolbar stash", () => {
     await user.click(screen.getByRole("button", { name: "Stash, or bring a stash back" }));
     const pop = actions(h.onMenu).find((i) => i.label === "Pop latest stash");
     expect(pop?.disabled).toBe(false);
-    pop?.onSelect();
+    if (pop && "onSelect" in pop) pop.onSelect();
     expect(h.onApplyStash).toHaveBeenCalledWith(stash, true);
   });
 

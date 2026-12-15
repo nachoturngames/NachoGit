@@ -30,6 +30,12 @@ allow = [
   "MPL-2.0",
 ]
 confidence-threshold = 0.9
+# Public domain and Boost licenses, as permissive as those above, for the
+# crate that watches for file changes and one it uses.
+exceptions = [
+  { crate = "notify", allow = ["CC0-1.0"] },
+  { crate = "xxhash-rust", allow = ["BSL-1.0"] },
+]
 
 # Tauri's dependency tree has many duplicate versions we can't fix from here.
 [bans]

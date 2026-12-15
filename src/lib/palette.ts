@@ -8,6 +8,7 @@ import type {
   UndoStep,
   WorkingStatus,
 } from "../types";
+import { AUTO_FETCH_CHOICES } from "./autoFetch";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
@@ -75,6 +76,9 @@ export interface CommandContext {
   openPath: (path: string) => void;
   clone: () => void;
   checkout: (ref: RefInfo) => void;
+  /** Minutes between background fetches; 0 for never. */
+  autoFetch: number;
+  setAutoFetch: (minutes: number) => void;
   theme: ThemeChoice;
   setTheme: (choice: ThemeChoice) => void;
 }
@@ -253,6 +257,13 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     })),
     { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
+    ...AUTO_FETCH_CHOICES.map(({ minutes, label }) => ({
+      key: `autofetch:${minutes}`,
+      kind: "command" as const,
+      label: `Fetch in the background: ${label}`,
+      detail: minutes === ctx.autoFetch ? "Current" : undefined,
+      run: () => ctx.setAutoFetch(minutes),
+    })),
     ...THEME_CHOICES.map(({ choice, label }) => ({
       key: `theme:${choice}`,
       kind: "command" as const,

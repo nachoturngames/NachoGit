@@ -20,17 +20,53 @@ import type {
   OperationStep,
   PullMode,
   RebasePlan,
+  RefList,
+  RepoChange,
   RepoSnapshot,
+  ResetMode,
   SubmoduleInfo,
   TodoItem,
   TrackedFiles,
   UndoStep,
+  UpdatedBranch,
   WorkingStatus,
   WorktreeInfo,
 } from "./types";
 
 export function openRepo(path: string): Promise<RepoSnapshot> {
   return invoke("open_repo", { path });
+}
+
+/** Just the refs and stashes, to see whether anything moved. */
+export function listRefs(path: string): Promise<RefList> {
+  return invoke("list_refs", { path });
+}
+
+let nextWatchId = 1;
+
+/**
+ * Calls `onChange` whenever anything changes the repository at `path`, this app included, and
+ * `onReady` once it's watching. Returns a function that stops. If it can't watch, it says so in
+ * the log.
+ */
+export function watchRepo(path: string, onChange: (change: RepoChange) => void, onReady: () => void): () => void {
+  const id = nextWatchId++;
+  let stopped = false;
+  const channel = new Channel<RepoChange>();
+  channel.onmessage = (change) => {
+    if (!stopped) onChange(change);
+  };
+  const started = invoke("watch_repo", { id, path, onChange: channel }).then(
+    () => {
+      if (!stopped) onReady();
+    },
+    (e) => logError(`Couldn't watch ${path} for changes: ${e}`),
+  );
+  return () => {
+    stopped = true;
+    // Not before it has started, or there'd be nothing to stop yet.
+    void started.then(() => invoke("unwatch_repo", { id })).catch((e) => logError(`Couldn't stop watching: ${e}`));
+  };
 }
 
 /** The root of the repository `path` is in, as `openRepo` reports it. */
@@ -292,6 +328,43 @@ export function deleteBranch(path: string, name: string, force: boolean): Promis
   return invoke("delete_branch", { path, name, force });
 }
 
+/**
+ * Checks out the local branch for the remote branch `name` (`origin/dev`), making it if needed, and
+ * moves it forward to what the remote has now. Rejects only if the checkout fails.
+ */
+export function checkoutRemote(path: string, name: string): Promise<UpdatedBranch> {
+  return invoke("checkout_remote", { path, name });
+}
+
+/** Moves a local branch that isn't checked out forward to its upstream, fetched first. */
+export function pullBranch(path: string, name: string): Promise<UpdatedBranch> {
+  return invoke("pull_branch", { path, name });
+}
+
+export function createTag(path: string, name: string, id: string): Promise<UndoStep | null> {
+  return invoke("create_tag", { path, name, id });
+}
+
+/** Copies the commit `id` onto `branch`, which must be the one checked out (null: a detached HEAD). */
+export function cherryPick(path: string, id: string, branch: string | null): Promise<Integration> {
+  return invoke("cherry_pick", { path, id, branch });
+}
+
+/** Commits the opposite of the commit `id` to `branch`, which must be the one checked out. */
+export function revertCommit(path: string, id: string, branch: string | null): Promise<Integration> {
+  return invoke("revert_commit", { path, id, branch });
+}
+
+/** Moves `branch`, which must be the one checked out, to the commit `id`. */
+export function resetBranch(
+  path: string,
+  id: string,
+  mode: ResetMode,
+  branch: string | null,
+): Promise<UndoStep | null> {
+  return invoke("reset_branch", { path, id, mode, branch });
+}
+
 export function checkout(path: string, target: CheckoutTarget): Promise<UndoStep | null> {
   return invoke("checkout", { path, target });
 }
@@ -324,7 +397,7 @@ export function rebaseInteractive(path: string, branch: string, base: string, to
 
 /**
  * Continues (staging the files that were in conflict, once they have no conflict markers), skips
- * the stopped commit of, or aborts the merge or rebase in progress, which must be a `kind`.
+ * the stopped commit of, or aborts the operation in progress, which must be a `kind`.
  */
 export function resolveOperation(path: string, kind: OperationKind, step: OperationStep): Promise<Integration> {
   return invoke("resolve_operation", { path, kind, step });
@@ -373,13 +446,26 @@ export function fetchAll(path: string): Promise<void> {
   return invoke("fetch", { path });
 }
 
+let nextFetchId = 1;
+
+/**
+ * Fetches all remotes without ever asking for credentials: what it can't do quietly fails. After
+ * `cancel`, `done` rejects as soon as git has stopped, unless the fetch had finished.
+ */
+export function fetchInBackground(path: string): { done: Promise<void>; cancel: () => void } {
+  const id = nextFetchId++;
+  const done = invoke<void>("fetch_in_background", { id, path });
+  const cancel = () => void invoke("cancel_fetch", { id }).catch((e) => logError(`Couldn't stop a fetch: ${e}`));
+  return { done, cancel };
+}
+
 export function pull(path: string, mode: PullMode): Promise<UndoStep | null> {
   return invoke("pull", { path, mode });
 }
 
 /**
- * Pushes the current branch, setting its upstream if it has none. `force` uses
- * --force-with-lease. With `branch`, pushes only if that branch is still checked out.
+ * Pushes local branch `branch`, or the current one when null, setting its upstream if it has none.
+ * `force` replaces the remote branch unless it has commits that were never part of this one.
  */
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });

@@ -49,6 +49,9 @@ pub struct RefInfo {
     pub kind: RefKind,
     /// The commit this ref points at, after peeling tags.
     pub target: String,
+    /// For a local branch, the branch it pulls from, e.g. `origin/main`, even
+    /// if that's gone. None without an upstream.
+    pub upstream: Option<String>,
     /// For a remote-tracking branch, the branch it follows on its remote,
     /// which checking it out names the local branch after. None when no
     /// fetch refspec maps to it.
@@ -147,6 +150,24 @@ fn root_dir(repo: &gix::Repository) -> PathBuf {
 /// subfolder or a symlink names the same repository as its root.
 pub fn root(path: &Path) -> Result<PathBuf> {
     Ok(root_dir(&open(path)?))
+}
+
+/// The refs and stashes of a repository, as [`load`] gives them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefList {
+    pub refs: Vec<RefInfo>,
+    pub stashes: Vec<StashInfo>,
+}
+
+/// Reads just the refs and stashes, to tell whether anything moved without
+/// reading the history again.
+pub fn list_refs(path: &Path) -> Result<RefList> {
+    let repo = open(path)?;
+    Ok(RefList {
+        refs: read_refs(&repo)?,
+        stashes: read_stashes(&root_dir(&repo)),
+    })
 }
 
 /// Reads everything the main window needs to show a repository.
@@ -283,6 +304,11 @@ fn read_refs(repo: &gix::Repository) -> Result<Vec<RefInfo>> {
         if kind == RefKind::Remote && short.ends_with("/HEAD") {
             continue;
         }
+        let upstream = (kind == RefKind::Local)
+            .then(|| reference.remote_tracking_ref_name(gix::remote::Direction::Fetch))
+            .flatten()
+            .and_then(Result::ok)
+            .map(|name| name.shorten().to_str_lossy().into_owned());
         let Ok(id) = reference.peel_to_id() else {
             continue;
         };
@@ -294,6 +320,7 @@ fn read_refs(repo: &gix::Repository) -> Result<Vec<RefInfo>> {
             short,
             kind,
             target: id.to_string(),
+            upstream,
             branch,
         });
     }
@@ -573,6 +600,28 @@ mod tests {
         assert_eq!(summaries, ["only in the other worktree", "base"]);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn lists_refs_with_the_branch_each_pulls_from() {
+        let dir = temp_repo("list-refs");
+        commit(&dir, "a.txt", "1\n", "one", 1_000);
+        git(
+            &dir,
+            &["remote", "add", "origin", "https://example.com/x.git"],
+        );
+        git(&dir, &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+        git(&dir, &["branch", "--track", "work", "origin/dev"]);
+        let list = list_refs(&dir).unwrap();
+        let upstream = |short: &str| {
+            let found = list.refs.iter().find(|r| r.short == short).unwrap();
+            found.upstream.clone()
+        };
+        assert_eq!(upstream("work").as_deref(), Some("origin/dev"));
+        assert_eq!(upstream("main"), None);
+        assert_eq!(upstream("origin/dev"), None);
+        assert!(list.stashes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

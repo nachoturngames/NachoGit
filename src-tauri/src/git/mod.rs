@@ -10,6 +10,7 @@ pub mod history;
 pub mod index;
 pub mod lfs;
 pub mod merge;
+pub mod pick;
 pub mod rebase;
 pub mod refspec;
 pub mod remote;
@@ -18,6 +19,8 @@ pub mod stash;
 pub mod status;
 pub mod submodule;
 pub mod undo;
+pub mod update;
+pub mod watch;
 pub mod worktree;
 
 #[cfg(test)]

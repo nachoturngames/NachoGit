@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   applyHunks,
   commitFileDiff,
@@ -32,6 +32,8 @@ interface Props {
   onFileView?: (view: FileView) => void;
   /** Shown inside another view: no header, and Esc is left to that view. */
   embedded?: boolean;
+  /** Changes when the files may have, so a diff of them is read again. */
+  filesVersion?: number;
   /** Opens the submodule at this path in a tab; offered for a submodule's diff when given. */
   onOpenSubmodule?: (path: string) => void;
 }
@@ -49,6 +51,7 @@ export function DiffView({
   onConfirm,
   onFileView,
   embedded = false,
+  filesVersion = 0,
   onOpenSubmodule,
 }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
@@ -90,6 +93,34 @@ export function DiffView({
       current = false;
     };
   }, [fetchDiff]);
+
+  // Something else may have changed the file. Read it again without blanking
+  // the view, and keep the picked lines of every hunk that's still the same.
+  const readVersion = useRef(filesVersion);
+  const kind = target.kind;
+  useEffect(() => {
+    if (readVersion.current === filesVersion) return;
+    readVersion.current = filesVersion;
+    if (kind !== "working" || busy) return;
+    let current = true;
+    fetchDiff()
+      .then((next) => {
+        if (!current) return;
+        setError(null);
+        setDiff((shown) => (JSON.stringify(shown) === JSON.stringify(next) ? shown : next));
+        const hunks = new Set(next.hunks.map((h) => h.id));
+        setSelection((picked) =>
+          [...picked.keys()].every((id) => hunks.has(id))
+            ? picked
+            : new Map([...picked].filter(([id]) => hunks.has(id))),
+        );
+        setAnchor((a) => (a && !hunks.has(a.hunk) ? null : a));
+      })
+      .catch((e) => current && setError(String(e)));
+    return () => {
+      current = false;
+    };
+  }, [filesVersion, kind, busy, fetchDiff]);
 
   const active = useContext(TabActive);
   useEffect(() => {

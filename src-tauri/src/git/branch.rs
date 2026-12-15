@@ -114,7 +114,7 @@ pub fn delete(dir: &Path, name: &str, force: bool) -> Result<()> {
 /// folder (`upstream` into `refs/remotes/review/*`) and exact or mid-pattern
 /// mappings all work. The most specific mapping wins. None when no fetch
 /// refspec maps to it.
-fn remote_branch_source(dir: &Path, short: &str) -> Result<Option<(String, String)>> {
+pub(super) fn remote_branch_source(dir: &Path, short: &str) -> Result<Option<(String, String)>> {
     let out = cli::run(
         dir,
         Access::Read,

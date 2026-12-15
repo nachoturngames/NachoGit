@@ -19,7 +19,10 @@
 //! | Create branch (and a checkout that made one) | Switches back if it was checked out, then deletes it | Recreates it at the same commit, with its config |
 //! | Delete branch | Recreates it at its old tip, with its upstream and other config | Deletes it again |
 //! | Rename branch | Renames it back | Renames it again |
-//! | Pull, merge, rebase | `reset --keep` to the old tip, then switches back if the merge or rebase switched branches; with `force`, `reset --hard` | Switches again if it did, then the same, to the new tip |
+//! | Create tag | Deletes it | Creates it again at the same commit |
+//! | Pull into a branch that isn't checked out | Moves the branch back | Moves it forward again |
+//! | Reset | `reset` back the same way (`--soft` or `--mixed`); after a hard one, as for a merge. Uncommitted changes a hard reset threw away stay gone | Resets again |
+//! | Pull, merge, rebase, cherry-pick, revert | `reset --keep` to the old tip, then switches back if the merge or rebase switched branches; with `force`, `reset --hard` | Switches again if it did, then the same, to the new tip |
 
 use std::fmt::Display;
 use std::path::Path;
@@ -31,6 +34,7 @@ use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
 use super::index;
 use super::merge::{self, OperationKind, Outcome};
+use super::pick;
 use super::rebase::{self, TodoItem};
 use super::remote::{self, PullMode};
 
@@ -116,6 +120,45 @@ pub enum Step {
         #[serde(default)]
         switched_from: Option<Head>,
     },
+    /// Local branch `name`, not checked out, moved from `before` to `after`.
+    MoveBranch {
+        /// What moved it, to describe the step: "pull".
+        operation: String,
+        name: String,
+        before: String,
+        after: String,
+    },
+    /// `branch` (HEAD when None) was reset from `before` to `after`.
+    Reset {
+        mode: ResetMode,
+        branch: Option<String>,
+        before: String,
+        after: String,
+    },
+    /// A tag was made, pointing straight at commit `id`.
+    CreateTag { name: String, id: String },
+}
+
+/// What a reset does with the changes between the two commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResetMode {
+    /// Keeps them, staged.
+    Soft,
+    /// Keeps them, unstaged.
+    Mixed,
+    /// Drops them, along with every uncommitted change to a tracked file.
+    Hard,
+}
+
+impl ResetMode {
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Soft => "--soft",
+            Self::Mixed => "--mixed",
+            Self::Hard => "--hard",
+        }
+    }
 }
 
 // ---------- Reading state ----------
@@ -140,7 +183,7 @@ pub fn head(dir: &Path) -> Result<Head> {
 }
 
 /// The commit `rev` names, or None if it names none.
-fn resolve(dir: &Path, rev: &str) -> Result<Option<String>> {
+pub(super) fn resolve(dir: &Path, rev: &str) -> Result<Option<String>> {
     let spec = format!("{rev}^{{commit}}");
     let out = cli::run(
         dir,
@@ -154,7 +197,7 @@ fn resolve(dir: &Path, rev: &str) -> Result<Option<String>> {
 }
 
 /// The commit local branch `name` points at, or None if there's no such branch.
-fn branch_id(dir: &Path, name: &str) -> Result<Option<String>> {
+pub(super) fn branch_id(dir: &Path, name: &str) -> Result<Option<String>> {
     resolve(dir, &format!("refs/heads/{name}"))
 }
 
@@ -168,7 +211,7 @@ fn local_branches(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// The repository's own `branch.<name>.*` settings, in file order.
-fn branch_config(dir: &Path, name: &str) -> Result<Vec<ConfigEntry>> {
+pub(super) fn branch_config(dir: &Path, name: &str) -> Result<Vec<ConfigEntry>> {
     let out = cli::read(dir, &["config", "--local", "--null", "--list"])?;
     let prefix = format!("branch.{name}.");
     Ok(out
@@ -293,8 +336,8 @@ fn expect_branch(dir: &Path, name: &str, want: Option<&str>, d: Direction) -> Re
     ))
 }
 
-/// Fails if local branch `name` is checked out, here or in a linked worktree.
-fn expect_not_checked_out(dir: &Path, name: &str, d: Direction) -> Result<()> {
+/// The worktree, this one or a linked one, with local branch `name` checked out.
+pub(super) fn checked_out_in(dir: &Path, name: &str) -> Result<Option<String>> {
     let full = format!("refs/heads/{name}");
     // The pattern also matches branches inside `name/`, so check the name.
     let out = cli::read(
@@ -302,11 +345,15 @@ fn expect_not_checked_out(dir: &Path, name: &str, d: Direction) -> Result<()> {
         &["for-each-ref", "--format=%(refname) %(worktreepath)", &full],
     )?;
     let text = String::from_utf8_lossy(&out);
-    let place = text.lines().find_map(|line| {
+    Ok(text.lines().find_map(|line| {
         let (refname, worktree) = line.split_once(' ')?;
-        (refname == full && !worktree.is_empty()).then_some(worktree)
-    });
-    if let Some(worktree) = place {
+        (refname == full && !worktree.is_empty()).then(|| worktree.to_owned())
+    }))
+}
+
+/// Fails if local branch `name` is checked out, here or in a linked worktree.
+fn expect_not_checked_out(dir: &Path, name: &str, d: Direction) -> Result<()> {
+    if let Some(worktree) = checked_out_in(dir, name)? {
         return Err(stale(
             d,
             format_args!("{name} is checked out in {worktree}"),
@@ -332,7 +379,7 @@ fn ensure_commit(dir: &Path, id: &str, d: Direction) -> Result<()> {
 
 /// Points `refname` at `new` (deletes it when None), only if it's still at
 /// `old` (doesn't exist when None).
-fn set_ref(
+pub(super) fn set_ref(
     dir: &Path,
     refname: &str,
     new: Option<&str>,
@@ -578,6 +625,82 @@ pub fn record_move(
     })
 }
 
+/// Copies commit `id` onto `branch` (see [`pick::cherry_pick`]), which must
+/// still be the one checked out, and returns how to undo it.
+pub fn cherry_pick(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integration> {
+    pick::ensure_on(dir, branch)?;
+    record_pick(dir, "cherry-pick", || pick::cherry_pick(dir, id))
+}
+
+/// Reverts commit `id` on `branch` (see [`pick::revert`]), which must still
+/// be the one checked out, and returns how to undo it.
+pub fn revert(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integration> {
+    pick::ensure_on(dir, branch)?;
+    record_pick(dir, "revert", || pick::revert(dir, id))
+}
+
+fn record_pick(
+    dir: &Path,
+    operation: &str,
+    work: impl FnOnce() -> Result<Outcome>,
+) -> Result<Integration> {
+    let mut outcome = Outcome::UpToDate;
+    let step = record_move(dir, operation, || {
+        outcome = work()?;
+        Ok(())
+    })?;
+    Ok(Integration { outcome, step })
+}
+
+/// Moves `branch` (HEAD when None: detached), which must still be the one
+/// checked out, to commit `id`, and returns how to undo it.
+pub fn reset(dir: &Path, id: &str, mode: ResetMode, branch: Option<&str>) -> Result<Option<Step>> {
+    pick::ensure_on(dir, branch)?;
+    ensure_no_operation_in_progress(dir)?;
+    let after = merge::commit_of(dir, id)?;
+    let before = head(dir)?;
+    cli::write(dir, &["reset", "-q", mode.flag(), &after], None)?;
+    Ok(before
+        .id
+        .filter(|before| *before != after)
+        .map(|b| Step::Reset {
+            mode,
+            branch: before.branch,
+            before: b,
+            after,
+        }))
+}
+
+/// Makes a tag named `name` at commit `id` and returns how to undo it. It's
+/// a plain one, with no message or signature of its own.
+pub fn create_tag(dir: &Path, name: &str, id: &str) -> Result<Option<Step>> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("the tag name is empty");
+    }
+    let full = format!("refs/tags/{name}");
+    let valid = cli::run(
+        dir,
+        Access::Read,
+        &["check-ref-format", "--normalize", &full],
+        None,
+        &[1],
+    )?;
+    if name.starts_with('-') || String::from_utf8_lossy(&valid).trim() != full {
+        bail!("'{name}' isn't a valid tag name");
+    }
+    let id = merge::commit_of(dir, id)?;
+    if resolve(dir, &full)?.is_some() {
+        bail!("a tag named '{name}' already exists");
+    }
+    // --no-sign: with tag.gpgSign set, git would want a message for it.
+    cli::write(dir, &["tag", "--no-sign", name, &id], None)?;
+    Ok(Some(Step::CreateTag {
+        name: name.to_owned(),
+        id,
+    }))
+}
+
 /// What a merge or rebase, or a step of a stopped one, did, and how to
 /// undo it when it moved a branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -649,7 +772,7 @@ fn record_branch_move(
     Ok(Integration { outcome, step })
 }
 
-/// Continues, skips a commit of, or aborts a stopped merge or rebase (see
+/// Continues, skips a commit of, or aborts a stopped operation (see
 /// [`merge::resolve`]). When that finishes it, returns how to undo the
 /// whole merge or rebase: the branch goes back to where it was before the
 /// operation started. Where HEAD was before then isn't known, so undo
@@ -667,16 +790,27 @@ pub fn resolve_operation(
             h.id.map(|id| (h.branch, id))
         }
         OperationKind::Rebase => rebase_origin(dir)?,
+        // With several commits to go, the first ones have moved HEAD already.
+        OperationKind::CherryPick | OperationKind::Revert => {
+            let h = head(dir)?;
+            let first = std::fs::read_to_string(merge::git_dir(dir)?.join("sequencer/head"))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            first.or(h.id).map(|id| (h.branch, id))
+        }
     };
     let outcome = merge::resolve(dir, kind, step)?;
-    let finished =
-        matches!(outcome, Outcome::Merged | Outcome::Rebased) && merge::in_progress(dir)?.is_none();
+    let finished = matches!(
+        outcome,
+        Outcome::Merged | Outcome::Rebased | Outcome::Picked | Outcome::Reverted
+    ) && merge::in_progress(dir)?.is_none();
     let step = match started {
         Some((branch, before)) if finished => {
             let now = head(dir)?;
             match now.id {
                 Some(after) if now.branch == branch && after != before => Some(Step::MoveHead {
-                    operation: kind_noun(kind).to_owned(),
+                    operation: kind.noun().to_owned(),
                     branch,
                     before,
                     after,
@@ -688,13 +822,6 @@ pub fn resolve_operation(
         _ => None,
     };
     Ok(Integration { outcome, step })
-}
-
-fn kind_noun(kind: OperationKind) -> &'static str {
-    match kind {
-        OperationKind::Merge => "merge",
-        OperationKind::Rebase => "rebase",
-    }
 }
 
 /// The branch a stopped rebase is rebasing (None when it started detached)
@@ -862,6 +989,75 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
             // Moves the reflog, config and HEAD along with it.
             cli::write(dir, &["branch", "-m", from, to], None)?;
         }
+        Step::MoveBranch {
+            operation,
+            name,
+            before,
+            after,
+        } => {
+            let (from, to) = if undo {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            expect_branch(dir, name, Some(from), d)?;
+            // Its files would stay behind.
+            expect_not_checked_out(dir, name, d)?;
+            ensure_commit(dir, to, d)?;
+            let msg = d.reflog(operation);
+            set_ref(
+                dir,
+                &format!("refs/heads/{name}"),
+                Some(to),
+                Some(from),
+                &msg,
+            )?;
+        }
+        Step::Reset {
+            mode,
+            branch,
+            before,
+            after,
+        } => {
+            let (from, to) = if undo {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            ensure_no_operation_in_progress(dir)?;
+            let now = Head {
+                branch: branch.clone(),
+                id: Some(from.clone()),
+            };
+            expect_head(dir, &now, d)?;
+            ensure_commit(dir, to, d)?;
+            match mode {
+                ResetMode::Hard => reset_to(dir, to, force)?,
+                _ => {
+                    cli::write(dir, &["reset", "-q", mode.flag(), to], None)?;
+                }
+            }
+        }
+        Step::CreateTag { name, id } => {
+            let full = format!("refs/tags/{name}");
+            let msg = d.reflog("create tag");
+            let now = resolve(dir, &full)?;
+            if undo {
+                if now.as_ref() != Some(id) {
+                    return Err(stale(
+                        d,
+                        format_args!("the tag {name} was moved or deleted"),
+                    ));
+                }
+                set_ref(dir, &full, None, Some(id), &msg)?;
+            } else {
+                if now.is_some() {
+                    return Err(stale(d, format_args!("a tag named {name} exists again")));
+                }
+                ensure_commit(dir, id, d)?;
+                set_ref(dir, &full, Some(id), None, &msg)?;
+            }
+        }
         Step::MoveHead {
             branch,
             before,
@@ -955,6 +1151,70 @@ mod tests {
         git(&dir, &["switch", "-q", "main"]);
         make_commit(&dir, "a.txt", "main\n", "main work", 3_000);
         dir
+    }
+
+    #[test]
+    fn undo_a_reset_restores_what_it_changed() {
+        let dir = temp_repo("undo-reset");
+        make_commit(&dir, "a.txt", "1\n", "one", 1_000);
+        let one = rev(&dir, "HEAD");
+        make_commit(&dir, "a.txt", "2\n", "two", 2_000);
+        let two = rev(&dir, "HEAD");
+        let read = || fs::read_to_string(dir.join("a.txt")).unwrap();
+
+        // Soft keeps the changes staged, mixed keeps them unstaged.
+        for (mode, staged_after) in [(ResetMode::Soft, "a.txt"), (ResetMode::Mixed, "")] {
+            let step = reset(&dir, &one, mode, Some("main")).unwrap().unwrap();
+            assert_eq!((rev(&dir, "main"), read()), (one.clone(), "2\n".into()));
+            assert_eq!(staged(&dir), staged_after);
+            undo(&dir, &step, false).unwrap();
+            assert_eq!(rev(&dir, "main"), two);
+            assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+        }
+
+        let step = reset(&dir, &one, ResetMode::Hard, Some("main"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((rev(&dir, "main"), read()), (one.clone(), "1\n".into()));
+        // Changes made since are only overwritten when asked.
+        fs::write(dir.join("a.txt"), "later\n").unwrap();
+        let err = undo(&dir, &step, false).unwrap_err().to_string();
+        assert!(err.starts_with(LOCAL_CHANGES), "{err}");
+        undo(&dir, &step, true).unwrap();
+        assert_eq!((rev(&dir, "main"), read()), (two.clone(), "2\n".into()));
+
+        // To where it is: nothing to undo. On another branch: refused.
+        assert_eq!(
+            reset(&dir, &two, ResetMode::Mixed, Some("main")).unwrap(),
+            None
+        );
+        assert!(reset(&dir, &one, ResetMode::Hard, Some("other")).is_err());
+        assert_eq!(rev(&dir, "main"), two);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_are_made_and_undone() {
+        let dir = temp_repo("undo-tag");
+        make_commit(&dir, "a.txt", "1\n", "one", 1_000);
+        let one = rev(&dir, "HEAD");
+        // Signing would need a message, which nobody can type.
+        git(&dir, &["config", "tag.gpgSign", "true"]);
+        let step = create_tag(&dir, "v1.0", &one).unwrap().unwrap();
+        assert_eq!(rev(&dir, "refs/tags/v1.0"), one);
+        for bad in ["v1.0", "", "-d", "a..b", "a b"] {
+            assert!(create_tag(&dir, bad, &one).is_err(), "{bad:?}");
+        }
+        undo(&dir, &step, false).unwrap();
+        assert_eq!(git(&dir, &["tag"]), "");
+        redo(&dir, &step, false).unwrap();
+        assert_eq!(rev(&dir, "refs/tags/v1.0"), one);
+
+        make_commit(&dir, "a.txt", "2\n", "two", 2_000);
+        git(&dir, &["tag", "--no-sign", "-f", "v1.0", "HEAD"]);
+        let err = undo(&dir, &step, false).unwrap_err().to_string();
+        assert!(err.starts_with(STALE), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

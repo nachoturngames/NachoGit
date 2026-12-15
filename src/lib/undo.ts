@@ -65,7 +65,22 @@ export function describeStep(step: UndoStep): string {
       return `renaming ${step.old} to ${step.new}`;
     case "moveHead":
       if (!step.branch) return step.operation;
-      return step.operation === "rebase" ? `rebase of ${step.branch}` : `${step.operation} into ${step.branch}`;
+      switch (step.operation) {
+        case "rebase":
+          return `rebase of ${step.branch}`;
+        case "cherry-pick":
+          return `cherry-pick onto ${step.branch}`;
+        case "revert":
+          return `revert on ${step.branch}`;
+        default:
+          return `${step.operation} into ${step.branch}`;
+      }
+    case "moveBranch":
+      return `${step.operation} into ${step.name}`;
+    case "reset":
+      return `${step.mode} reset of ${step.branch ?? "HEAD"}`;
+    case "createTag":
+      return `creating tag ${step.name}`;
   }
 }
 

@@ -57,7 +57,8 @@ const blamed: Blame = {
 };
 const fileHistory = vi.fn<(...args: unknown[]) => Promise<FileHistory>>(() => Promise.resolve(history));
 const blame = vi.fn<(...args: unknown[]) => Promise<Blame>>(() => Promise.resolve(blamed));
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
   workingStatus: () => Promise.resolve(dirty),

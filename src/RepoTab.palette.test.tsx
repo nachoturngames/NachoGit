@@ -38,7 +38,8 @@ const fileHistory = vi.fn<(...args: unknown[]) => Promise<FileHistory>>(() =>
 const trackedFiles = vi.fn<(...args: unknown[]) => Promise<TrackedFiles>>(() =>
   Promise.resolve({ files: ["src/deep/Widget.tsx"], truncated: false }),
 );
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
   workingStatus: () => Promise.resolve(clean),

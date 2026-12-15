@@ -64,7 +64,14 @@ export function compose(file: ConflictFile, resolutions: (string[] | null)[]): s
 
 /** What "ours" and "theirs" mean in the operation that stopped. */
 export function sideHelp(kind: OperationKind | null): string {
-  return kind === "rebase"
-    ? "In a rebase, ours is the branch you're rebasing onto and theirs is your commit being replayed."
-    : "Ours is the branch you're on; theirs is the branch being merged in.";
+  switch (kind) {
+    case "rebase":
+      return "In a rebase, ours is the branch you're rebasing onto and theirs is your commit being replayed.";
+    case "cherry-pick":
+      return "Ours is the branch you're on; theirs is the commit being copied onto it.";
+    case "revert":
+      return "Ours is the branch you're on; theirs is how it was before the commit being reverted.";
+    default:
+      return "Ours is the branch you're on; theirs is the branch being merged in.";
+  }
 }

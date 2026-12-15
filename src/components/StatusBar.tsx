@@ -8,12 +8,16 @@ interface Props {
   status: WorkingStatus | null;
   /** When this session last fetched or pulled, in ms; null if it hasn't. */
   lastFetch: number | null;
+  /** Why the last background fetch didn't work; null if it did. */
+  fetchProblem: string | null;
   /** Shows the working changes, ready to commit. */
   onShowChanges: () => void;
+  /** Opens the menu for fetching and how often it happens by itself. */
+  onFetchMenu: (e: React.MouseEvent) => void;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
-export function StatusBar({ repo, status, lastFetch, onShowChanges }: Props) {
+export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu }: Props) {
   // Re-render each minute so "Fetched 3 minutes ago" stays true.
   const [, tick] = useState(0);
   useEffect(() => {
@@ -54,7 +58,7 @@ export function StatusBar({ repo, status, lastFetch, onShowChanges }: Props) {
       )}
       <span>
         {unstaged + staged > 0 ? (
-          <button className="status-changes" onClick={onShowChanges} title="Show your changes, ready to commit">
+          <button className="status-button" onClick={onShowChanges} title="Show your changes, ready to commit">
             {unstaged} unstaged · {staged} staged
           </button>
         ) : (
@@ -62,7 +66,17 @@ export function StatusBar({ repo, status, lastFetch, onShowChanges }: Props) {
         )}
       </span>
       <span className="status-spacer" />
-      <span>{lastFetch === null ? "Not fetched this session" : `Fetched ${relativeTime(lastFetch / 1000)}`}</span>
+      <span>
+        <button
+          className={`status-button${fetchProblem ? " status-problem" : ""}`}
+          onClick={onFetchMenu}
+          title={fetchProblem ? `The last fetch in the background failed:\n${fetchProblem}` : "Fetch settings"}
+          aria-haspopup="menu"
+        >
+          {fetchProblem && "Couldn't fetch · "}
+          {lastFetch === null ? "Not fetched this session" : `Fetched ${relativeTime(lastFetch / 1000)}`}
+        </button>
+      </span>
     </footer>
   );
 }

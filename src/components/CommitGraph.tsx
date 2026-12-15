@@ -38,6 +38,9 @@ interface Props {
   onOpenChanges?: () => void;
 }
 
+/** How many rows from the top of the screen to look for one that's still there after a reload. */
+const ANCHOR_ROWS = 30;
+
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
 
 export function CommitGraph(props: Props) {
@@ -76,10 +79,33 @@ export function CommitGraph(props: Props) {
     return map;
   }, [repo.refs, repo.headBranch]);
 
-  // Reset the graph column when a different repository is opened.
+  // Fit the graph column to the repository, until it's been resized by hand.
+  const resizedIn = useRef<string | null>(null);
   useEffect(() => {
-    setGraphW(defaultGraphWidth(repo.graph.width));
+    if (resizedIn.current !== repo.path) setGraphW(defaultGraphWidth(repo.graph.width));
   }, [repo.path, repo.graph.width]);
+
+  // New commits come in above the ones being read. Scrolled down, keep those
+  // where they are on screen; at the top, let the new ones show.
+  const shown = useRef({ path: repo.path, commits, offset });
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { path: repo.path, commits, offset };
+    const el = scrollRef.current;
+    if (!el || before.path !== repo.path || (before.commits === commits && before.offset === offset)) return;
+    const top = Math.floor(el.scrollTop / ROW_H);
+    if (top === 0) return;
+    // The first row on screen may be a commit that's gone, after a rebase say.
+    const visible = before.commits.slice(Math.max(0, top - before.offset), top - before.offset + ANCHOR_ROWS);
+    const rows = new Map(visible.map((c, i) => [c.id, i]));
+    const now = commits.findIndex((c) => rows.has(c.id));
+    if (now < 0) return;
+    const was = top + (rows.get(commits[now].id) ?? 0);
+    const moved = now + offset - was;
+    if (moved === 0) return;
+    el.scrollTop += moved * ROW_H;
+    setScrollTop(el.scrollTop);
+  }, [repo.path, commits, offset]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -169,6 +195,7 @@ export function CommitGraph(props: Props) {
 
   function startResize(e: React.PointerEvent) {
     e.preventDefault();
+    resizedIn.current = repo.path;
     const startX = e.clientX;
     const startW = graphW;
     const maxW = Math.max(MIN_GRAPH_W, GRAPH_PAD * 2 + Math.max(repo.graph.width, 1) * LANE_W);

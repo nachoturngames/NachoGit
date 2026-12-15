@@ -31,7 +31,8 @@ const status: WorkingStatus = {
 const lfsSetUp = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const lfsInfo = vi.fn(() => Promise.resolve(snapshot().lfs));
 const lfsTrack = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot()),
   workingStatus: () => Promise.resolve(status),

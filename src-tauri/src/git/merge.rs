@@ -1,5 +1,5 @@
 //! Merging and rebasing branches, and finishing, skipping or abandoning one
-//! that stopped on conflicts. All through the `git` CLI.
+//! (or a cherry-pick or revert) that stopped on conflicts. All through the `git` CLI.
 //!
 //! Both refuse to start with uncommitted changes to tracked files: a merge
 //! or rebase that stops halfway mixes its conflicts with them, and aborting
@@ -16,17 +16,17 @@ use super::cli::{self, Access};
 use super::rebase;
 use super::status::{self, ChangeKind, WorkingStatus};
 
-/// A merge or rebase that git has stopped in the middle of, usually on
-/// conflicts. Whatever started it: NachoGit, a pull, or a terminal.
+/// A merge, rebase, cherry-pick or revert that git has stopped in the middle
+/// of, usually on conflicts. Whatever started it: NachoGit, a pull, or a terminal.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {
     pub kind: OperationKind,
-    /// A rebase's branch (`feature`); None for a merge, or a rebase of a
+    /// A rebase's branch (`feature`); None for the others, or a rebase of a
     /// detached HEAD.
     pub branch: Option<String>,
-    /// A merge's commit message so far, first line only
-    /// (`Merge branch 'feature' into main`).
+    /// The commit message so far, first line only
+    /// (`Merge branch 'feature' into main`); None for a rebase.
     pub message: Option<String>,
     /// A rebase's position: the commit it stopped on, counting from 1, and
     /// how many it is replaying.
@@ -35,17 +35,22 @@ pub struct Operation {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum OperationKind {
     Merge,
     Rebase,
+    CherryPick,
+    Revert,
 }
 
 impl OperationKind {
-    fn noun(self) -> &'static str {
+    /// What it's called, which is also the git command for it.
+    pub(super) fn noun(self) -> &'static str {
         match self {
             Self::Merge => "merge",
             Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
         }
     }
 }
@@ -62,6 +67,10 @@ pub enum Outcome {
     Merged,
     /// The branch's commits now sit on top of the other one.
     Rebased,
+    /// The commit was copied onto the branch.
+    Picked,
+    /// A commit undoing the other one was made.
+    Reverted,
     /// Abandoned; the branch is back where it was.
     Aborted,
     /// Stopped on conflicts in these files. The operation is still in
@@ -75,13 +84,13 @@ pub enum Outcome {
 pub enum Step {
     /// Stage the resolved files and carry on.
     Continue,
-    /// Leave out the commit the rebase stopped on. Rebase only.
+    /// Leave out the commit it stopped on. Not for a merge.
     Skip,
     /// Put everything back as it was before the operation started.
     Abort,
 }
 
-/// The merge or rebase stopped in `dir`, if any.
+/// The merge, rebase, cherry-pick or revert stopped in `dir`, if any.
 pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
     let git_dir = git_dir(dir)?;
     // A rebase that stops on a merge conflict has no MERGE_HEAD, but check
@@ -114,13 +123,20 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
             total: number(total),
         }));
     }
-    if git_dir.join("MERGE_HEAD").is_file() {
+    for (marker, kind) in [
+        ("MERGE_HEAD", OperationKind::Merge),
+        ("CHERRY_PICK_HEAD", OperationKind::CherryPick),
+        ("REVERT_HEAD", OperationKind::Revert),
+    ] {
+        if !git_dir.join(marker).is_file() {
+            continue;
+        }
         let message = std::fs::read_to_string(git_dir.join("MERGE_MSG"))
             .ok()
             .and_then(|m| m.lines().next().map(|l| l.trim().to_owned()))
             .filter(|l| !l.is_empty());
         return Ok(Some(Operation {
-            kind: OperationKind::Merge,
+            kind,
             branch: None,
             message,
             step: None,
@@ -302,7 +318,7 @@ pub fn resolve(dir: &Path, kind: OperationKind, step: Step) -> Result<Outcome> {
             result?;
             Ok(Outcome::Aborted)
         }
-        (OperationKind::Merge, Step::Skip) => bail!("only a rebase can skip a commit"),
+        (OperationKind::Merge, Step::Skip) => bail!("a merge has no commit to skip"),
         (OperationKind::Rebase, Step::Skip) => run_rebase_step(dir, &["rebase", "--skip"]),
         (OperationKind::Merge, Step::Continue) => {
             stage_resolved(dir, &st)?;
@@ -315,6 +331,13 @@ pub fn resolve(dir: &Path, kind: OperationKind, step: Step) -> Result<Outcome> {
         (OperationKind::Rebase, Step::Continue) => {
             stage_resolved(dir, &st)?;
             run_rebase_step(dir, &["rebase", "--continue"])
+        }
+        (OperationKind::CherryPick | OperationKind::Revert, Step::Skip) => {
+            run_pick_step(dir, kind, "--skip")
+        }
+        (OperationKind::CherryPick | OperationKind::Revert, Step::Continue) => {
+            stage_resolved(dir, &st)?;
+            run_pick_step(dir, kind, "--continue")
         }
     }
 }
@@ -332,6 +355,21 @@ fn run_rebase_step(dir: &Path, args: &[&str]) -> Result<Outcome> {
         Err(e) => match stopped(dir, OperationKind::Rebase)? {
             // Still going but nothing in conflict: git's message says why
             // (often that the resolved commit is now empty, so skip it).
+            Some(Outcome::Conflicts { files }) if !files.is_empty() => {
+                Ok(Outcome::Conflicts { files })
+            }
+            _ => Err(e),
+        },
+    }
+}
+
+/// Carries on a cherry-pick or revert. One started in a terminal may have
+/// more commits to go, and stop again.
+fn run_pick_step(dir: &Path, kind: OperationKind, flag: &str) -> Result<Outcome> {
+    match cli::write_no_editor(dir, &[kind.noun(), flag]) {
+        Ok(_) if kind == OperationKind::Revert => Ok(Outcome::Reverted),
+        Ok(_) => Ok(Outcome::Picked),
+        Err(e) => match stopped(dir, kind)? {
             Some(Outcome::Conflicts { files }) if !files.is_empty() => {
                 Ok(Outcome::Conflicts { files })
             }
