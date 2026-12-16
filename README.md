@@ -28,6 +28,8 @@ xattr -dr com.apple.quarantine /Applications/NachoGit.app
 
 NachoGit uses the `git` on your PATH for every change it makes, so install [Git](https://git-scm.com/downloads) first.
 
+To show how CI went on your commits, NachoGit asks GitHub or GitLab with the account that [`gh`](https://cli.github.com) or [`glab`](https://docs.gitlab.com/cli/) is signed in to, if you have one of them. Without either, everything else works the same.
+
 ## Goals
 
 - A visual commit graph that stays smooth in repositories with 100k+ commits
@@ -35,7 +37,7 @@ NachoGit uses the `git` on your PATH for every change it makes, so install [Git]
 - Stage individual hunks and lines from a diff view
 - Undo and redo for Git operations, backed by the reflog
 - Interactive rebase and merge conflict resolution, all in the GUI
-- GitHub and GitLab integration for pull requests
+- GitHub and GitLab integration: CI status on commits, and pull requests
 
 ## Roadmap
 

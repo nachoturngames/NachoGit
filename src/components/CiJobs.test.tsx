@@ -1,0 +1,96 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CiFeed } from "../lib/ci";
+import type { CiJob, CiJobs as Jobs, CiState } from "../types";
+import { CiJobs } from "./CiJobs";
+import { CiMark } from "./CiMark";
+
+const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+
+const job = (name: string, over: Partial<CiJob> = {}): CiJob => ({
+  name,
+  group: "CI",
+  state: "passed",
+  note: null,
+  url: `https://ci.example/${name}`,
+  started: "2026-12-16T04:00:00Z",
+  finished: "2026-12-16T04:01:20Z",
+  ...over,
+});
+
+function feed(state: CiState, jobs: CiJob[] = []) {
+  const answer: Jobs = { state, jobs, more: false, retryIn: null };
+  const ci = new CiFeed({
+    states: (ids) =>
+      Promise.resolve({ available: true, states: Object.fromEntries(ids.map((id) => [id, state])), retryIn: null }),
+    jobs: () => Promise.resolve(answer),
+    commitTime: () => 0,
+  });
+  ci.run(true);
+  return ci;
+}
+
+beforeEach(() => openUrl.mockClear());
+
+describe("CiJobs", () => {
+  it("lists what ran and opens a job's log", async () => {
+    const user = userEvent.setup();
+    const jobs = [job("test", { state: "failed" }), job("build"), job("review", { url: null, state: "running" })];
+    render(<CiJobs ci={feed("failed", jobs)} id="c1" />);
+    const test = await screen.findByRole("button", { name: /test/ });
+    expect(screen.getByRole("heading")).toHaveTextContent("CI · 1 failed, 1 running, 1 passed");
+    expect(test).toHaveTextContent("1m 20s");
+    await user.click(test);
+    expect(openUrl).toHaveBeenCalledWith("https://ci.example/test");
+    expect(screen.getByRole("button", { name: /review/ })).toBeDisabled();
+  });
+
+  it("keeps a long list short until asked", async () => {
+    const user = userEvent.setup();
+    const jobs = Array.from({ length: 10 }, (_, i) => job(`job-${i}`));
+    render(<CiJobs ci={feed("passed", jobs)} id="c1" />);
+    await user.click(await screen.findByRole("button", { name: "Show 4 more" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(10);
+  });
+});
+
+describe("CiMark", () => {
+  it("shows how CI went, and nothing without it", async () => {
+    const none = feed("none");
+    render(
+      <>
+        <CiMark ci={feed("passed")} id="c1" />
+        <CiMark ci={none} id="c2" />
+      </>,
+    );
+    expect(await screen.findByRole("img", { name: "CI passed" })).toBeVisible();
+    await waitFor(() => expect(none.state("c2")).toBe("none"));
+    expect(screen.getAllByRole("img")).toHaveLength(1);
+  });
+
+  it("only asks for what can be seen in a list that scrolls", async () => {
+    let see: (seen: boolean) => void = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private report: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+        observe(target: Element) {
+          see = (isIntersecting) => this.report([{ target, isIntersecting }]);
+        }
+        unobserve() {}
+      },
+    );
+    const ci = feed("failed");
+    const want = vi.spyOn(ci, "want");
+    render(<CiMark ci={ci} id="c1" scrolls />);
+    expect(want).not.toHaveBeenCalled();
+    see(false);
+    expect(want).not.toHaveBeenCalled();
+    see(true);
+    expect(want).toHaveBeenCalledWith("c1");
+    expect(await screen.findByRole("img", { name: "CI failed" })).toBeVisible();
+    vi.unstubAllGlobals();
+  });
+});

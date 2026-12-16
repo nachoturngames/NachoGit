@@ -508,3 +508,46 @@ export type UndoStep =
       index?: string | null;
     }
   | { kind: "createTag"; name: string; id: string };
+
+/**
+ * How CI went on a commit, all of it taken together. "none" if nothing ran, and "local" if the
+ * commit isn't on a remote yet. Mirrors `CiState` in src-tauri/src/forge/mod.rs.
+ */
+export type CiState = "none" | "passed" | "pending" | "failed" | "local";
+
+/** Mirrors `CiStates` in src-tauri/src/forge/mod.rs. */
+export interface CiStates {
+  /** Whether the repository is on GitHub or GitLab, with an account to ask there. */
+  available: boolean;
+  /** By commit id. Commits that couldn't be asked about aren't in it. */
+  states: Record<string, CiState>;
+  /** In how many seconds to ask again, when not everything was answered. */
+  retryIn: number | null;
+}
+
+/** Mirrors `CiJobs` in src-tauri/src/forge/mod.rs. */
+export interface CiJobs {
+  state: CiState;
+  /** The ones that need a look first. */
+  jobs: CiJob[];
+  /** Whether there are more than are listed. */
+  more: boolean;
+  retryIn: number | null;
+}
+
+export type JobState = "failed" | "warned" | "running" | "waiting" | "cancelled" | "passed" | "skipped";
+
+/** One thing that ran on a commit. Mirrors `CiJob` in src-tauri/src/forge/mod.rs. */
+export interface CiJob {
+  name: string;
+  /** The workflow, stage or app it's part of. */
+  group: string | null;
+  state: JobState;
+  /** What it says about itself. */
+  note: string | null;
+  /** Its log, always a web address. */
+  url: string | null;
+  /** When it started and finished, in ISO 8601. */
+  started: string | null;
+  finished: string | null;
+}

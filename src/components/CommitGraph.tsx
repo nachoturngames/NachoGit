@@ -1,9 +1,11 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefInfo, RepoSnapshot } from "../types";
+import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
 import { fullDate, relativeTime, remoteBranchName, shortId } from "../lib/format";
 import { GRAPH_PAD, GraphIndex, LANE_W, ROW_H, drawGraph } from "../lib/graph";
 import { ThemeContext } from "../lib/theme";
+import { CiMark } from "./CiMark";
 import { Icon } from "./Icon";
 
 const OVERSCAN = 10;
@@ -14,6 +16,7 @@ const MAX_REFS_W = 420;
 const REFS_W_KEY = "nachogit.refsWidth";
 const DEFAULT_LANES = 8;
 const MIN_GRAPH_W = 60;
+const CI_W = 20;
 
 interface Props {
   repo: RepoSnapshot;
@@ -36,6 +39,8 @@ interface Props {
   onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
   /** A click on the WIP row: show the changes and get ready to commit. */
   onOpenChanges?: () => void;
+  /** Marks each commit with how CI went on it. */
+  ci?: CiFeed | null;
 }
 
 /** How many rows from the top of the screen to look for one that's still there after a reload. */
@@ -238,7 +243,7 @@ export function CommitGraph(props: Props) {
     window.addEventListener("pointerup", up);
   }
 
-  const columns = `${refsW}px ${graphW}px minmax(140px, 1fr) 120px 96px 72px`;
+  const columns = `${refsW}px ${graphW}px minmax(140px, 1fr) ${CI_W}px 120px 96px 72px`;
 
   const rows = [];
   for (let i = start; i < end; i++) {
@@ -310,6 +315,7 @@ export function CommitGraph(props: Props) {
         <div className="cell summary" title={c.summary}>
           {c.summary}
         </div>
+        <div className="ci-cell">{props.ci && <CiMark ci={props.ci} id={c.id} />}</div>
         <div className="cell author" title={c.author}>
           {c.author}
         </div>
@@ -339,6 +345,7 @@ export function CommitGraph(props: Props) {
           <span className="resize-handle" onPointerDown={startResize} title="Drag to resize" />
         </div>
         <div className="cell">Commit message</div>
+        <div />
         <div className="cell">Author</div>
         <div className="cell">Date</div>
         <div className="cell">Commit</div>

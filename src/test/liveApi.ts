@@ -6,6 +6,8 @@
 export const liveApi = {
   watchRepo: () => () => {},
   listRefs: () => Promise.reject(new Error("not part of this test")),
+  ciStates: () => Promise.resolve({ available: false, states: {}, retryIn: null }),
+  ciJobs: () => Promise.resolve(null),
   fetchInBackground: () => {
     let cancel = () => {};
     const done = new Promise<void>((_, reject) => {

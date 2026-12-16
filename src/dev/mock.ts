@@ -37,6 +37,36 @@ function trackedFiles() {
   return { files: [...files].sort(), truncated: false };
 }
 
+/** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
+function ciOf(id: string) {
+  const row = snapshot.commits.findIndex((c) => c.id === id);
+  return row === 0 ? "pending" : row % 7 === 3 ? "failed" : row % 11 === 5 ? "none" : "passed";
+}
+
+function ciJobsOf(id: string) {
+  const state = ciOf(id);
+  const job = (name: string, how: string, minutes: number | null, group = "CI · push") => ({
+    name,
+    group,
+    state: how,
+    note: null,
+    url: "https://github.com/nachoturngames/NachoGit/actions",
+    started: "2026-12-16T04:00:00Z",
+    finished: minutes === null ? null : new Date(Date.UTC(2026, 11, 16, 4, minutes, 12)).toISOString(),
+  });
+  const jobs = [
+    job("rust (windows-latest)", state === "failed" ? "failed" : state === "pending" ? "running" : "passed", null),
+    job("rust (ubuntu-22.04)", state === "pending" ? "waiting" : "passed", state === "pending" ? null : 4),
+    job("frontend", "passed", 0),
+    job("rust (macos-latest)", "passed", 6),
+    job("bundle (macos-latest, --target universal-apple-darwin)", "passed", 9, "Release · pull_request"),
+    job("cargo-deny (advisories)", "passed", 0),
+    job("cargo-deny (bans licenses sources)", "passed", 0),
+    job("CodeRabbit", "skipped", null, "coderabbitai"),
+  ];
+  return { state, jobs, more: false, retryIn: null };
+}
+
 mockWindows("main");
 mockIPC(
   (cmd, raw) => {
@@ -61,6 +91,12 @@ mockIPC(
         return blameOf(args.file);
       case "tracked_files":
         return trackedFiles();
+      case "ci_states": {
+        const ids = args.ids as unknown as string[];
+        return { available: true, states: Object.fromEntries(ids.map((id) => [id, ciOf(id)])), retryIn: null };
+      }
+      case "ci_jobs":
+        return ciJobsOf(args.id);
       default:
         return null;
     }

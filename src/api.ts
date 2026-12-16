@@ -5,6 +5,8 @@ import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
   Blame,
   CheckoutTarget,
+  CiJobs,
+  CiStates,
   CloneProgress,
   CommitDetails,
   ConflictFile,
@@ -471,6 +473,16 @@ export function pull(path: string, mode: PullMode, branch: string | null = null)
  */
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });
+}
+
+/** How CI went on the commits `ids`. Having no one to ask, or no connection, isn't an error. */
+export function ciStates(path: string, ids: string[]): Promise<CiStates> {
+  return invoke("ci_states", { path, ids });
+}
+
+/** What ran on the commit `id`, or null when there's no one to ask. */
+export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
+  return invoke("ci_jobs", { path, id });
 }
 
 /** Opens the folder with NachoGit's log files, for attaching one to a bug report. */

@@ -57,6 +57,7 @@ const PATHS = {
   command: <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />,
   chevron: <path d="M6 9l6 6 6-6" />,
   check: <path d="M5 12l5 5 9-10" />,
+  cross: <path d="M6 6l12 12M18 6L6 18" />,
   tag: (
     <>
       <path d="M3 12V4h8l10 10-8 8z" />

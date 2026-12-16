@@ -1,10 +1,12 @@
 import { useContext, useMemo, useRef, useState } from "react";
+import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
 import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
 import { submoduleStatus, submoduleTitle } from "../lib/submodule";
 import type { RefInfo, RepoSnapshot, StashInfo, SubmoduleInfo, WorktreeInfo } from "../types";
+import { CiMark } from "./CiMark";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -35,6 +37,8 @@ interface Props {
   onSubmoduleMenu?: (e: React.MouseEvent, submodule: SubmoduleInfo) => void;
   /** The + on the Submodules header; undefined shows it disabled. */
   onAddSubmodule?: () => void;
+  /** Marks each branch with how CI went on its newest commit. */
+  ci?: CiFeed | null;
 }
 
 export function Sidebar(props: Props) {
@@ -101,6 +105,7 @@ export function Sidebar(props: Props) {
         active={isHead}
         dot={dot(r)}
         meta={isHead && ahead > 0 ? `↑${ahead}` : elsewhere ? folderName(elsewhere.path) : undefined}
+        mark={props.ci && <CiMark ci={props.ci} id={r.target} scrolls />}
         title={
           isHead
             ? `${r.short} (checked out)`
@@ -370,6 +375,8 @@ function Item(props: {
   dot?: string;
   icon?: "tag" | "stash" | "folder";
   meta?: string;
+  /** At the very end of the row. */
+  mark?: React.ReactNode;
   active?: boolean;
   /** Dims the row, for something that's gone missing or isn't there yet. */
   faded?: boolean;
@@ -405,6 +412,7 @@ function Item(props: {
       </span>
       <span className="item-label">{props.label}</span>
       {props.meta && <span className="item-meta">{props.meta}</span>}
+      {props.mark}
     </button>
   );
 }
