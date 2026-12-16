@@ -26,6 +26,12 @@ const PATHS = {
       <path d="M4 4h16" />
     </>
   ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 4v7h-7" />
+    </>
+  ),
   sync: (
     <>
       <path d="M7 4v14" />
@@ -91,6 +97,14 @@ const PATHS = {
   cloud: <path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z" />,
   folder: <path d="M3 6h6l2 2h10v11H3z" />,
   pencil: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
+  terminal: (
+    <>
+      <path d="M5 7l5 5-5 5" />
+      <path d="M13 18h7" />
+    </>
+  ),
+  play: <path d="M7 4.5v15l12-7.5z" />,
+  stop: <path d="M6 6h12v12H6z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   back: <path d="M15 18l-6-6 6-6" />,
   grip: (

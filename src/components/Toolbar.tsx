@@ -7,6 +7,7 @@ import { historyTitle } from "../lib/undo";
 import { useMinuteTick } from "../useMinuteTick";
 import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
+import { TOGGLE_KEYS } from "../lib/terminalKeys";
 import { Icon, Logo } from "./Icon";
 import { TabActive } from "./TabActive";
 
@@ -41,6 +42,8 @@ interface Props {
   onOpen: () => void;
   onOpenPath: (path: string) => void;
   onClone: () => void;
+  /** Asks for a folder to make a repository. */
+  onCreate: () => void;
   onCheckoutBranch: (name: string) => void;
   /** Pulls the way `pullMode` says, then pushes. */
   onSync: () => void;
@@ -55,6 +58,7 @@ interface Props {
   onMenu: (menu: MenuSpec) => void;
   /** Opens the command palette. */
   onPalette: () => void;
+  terminal?: { open: boolean; onToggle: () => void };
 }
 
 /** ⌘F (Ctrl+F elsewhere) in the tab on screen puts the cursor in commit search. */
@@ -199,6 +203,7 @@ export function Toolbar(props: Props) {
       ...(others.length > 0 ? (["separator"] as const) : []),
       { label: "Open a repository…", onSelect: props.onOpen },
       { label: "Clone a repository…", onSelect: props.onClone },
+      { label: "Create a repository…", onSelect: props.onCreate },
     ]);
   }
 
@@ -344,6 +349,17 @@ export function Toolbar(props: Props) {
         >
           <Icon name="command" size={17} />
         </button>
+        {repo && props.terminal && (
+          <button
+            className="tool"
+            onClick={props.terminal.onToggle}
+            aria-label="Terminal"
+            aria-pressed={props.terminal.open}
+            title={`${props.terminal.open ? "Hide" : "Show"} the terminal (${TOGGLE_KEYS})`}
+          >
+            <Icon name="terminal" size={17} />
+          </button>
+        )}
       </nav>
 
       {repo && (

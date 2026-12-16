@@ -14,10 +14,12 @@ interface Props {
   onShowChanges: () => void;
   /** Opens the menu for fetching and how often it happens by itself. */
   onFetchMenu: (e: React.MouseEvent) => void;
+  /** How the commands started in the terminal are doing. */
+  terminal?: React.ReactNode;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
-export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu }: Props) {
+export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu, terminal }: Props) {
   useMinuteTick();
 
   const branch = status ? status.headBranch : repo.headBranch;
@@ -62,6 +64,7 @@ export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges
         )}
       </span>
       <span className="status-spacer" />
+      {terminal}
       <span>
         <button
           className={`status-button${fetchProblem ? " status-problem" : ""}`}

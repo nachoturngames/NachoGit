@@ -33,6 +33,7 @@ function renderToolbar(active: boolean) {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
+        onCreate={vi.fn()}
         lastFetch={null}
         fetchProblem={null}
         onSync={vi.fn()}

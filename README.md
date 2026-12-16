@@ -38,6 +38,7 @@ To show how CI went on your commits, NachoGit asks GitHub or GitLab. Sign in fro
 - Undo and redo for Git operations, backed by the reflog
 - Interactive rebase and merge conflict resolution, all in the GUI
 - GitHub and GitLab integration: CI status on commits, and pull requests
+- Terminals in the app, and saved commands to run dev servers next to the branch they're on
 
 ## Roadmap
 

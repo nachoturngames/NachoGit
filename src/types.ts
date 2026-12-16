@@ -480,6 +480,15 @@ export type DiffTarget =
     }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
 
+/** What making a folder a repository would come to. Mirrors src-tauri/src/git/create.rs. */
+export interface NewRepo {
+  /** The branch it starts on. */
+  branch: string;
+  hasFiles: boolean;
+  /** The repository the folder is inside, if it is. */
+  inside: string | null;
+}
+
 /** One side of an image's diff. `size` is in bytes, of the large file when it's stored with Git LFS. */
 export type ImageVersion = { size: number } & (
   { state: "ready"; /** In base64. */ data: string } | { state: "tooLarge" } | { state: "notDownloaded" }
@@ -559,6 +568,33 @@ export type UndoStep =
     }
   | { kind: "createTag"; name: string; id: string }
   | { kind: "deleteTag"; name: string; id: string };
+
+/** What to start in a terminal. Mirrors `Options` in src-tauri/src/terminal/mod.rs. */
+export interface TerminalOptions {
+  /** What to call it when asking whether to stop it. */
+  name: string;
+  cwd: string;
+  /** The command to run, or null for a shell to type in. */
+  command: string | null;
+  cols: number;
+  rows: number;
+}
+
+export interface TerminalExit {
+  code: number;
+  /** What ended it, if that was a signal. */
+  signal: string | null;
+}
+
+export interface BusyTerminal {
+  id: number;
+  name: string;
+}
+
+export interface SuggestedCommand {
+  name: string;
+  command: string;
+}
 
 /**
  * How CI went on a commit, all of it taken together. "none" if nothing ran, and "local" if the

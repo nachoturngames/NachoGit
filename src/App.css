@@ -78,6 +78,26 @@
   --conflict-open: rgb(229 115 115 / 0.6);
   --conflict-done: rgb(129 199 132 / 0.6);
 
+  /* The terminal's 16 colors. Its background, text and cursor are the app's. */
+  --term-black: #3b4048;
+  --term-red: #e57373;
+  --term-green: #aed581;
+  --term-yellow: #ffd54f;
+  --term-blue: #64b5f6;
+  --term-magenta: #ce93d8;
+  --term-cyan: #4dd0e1;
+  --term-white: #c9ccd1;
+  --term-bright-black: #7d838d;
+  --term-bright-red: #ef9a9a;
+  --term-bright-green: #c5e1a5;
+  --term-bright-yellow: #ffe082;
+  --term-bright-blue: #90caf9;
+  --term-bright-magenta: #e1bee7;
+  --term-bright-cyan: #80deea;
+  --term-bright-white: #ffffff;
+  --term-scrollbar: rgb(255 255 255 / 0.12);
+  --term-scrollbar-hover: rgb(255 255 255 / 0.24);
+
   --overlay: rgb(0 0 0 / 0.4);
   --shadow: rgb(0 0 0 / 0.45);
 
@@ -163,6 +183,25 @@
   --conflict-open: rgb(192 57 43 / 0.5);
   --conflict-done: rgb(59 122 30 / 0.5);
 
+  --term-black: #1f1d1a;
+  --term-red: #c0392b;
+  --term-green: #3b7a1e;
+  --term-yellow: #94570a;
+  --term-blue: #1565c0;
+  --term-magenta: #8e24aa;
+  --term-cyan: #00707f;
+  --term-white: #6b665d;
+  --term-bright-black: #6b665d;
+  --term-bright-red: #d04433;
+  --term-bright-green: #4b8f2b;
+  --term-bright-yellow: #a86a10;
+  --term-bright-blue: #2478d4;
+  --term-bright-magenta: #a83cc4;
+  --term-bright-cyan: #0b8798;
+  --term-bright-white: #a39e94;
+  --term-scrollbar: rgb(31 29 26 / 0.15);
+  --term-scrollbar-hover: rgb(31 29 26 / 0.3);
+
   --overlay: rgb(31 29 26 / 0.25);
   --shadow: rgb(31 29 26 / 0.18);
 
@@ -236,11 +275,12 @@ code,
   display: grid;
   /* PanelResizer sets --details-w. */
   grid-template-columns: 220px minmax(0, 1fr) min(var(--details-w, 320px), 50vw);
-  grid-template-rows: 52px auto minmax(0, 1fr) 26px;
+  grid-template-rows: 52px auto minmax(0, 1fr) auto 26px;
   grid-template-areas:
     "toolbar toolbar toolbar"
     "banner banner banner"
     "sidebar graph details"
+    "terminal terminal terminal"
     "status status status";
 }
 
@@ -362,6 +402,10 @@ code,
 
 .tool:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.tool[aria-pressed="true"] {
+  background: var(--selected);
 }
 
 .tool:disabled {
@@ -1416,7 +1460,8 @@ body.ref-dragging * {
 }
 
 .file-section {
-  min-height: 0;
+  /* The panel scrolls instead. */
+  flex-shrink: 0;
 }
 
 .file-section-head {
@@ -1865,10 +1910,10 @@ kbd {
 
 /* It takes the window over; what's behind it keeps its place and size. */
 .shell.resolving {
-  grid-template-rows: 0 auto minmax(0, 1fr) 0;
+  grid-template-rows: 0 auto minmax(0, 1fr) 0 0;
 }
 
-.shell.resolving > :is(.toolbar, .sidebar, .graph, .details, .panel-resizer, .status-bar) {
+.shell.resolving > :is(.toolbar, .sidebar, .graph, .details, .panel-resizer, .terminal-panel, .status-bar) {
   visibility: hidden;
   overflow: hidden;
 }
@@ -4132,4 +4177,218 @@ body.resizing {
     min-width: 150px;
     gap: 6px;
   }
+}
+
+/* ---------- Terminal ---------- */
+
+.terminal-panel {
+  position: relative;
+  grid-area: terminal;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.terminal-resizer {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.terminal-resizer:hover,
+body.resizing-rows .terminal-resizer {
+  background: var(--brand);
+  opacity: 0.5;
+}
+
+body.resizing-rows {
+  cursor: row-resize;
+}
+
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--toolbar);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.terminal-tabs {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.terminal-tab,
+.terminal-add,
+.terminal-action,
+.terminal-icon,
+.terminal-close {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.terminal-tab-label {
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.terminal-tab:hover,
+.terminal-add:hover,
+.terminal-action:hover:not(:disabled),
+.terminal-icon:hover,
+.terminal-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.terminal-tab[aria-selected="true"] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.terminal-action {
+  color: var(--text-soft);
+}
+
+.terminal-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.terminal-actions {
+  display: flex;
+  flex: none;
+}
+
+.terminal-shell {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.terminal-close {
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.terminal-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.terminal-view {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 4px 4px 10px;
+}
+
+.terminal-screen {
+  height: 100%;
+}
+
+/* As thin as the app's other scrollbars; xterm sets its size inline. */
+.terminal-screen .scrollbar.vertical > .slider {
+  left: 4px !important;
+  width: 8px !important;
+  border-radius: 4px;
+}
+
+.terminal-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* How a command is doing. */
+.run-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.run-idle {
+  border: 1px solid var(--muted);
+  background: none;
+}
+
+.run-running {
+  background: var(--ok);
+}
+
+.run-stopping {
+  background: var(--mod);
+}
+
+.run-crashed {
+  border-radius: 1px;
+  background: var(--danger);
+}
+
+.terminal-status {
+  display: inline-flex;
+  gap: 18px;
+}
+
+.terminal-status .status-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.run-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.run-suggestions button {
+  padding: 3px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dialog-message ul {
+  margin: 6px 0;
+  padding-left: 18px;
+  color: var(--text);
 }

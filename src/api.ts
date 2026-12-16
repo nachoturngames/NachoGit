@@ -21,8 +21,10 @@ import type {
   HunkPick,
   ImageVersions,
   LfsInfo,
+  NewRepo,
   NewWorktree,
   Integration,
+  BusyTerminal,
   OperationKind,
   OperationStep,
   PullMode,
@@ -35,6 +37,9 @@ import type {
   SignInResult,
   SearchKind,
   SubmoduleInfo,
+  SuggestedCommand,
+  TerminalExit,
+  TerminalOptions,
   TodoItem,
   TrackedFiles,
   UndoStep,
@@ -98,6 +103,30 @@ export async function pickRepoFolder(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: "Open a Git repository" });
   return typeof picked === "string" ? picked : null;
 }
+
+/** Shows a folder picker for where to start a repository. Resolves to null if the user cancels. */
+export async function pickNewRepoFolder(): Promise<string | null> {
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    canCreateDirectories: true,
+    title: "Choose a folder for the new repository",
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** What making the folder at `path` a repository would come to. Rejects if it can't be one; see ALREADY_REPO. */
+export function checkNewRepo(path: string): Promise<NewRepo> {
+  return invoke("check_new_repo", { path });
+}
+
+/** Makes the folder at `path` a repository with no commits. Files in it stay as they are. */
+export function createRepo(path: string): Promise<void> {
+  return invoke("create_repo", { path });
+}
+
+/** In the error when a folder that's to become a repository is one. Mirrors `check` in create.rs. */
+export const ALREADY_REPO = "is already a repository";
 
 /** Shows a folder picker for where to clone. Resolves to null if the user cancels. */
 export async function pickCloneFolder(start: string | null): Promise<string | null> {
@@ -547,6 +576,58 @@ export function pull(path: string, mode: PullMode, branch: string | null = null)
  */
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });
+}
+
+let nextTerminalId = 1;
+
+/**
+ * Starts a shell, or a command in one. `onOutput` gets what it prints, and `onExit` how it ended
+ * once all of that has come. `started` rejects if it couldn't be started.
+ */
+export function startTerminal(
+  options: TerminalOptions,
+  onOutput: (data: Uint8Array) => void,
+  onExit: (exit: TerminalExit) => void,
+): { id: number; started: Promise<void> } {
+  const id = nextTerminalId++;
+  const channel = new Channel<ArrayBuffer | TerminalExit>();
+  channel.onmessage = (message) => {
+    if (message instanceof ArrayBuffer) onOutput(new Uint8Array(message));
+    else onExit(message);
+  };
+  return { id, started: invoke("start_terminal", { id, options, onEvent: channel }) };
+}
+
+/** Types `data` into a terminal. */
+export function writeTerminal(id: number, data: string): Promise<void> {
+  return invoke("write_terminal", { id, data });
+}
+
+export function resizeTerminal(id: number, cols: number, rows: number): Promise<void> {
+  return invoke("resize_terminal", { id, cols, rows });
+}
+
+/** Says that many more bytes of a terminal's output are on screen. It waits for this when far ahead. */
+export function terminalTakenIn(id: number, bytes: number): Promise<void> {
+  return invoke("terminal_taken_in", { id, bytes });
+}
+
+/**
+ * Ends everything started in a terminal. Resolves once it's all gone. `now` doesn't give it time to
+ * clean up first.
+ */
+export function stopTerminal(id: number, now: boolean): Promise<void> {
+  return invoke("stop_terminal", { id, now });
+}
+
+/** The terminals that stopping would interrupt, in every tab. */
+export function busyTerminals(): Promise<BusyTerminal[]> {
+  return invoke("busy_terminals");
+}
+
+/** Commands to offer for the project at `path`, such as its package.json scripts. Runs nothing. */
+export function suggestCommands(path: string): Promise<SuggestedCommand[]> {
+  return invoke("suggest_commands", { path });
 }
 
 /** How CI went on the commits `ids`. Having no one to ask, or no connection, isn't an error. */

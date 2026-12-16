@@ -33,6 +33,17 @@ const status: WorkingStatus = {
   operation: null,
 };
 
+const terminals: CommandContext["terminals"] = {
+  open: false,
+  services: [],
+  toggle: vi.fn(),
+  newShell: vi.fn(),
+  show: vi.fn(),
+  start: vi.fn(),
+  stop: vi.fn(),
+  restart: vi.fn(),
+};
+
 function context(over: Partial<CommandContext> = {}): CommandContext {
   return {
     repo,
@@ -61,9 +72,11 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     searchCommits: vi.fn(),
     searchCode: vi.fn(),
     reload: vi.fn(),
+    terminals,
     open: vi.fn(),
     openPath: vi.fn(),
     clone: vi.fn(),
+    create: vi.fn(),
     account: vi.fn(),
     checkout: vi.fn(),
     autoFetch: 2,
@@ -120,12 +133,13 @@ describe("buildCommands", () => {
     expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
   });
 
-  it("offers only opening, cloning and settings without a repository", () => {
+  it("offers only opening, cloning, creating and settings without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
     expect(buildCommands(ctx).map((c) => c.label)).toEqual([
       "Open other",
       "Open a repository…",
       "Clone a repository…",
+      "Create a repository…",
       "GitHub account…",
       "GitLab account…",
       "Self-hosted GitLab…",
@@ -277,5 +291,22 @@ describe("searchPalette", () => {
     const s = sources();
     searchPalette(s, "readme")[0].run();
     expect(s.onFile).toHaveBeenCalledWith("README.md", false);
+  });
+
+  it("starts, stops and restarts saved commands", () => {
+    const service = (id: string, status: "idle" | "running" | "stopping") => ({
+      command: { id, name: id, command: `pnpm ${id}` },
+      status,
+      exitCode: null,
+      session: null,
+    });
+    const services = [service("web", "idle"), service("api", "running"), service("db", "stopping")];
+    const commands = buildCommands(context({ terminals: { ...terminals, services } }));
+    const found = commands.filter((c) => c.key.startsWith("run:"));
+    expect(found.map((c) => c.label)).toEqual(["Start web", "Stop api", "Restart api", "Stop db", "Restart db"]);
+    expect(found.filter((c) => c.disabled).map((c) => c.label)).toEqual(["Stop db", "Restart db"]);
+    found[0].run();
+    expect(terminals.start).toHaveBeenCalledWith("web");
+    expect(terminals.show).toHaveBeenCalledWith("web");
   });
 });
