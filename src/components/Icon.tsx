@@ -81,6 +81,7 @@ const PATHS = {
   up: <path d="M6 15l6-6 6 6" />,
   swap: <path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" />,
   check: <path d="M5 12l5 5 9-10" />,
+  cross: <path d="M6 6l12 12M18 6L6 18" />,
   tag: (
     <>
       <path d="M3 12V4h8l10 10-8 8z" />

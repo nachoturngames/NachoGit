@@ -1,0 +1,293 @@
+//! Which of a repository's remotes are on GitHub or GitLab, read from their
+//! URLs.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::Result;
+
+use super::accounts::Host;
+use super::{Kind, Project};
+use crate::git::cli;
+
+/// The projects to ask about a repository's commits. Someone who adds a
+/// remote for every contributor shouldn't have all of them asked.
+const MAX_PROJECTS: usize = 3;
+
+/// The GitHub and GitLab projects the remotes of the repository at `dir`
+/// point at, the likeliest to run its CI first. `hosts` are the ones some
+/// account is signed in to, which is how a self-hosted one is recognised.
+pub fn projects(dir: &Path, hosts: &[Host]) -> Result<Vec<Project>> {
+    // Unlike the config, this applies `url.<base>.insteadOf`.
+    let out = cli::read(dir, &["remote", "-v"])?;
+    let remotes = parse_remotes(&String::from_utf8_lossy(&out));
+    Ok(detect(remotes, hosts, ssh_host_name))
+}
+
+/// Reads `git remote -v`: `name<TAB>url (fetch)`, with a partial clone's
+/// filter after that.
+fn parse_remotes(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let end = rest.rfind(" (fetch)")?;
+            Some((name.to_owned(), rest[..end].to_owned()))
+        })
+        .collect()
+}
+
+/// `alias` gives the real host behind a name from the user's SSH config.
+fn detect(
+    mut remotes: Vec<(String, String)>,
+    hosts: &[Host],
+    alias: impl Fn(&str) -> Option<String>,
+) -> Vec<Project> {
+    remotes.sort_by_key(|(name, _)| match name.as_str() {
+        "origin" => 0,
+        "upstream" => 1,
+        _ => 2,
+    });
+    let mut found: Vec<Project> = Vec::new();
+    for (_, url) in remotes {
+        if found.len() == MAX_PROJECTS {
+            break;
+        }
+        let Some(address) = parse_url(&url) else {
+            continue;
+        };
+        let known = known_host(&address.host, hosts).or_else(|| {
+            // `git@github-work:…`, as people with two accounts have it.
+            let real = address.ssh.then(|| alias(&address.host)).flatten()?;
+            known_host(&real.to_ascii_lowercase(), hosts)
+        });
+        let Some((kind, host)) = known else {
+            continue;
+        };
+        let parts = address.path.split('/').count();
+        if parts < 2 || (kind == Kind::GitHub && parts != 2) {
+            continue;
+        }
+        let project = Project {
+            kind,
+            host,
+            path: address.path,
+        };
+        if !found.contains(&project) {
+            found.push(project);
+        }
+    }
+    found
+}
+
+/// What runs on `name`, and the name its API goes by, if it's a host we know.
+fn known_host(name: &str, hosts: &[Host]) -> Option<(Kind, String)> {
+    match name {
+        // The second of each is for SSH over port 443.
+        "github.com" | "ssh.github.com" | "www.github.com" => {
+            return Some((Kind::GitHub, "github.com".to_owned()));
+        }
+        "gitlab.com" | "altssh.gitlab.com" => {
+            return Some((Kind::GitLab, "gitlab.com".to_owned()));
+        }
+        _ => {}
+    }
+    hosts
+        .iter()
+        .find(|h| h.name == name || h.ssh_name.as_deref() == Some(name))
+        .map(|h| (h.kind, h.name.clone()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Address {
+    /// In lower case, with the port if the URL is a web one that has one.
+    host: String,
+    /// `owner/repo`, or `group/subgroup/repo`.
+    path: String,
+    ssh: bool,
+}
+
+fn parse_url(url: &str) -> Option<Address> {
+    let (ssh, authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
+        let ssh = match scheme.to_ascii_lowercase().as_str() {
+            "https" | "http" | "git" => false,
+            "ssh" | "git+ssh" | "ssh+git" => true,
+            _ => return None,
+        };
+        let (authority, path) = rest.split_once('/')?;
+        (ssh, authority, path)
+    } else {
+        // `git@host:owner/repo`. A slash before the colon makes it a path.
+        let (authority, path) = url.split_once(':')?;
+        // `C:\code` or `C:/code`.
+        if authority.contains(['/', '\\']) || authority.len() == 1 {
+            return None;
+        }
+        (true, authority, path)
+    };
+    // A user name, and maybe a password, can come before the host.
+    let host = authority.rsplit('@').next()?;
+    // SSH's port says nothing about the web server.
+    let host = if ssh { host.split(':').next()? } else { host };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':');
+    if host.is_empty() || host.starts_with('-') || !host.chars().all(plain) {
+        return None;
+    }
+    if path.split('/').any(str::is_empty) {
+        return None;
+    }
+    Some(Address {
+        host: host.to_ascii_lowercase(),
+        path: path.to_owned(),
+        ssh,
+    })
+}
+
+/// The host that `name` stands for in the user's SSH config. This reads the
+/// config without connecting to anything.
+fn ssh_host_name(name: &str) -> Option<String> {
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-G", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    super::accounts::no_window(&mut cmd);
+    let out = cmd.output().ok().filter(|out| out.status.success())?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("hostname "))
+        .map(|host| host.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(kind: Kind, name: &str, ssh_name: Option<&str>) -> Host {
+        Host {
+            kind,
+            name: name.to_owned(),
+            ssh_name: ssh_name.map(str::to_owned),
+        }
+    }
+
+    fn found(urls: &[(&str, &str)], hosts: &[Host]) -> Vec<String> {
+        let remotes = urls
+            .iter()
+            .map(|(name, url)| ((*name).to_owned(), (*url).to_owned()))
+            .collect();
+        let alias = |name: &str| (name == "github-work").then(|| "GitHub.com".to_owned());
+        detect(remotes, hosts, alias)
+            .iter()
+            .map(|p| format!("{:?} {} {}", p.kind, p.host, p.path))
+            .collect()
+    }
+
+    fn one(url: &str) -> String {
+        found(&[("origin", url)], &[]).join(", ")
+    }
+
+    #[test]
+    fn reads_every_way_to_write_a_url() {
+        let expected = "GitHub github.com owner/repo";
+        for url in [
+            "https://github.com/owner/repo.git",
+            "https://github.com/owner/repo",
+            "https://github.com/owner/repo/",
+            "https://me:secret@GitHub.com/owner/repo.git",
+            "git@github.com:owner/repo.git",
+            "github.com:owner/repo",
+            "ssh://git@github.com/owner/repo.git",
+            "ssh://git@ssh.github.com:443/owner/repo.git",
+            "git://github.com/owner/repo.git",
+            "git@github-work:owner/repo.git",
+        ] {
+            assert_eq!(one(url), expected, "{url}");
+        }
+        assert_eq!(
+            one("git@gitlab.com:group/sub/repo.git"),
+            "GitLab gitlab.com group/sub/repo"
+        );
+    }
+
+    #[test]
+    fn leaves_other_remotes_alone() {
+        for url in [
+            "https://bitbucket.org/owner/repo.git",
+            "https://github.com.evil.example/owner/repo.git",
+            "https://evil.example/github.com/repo.git",
+            "git@example.com:owner/repo.git",
+            "https://github.com/owner",
+            "https://github.com/owner/repo/more",
+            "https://github.com//repo",
+            "/srv/git/repo.git",
+            "../repo",
+            "C:\\code\\repo",
+            "C:/code/repo",
+            "file:///srv/git/repo.git",
+            "ssh://-oProxyCommand=x/owner/repo",
+        ] {
+            assert_eq!(one(url), "", "{url}");
+        }
+    }
+
+    #[test]
+    fn knows_the_hosts_an_account_is_signed_in_to() {
+        let hosts = [
+            host(Kind::GitHub, "github.corp.example", None),
+            host(
+                Kind::GitLab,
+                "gitlab.corp.example",
+                Some("ssh.corp.example"),
+            ),
+            host(Kind::GitLab, "code.example:8443", None),
+        ];
+        let urls = [
+            ("a", "https://github.corp.example/owner/repo"),
+            ("b", "git@ssh.corp.example:group/repo.git"),
+            ("c", "https://code.example:8443/group/repo.git"),
+        ];
+        assert_eq!(
+            found(&urls, &hosts),
+            [
+                "GitHub github.corp.example owner/repo",
+                "GitLab gitlab.corp.example group/repo",
+                "GitLab code.example:8443 group/repo",
+            ]
+        );
+    }
+
+    #[test]
+    fn asks_origin_and_upstream_first_and_not_too_many() {
+        let urls = [
+            ("ana", "https://github.com/ana/repo"),
+            ("ben", "https://github.com/ben/repo"),
+            ("upstream", "https://github.com/main/repo"),
+            ("origin", "https://github.com/me/repo"),
+            ("mirror", "git@github.com:me/repo.git"),
+        ];
+        assert_eq!(
+            found(&urls, &[]),
+            [
+                "GitHub github.com me/repo",
+                "GitHub github.com main/repo",
+                "GitHub github.com ana/repo",
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_git_remote_output() {
+        let text = "origin\tgit@github.com:a/b.git (fetch) [blob:none]\n\
+                    origin\tgit@github.com:a/b.git (push)\n\
+                    disk\t/srv/my repo (fetch)\n";
+        assert_eq!(
+            parse_remotes(text),
+            [
+                ("origin".to_owned(), "git@github.com:a/b.git".to_owned()),
+                ("disk".to_owned(), "/srv/my repo".to_owned()),
+            ]
+        );
+    }
+}

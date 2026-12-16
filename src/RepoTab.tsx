@@ -91,6 +91,7 @@ import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
+import { useCi } from "./useCi";
 import { useCommitSearch } from "./useCommitSearch";
 import type {
   CheckoutTarget,
@@ -531,6 +532,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     onFetched: () => void catchUp(),
   });
   const autoFetchEvery = useAutoFetchMinutes();
+  const ci = useCi(repo, active, rowById);
 
   // Notice what a terminal or an editor changes as it happens, whether or
   // not the window has focus.
@@ -2329,6 +2331,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onRemoteMenu={remoteMenu}
               onAddRemote={openRemoteDialog}
               onAddSubmodule={repo.headId !== null ? openSubmoduleDialog : undefined}
+              ci={ci}
             />
             <main className="graph">
               {diffTarget ? (
@@ -2378,6 +2381,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onCommitMenu={commitMenu}
                   onRefDragStart={startDrag}
                   onOpenChanges={showChanges}
+                  ci={ci}
                 />
               )}
             </main>
@@ -2420,6 +2424,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 error={detailsError}
                 onJump={jumpTo}
                 openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
+                ci={ci}
                 onOpenFile={(f) =>
                   details && openDiff({ kind: "commit", id: details.id, file: f.path, oldFile: f.oldPath })
                 }

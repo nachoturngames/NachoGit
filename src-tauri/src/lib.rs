@@ -1,3 +1,4 @@
+mod forge;
 mod git;
 
 use std::collections::HashMap;
@@ -5,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use forge::{CiJobs, CiStates, Forge};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
@@ -674,6 +676,28 @@ fn cancel_clone(clones: tauri::State<'_, Clones>, id: u64) {
     }
 }
 
+/// How CI went on the commits `ids`, for those that are on GitHub or GitLab.
+#[tauri::command]
+async fn ci_states(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    ids: Vec<String>,
+) -> Result<CiStates, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.ci_states(&path, &ids)).await
+}
+
+/// The CI jobs that ran on the commit `id`.
+#[tauri::command]
+async fn ci_jobs(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    id: String,
+) -> Result<Option<CiJobs>, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.ci_jobs(&path, &id)).await
+}
+
 /// Opens the folder holding NachoGit's log files, to attach one to a bug report.
 #[tauri::command]
 fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -788,6 +812,7 @@ pub fn run() {
         .manage(Fetches::default())
         .manage(Searches::default())
         .manage(Watches::default())
+        .manage(Arc::new(Forge::default()))
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
@@ -901,6 +926,8 @@ pub fn run() {
             clone_repo,
             check_clone_target,
             cancel_clone,
+            ci_states,
+            ci_jobs,
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

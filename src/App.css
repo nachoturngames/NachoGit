@@ -1085,6 +1085,121 @@ body.ref-dragging * {
   color: var(--muted);
 }
 
+/* ---------- CI ---------- */
+
+.ci-cell {
+  display: flex;
+  justify-content: center;
+}
+
+.ci-slot,
+.ci-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.ci-mark {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+
+.ci-mark.passed {
+  color: var(--ok);
+}
+
+.ci-mark.failed {
+  color: var(--danger);
+}
+
+.ci-mark.pending,
+.ci-mark.running,
+.ci-mark.warned {
+  color: var(--mod);
+}
+
+/* A dot for what has neither passed nor failed. */
+.ci-mark:empty::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.ci-mark.waiting::after,
+.ci-mark.cancelled::after,
+.ci-mark.skipped::after {
+  background: none;
+  border: 1.5px solid currentcolor;
+}
+
+.item > .ci-slot {
+  margin-left: auto;
+}
+
+.item > .item-meta + .ci-slot {
+  margin-left: 0;
+}
+
+.ci-jobs {
+  font-size: 12px;
+}
+
+.ci-jobs p {
+  margin: 0;
+}
+
+.file-list .ci-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 1px 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ci-job:disabled {
+  cursor: default;
+}
+
+.ci-job:hover:not(:disabled) .ci-job-name {
+  text-decoration: underline;
+}
+
+.ci-job-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ci-job-group,
+.ci-job-time {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.ci-job-group {
+  flex-shrink: 4;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ci-job-time {
+  margin-left: auto;
+}
+
+.ci-more {
+  padding: 2px 0 0 20px;
+}
+
 /* ---------- WIP row ---------- */
 
 .commit-row.wip {
