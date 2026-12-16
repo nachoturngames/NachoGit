@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setAutoFetchMinutes } from "./lib/autoFetch";
 import type {
   CommitRow,
   LfsInfo,
@@ -66,7 +67,10 @@ let fetches: { finish: () => void; fail: (why: string) => void; cancel: ReturnTy
 const openRepo = vi.fn(() => Promise.resolve(current));
 const checkoutRemote = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
 const pullBranch = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
-const pull = vi.fn<(path: string, mode: string) => Promise<UndoStep | null>>(() => Promise.resolve(null));
+const rebaseBranch = vi.fn(() => Promise.resolve({ outcome: { kind: "rebased" }, step: null }));
+const pull = vi.fn<(path: string, mode: string, branch: string | null) => Promise<UndoStep | null>>(() =>
+  Promise.resolve(null),
+);
 const push = vi.fn(() => Promise.resolve());
 const resetBranch = vi.fn(() => Promise.resolve(null));
 const cherryPick = vi.fn(() => Promise.resolve({ outcome: { kind: "picked" }, step: null }));
@@ -96,6 +100,7 @@ vi.mock("./api", () => ({
   },
   checkoutRemote,
   pullBranch,
+  rebaseBranch,
   pull,
   push,
   resetBranch,
@@ -172,6 +177,21 @@ describe("staying current", () => {
     expect(screen.getByRole("button", { name: "Fetched now" })).toBeInTheDocument();
   });
 
+  it("shows what a background fetch brought even if it was turned off too late to stop it", async () => {
+    await openTab();
+    await waitFor(() => expect(fetches).toHaveLength(1));
+    fetches[0].cancel.mockImplementation(() => {});
+    act(() => setAutoFetchMinutes(0));
+    try {
+      expect(fetches[0].cancel).toHaveBeenCalled();
+      current = moved;
+      act(() => fetches[0].finish());
+      expect(await screen.findByText("Summary of c3")).toBeInTheDocument();
+    } finally {
+      act(() => setAutoFetchMinutes(2));
+    }
+  });
+
   it("only hints at a background fetch that failed", async () => {
     await openTab();
     await waitFor(() => expect(fetches).toHaveLength(1));
@@ -203,7 +223,9 @@ describe("remote branches", () => {
     await screen.findByText(/dev is checked out, but not updated: it has 1 commit that/);
     await waitFor(() => expect(screen.getByRole("button", { name: "Rebase" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Rebase" }));
-    await waitFor(() => expect(pull).toHaveBeenCalledWith("/repo", "rebase"));
+    await waitFor(() => expect(rebaseBranch).toHaveBeenCalledWith("/repo", "dev", "refs/remotes/origin/dev"));
+    // It may not follow origin/dev, and then a pull would refuse.
+    expect(pull).not.toHaveBeenCalled();
   });
 
   it("asks the same instead of showing git's hints when a pull needs to know", async () => {
@@ -215,7 +237,8 @@ describe("remote branches", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled());
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "merge"));
+    // Only into the branch that was asked about.
+    await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "merge", "main"));
   });
 });
 
@@ -260,7 +283,7 @@ describe("Sync", () => {
     expect(await screen.findByText(/Nothing was pushed/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Rebase" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Rebase" }));
-    await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "rebase"));
+    await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "rebase", "main"));
     expect(push).not.toHaveBeenCalled();
   });
 

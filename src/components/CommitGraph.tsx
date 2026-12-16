@@ -88,22 +88,30 @@ export function CommitGraph(props: Props) {
   // New commits come in above the ones being read. Scrolled down, keep those
   // where they are on screen; at the top, let the new ones show.
   const shown = useRef({ path: repo.path, commits, offset });
+  const scrolledTo = useRef(scrollTop);
+  scrolledTo.current = scrollTop;
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = { path: repo.path, commits, offset };
     const el = scrollRef.current;
     if (!el || before.path !== repo.path || (before.commits === commits && before.offset === offset)) return;
-    const top = Math.floor(el.scrollTop / ROW_H);
+    // With fewer rows than before, the browser may have scrolled up already to
+    // stay within them. Go by where it was.
+    const clamped = el.scrollTop >= el.scrollHeight - el.clientHeight;
+    const from = clamped ? Math.max(el.scrollTop, scrolledTo.current) : el.scrollTop;
+    const top = Math.floor(from / ROW_H);
     if (top === 0) return;
     // The first row on screen may be a commit that's gone, after a rebase say.
-    const visible = before.commits.slice(Math.max(0, top - before.offset), top - before.offset + ANCHOR_ROWS);
-    const rows = new Map(visible.map((c, i) => [c.id, i]));
-    const now = commits.findIndex((c) => rows.has(c.id));
-    if (now < 0) return;
-    const was = top + (rows.get(commits[now].id) ?? 0);
-    const moved = now + offset - was;
+    const first = Math.max(0, top - before.offset);
+    const visible = before.commits.slice(first, top - before.offset + ANCHOR_ROWS);
+    const ids = new Set(visible.map((c) => c.id));
+    const rows = new Map<string, number>();
+    commits.forEach((c, i) => ids.has(c.id) && rows.set(c.id, i + offset));
+    const anchor = visible.findIndex((c) => rows.has(c.id));
+    if (anchor < 0) return;
+    const moved = rows.get(visible[anchor].id)! - (first + before.offset + anchor);
     if (moved === 0) return;
-    el.scrollTop += moved * ROW_H;
+    el.scrollTop = from + moved * ROW_H;
     setScrollTop(el.scrollTop);
   }, [repo.path, commits, offset]);
 

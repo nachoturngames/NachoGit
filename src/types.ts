@@ -498,5 +498,13 @@ export type UndoStep =
     }
   /** A branch that wasn't checked out moved. */
   | { kind: "moveBranch"; operation: string; name: string; before: string; after: string }
-  | { kind: "reset"; mode: ResetMode; branch: string | null; before: string; after: string }
+  | {
+      kind: "reset";
+      mode: ResetMode;
+      branch: string | null;
+      before: string;
+      after: string;
+      /** The tree that was staged, if a mixed reset unstaged changes. */
+      index?: string | null;
+    }
   | { kind: "createTag"; name: string; id: string };

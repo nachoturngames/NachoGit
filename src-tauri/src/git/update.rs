@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
+use super::pick;
 use super::remote;
 use super::undo::{self, Step};
 
@@ -55,8 +56,9 @@ pub struct Updated {
 
 /// Checks out the local branch for the remote branch `name` (`origin/dev`),
 /// making it if needed, then fetches that remote and moves the branch
-/// forward to it. Fails only if the checkout does: a branch that can't be
-/// updated is still checked out, and the [`Update`] says why.
+/// forward to it. Fails only if the checkout does, or if something else
+/// checks out another branch meanwhile: a branch that can't be updated is
+/// still checked out, and the [`Update`] says why.
 pub fn checkout_remote(dir: &Path, name: &str) -> Result<Updated> {
     let Some((remote, branch)) = branch::remote_branch_source(dir, name)? else {
         bail!("'{name}' isn't a remote branch");
@@ -73,6 +75,13 @@ pub fn checkout_remote(dir: &Path, name: &str) -> Result<Updated> {
     };
 
     let after = undo::head(dir)?;
+    if after.branch.as_deref() != Some(&*branch) {
+        bail!(
+            "Something else checked out {} while '{branch}' was being brought up to date, so \
+             NachoGit stopped there.",
+            after.branch.as_deref().unwrap_or("a single commit")
+        );
+    }
     let step = match (before.id.clone(), existing, after.id.clone()) {
         // From a branch with no commits there's nothing to go back to.
         (None, ..) | (.., None) => None,
@@ -120,12 +129,15 @@ fn fast_forward_checked_out(dir: &Path, remote: &str, branch: &str, name: &str) 
             behind,
         });
     }
-    if behind > 0
-        && let Err(e) = cli::write(dir, &["merge", "--ff-only", &tracking], None)
-    {
-        return Ok(Update::Blocked {
-            message: format!("{e:#}"),
-        });
+    if behind > 0 {
+        // The fetch may have taken a while, and a merge goes into whichever
+        // branch is checked out.
+        pick::ensure_on(dir, Some(branch))?;
+        if let Err(e) = cli::write(dir, &["merge", "--ff-only", &tracking], None) {
+            return Ok(Update::Blocked {
+                message: format!("{e:#}"),
+            });
+        }
     }
     Ok(match fetched {
         Err(e) => Update::FetchFailed {
@@ -143,9 +155,7 @@ pub fn pull_branch(dir: &Path, name: &str) -> Result<Updated> {
     let Some(old) = undo::branch_id(dir, name)? else {
         bail!("there's no local branch named '{name}'");
     };
-    if let Some(place) = undo::checked_out_in(dir, name)? {
-        bail!("'{name}' is checked out in {place}. Pull it there.");
-    }
+    ensure_not_checked_out(dir, name)?;
     let Some(remote) = remote::upstream_remote(dir, name)? else {
         bail!(
             "'{name}' has no upstream branch to pull from. Push it first, or set one with \
@@ -166,7 +176,7 @@ pub fn pull_branch(dir: &Path, name: &str) -> Result<Updated> {
         );
     };
     let full = format!("refs/heads/{name}");
-    let (ahead, behind) = compare(dir, &full, &upstream)?;
+    let (ahead, behind) = compare(dir, &old, &new)?;
     let (update, step) = if behind == 0 {
         (Update::UpToDate, None)
     } else if ahead > 0 {
@@ -180,6 +190,9 @@ pub fn pull_branch(dir: &Path, name: &str) -> Result<Updated> {
             None,
         )
     } else {
+        // Again: it may have been checked out during the fetch, and its files
+        // would stay behind.
+        ensure_not_checked_out(dir, name)?;
         undo::set_ref(
             dir,
             &full,
@@ -202,6 +215,13 @@ pub fn pull_branch(dir: &Path, name: &str) -> Result<Updated> {
         update,
         step,
     })
+}
+
+fn ensure_not_checked_out(dir: &Path, name: &str) -> Result<()> {
+    if let Some(place) = undo::checked_out_in(dir, name)? {
+        bail!("'{name}' is checked out in {place}. Pull it there.");
+    }
+    Ok(())
 }
 
 /// The full name of the ref that local branch `name` follows, such as
@@ -281,6 +301,44 @@ mod tests {
                 let _ = fs::remove_dir_all(dir);
             }
         }
+    }
+
+    /// Makes the next fetches in `dir` also check out `branch` there, as
+    /// someone in a terminal might meanwhile.
+    fn switch_during_fetch(dir: &Path, branch: &str) {
+        let path = dir.to_str().unwrap().replace('\\', "/");
+        let command = format!("git -C '{path}' switch -q {branch} && git upload-pack");
+        git(dir, &["config", "remote.origin.uploadpack", &command]);
+    }
+
+    #[test]
+    fn a_branch_switch_during_the_fetch_moves_neither_branch() {
+        let s = Setup::new("switched");
+        let (main, dev) = (rev(&s.ana, "main"), rev(&s.ana, "dev"));
+        let new = s.bo_pushes("b.txt", "bo\n");
+        switch_during_fetch(&s.ana, "main");
+
+        let err = checkout_remote(&s.ana, "origin/dev")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("checked out main"), "{err}");
+        assert_eq!(current(&s.ana), "main");
+        assert_eq!(rev(&s.ana, "origin/dev"), new);
+        assert_eq!((rev(&s.ana, "main"), rev(&s.ana, "dev")), (main, dev));
+    }
+
+    #[test]
+    fn a_branch_checked_out_during_its_pull_is_left_alone() {
+        let s = Setup::new("taken");
+        let dev = rev(&s.ana, "dev");
+        let new = s.bo_pushes("b.txt", "bo\n");
+        switch_during_fetch(&s.ana, "dev");
+
+        let err = pull_branch(&s.ana, "dev").unwrap_err().to_string();
+        assert!(err.contains("is checked out in"), "{err}");
+        assert_eq!(rev(&s.ana, "origin/dev"), new);
+        assert_eq!(rev(&s.ana, "dev"), dev);
+        assert_eq!(git(&s.ana, &["status", "--porcelain"]), "");
     }
 
     fn rev(dir: &Path, r: &str) -> String {

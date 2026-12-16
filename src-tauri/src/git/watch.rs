@@ -30,6 +30,13 @@ pub struct Change {
     pub files: bool,
 }
 
+impl Change {
+    const EVERYTHING: Self = Self {
+        git: true,
+        files: true,
+    };
+}
+
 /// Events are reported once none has come for this long…
 const QUIET: Duration = Duration::from_millis(120);
 /// …or once this long has passed since the first.
@@ -72,7 +79,7 @@ fn start_with(
     per_folder: bool,
     mut on_change: impl FnMut(Change) -> bool + Send + 'static,
 ) -> Result<Watch> {
-    let places = Places::find(root)?;
+    let mut places = Places::find(root)?;
     let (sender, receiver) = mpsc::channel();
     let events = sender.clone();
     let mut watcher = RecommendedWatcher::new(
@@ -84,9 +91,10 @@ fn start_with(
     )
     .context("couldn't start watching for changes")?;
 
+    let mut git_folders = HashSet::new();
     let mut folders = HashSet::new();
     if per_folder {
-        places.watch_git_folders(&mut watcher)?;
+        places.watch_git_folders(&mut watcher, &mut git_folders)?;
         places.watch_new_folders(&mut watcher, &mut folders);
     } else {
         for place in places.roots() {
@@ -100,7 +108,19 @@ fn start_with(
         .name("repo-watch".to_owned())
         .spawn(move || {
             while let Some(batch) = next_batch(&receiver, &places) {
-                let change = batch.change(&places);
+                let mut change = batch.change(&places);
+                if per_folder {
+                    match places.watch_git_folders(&mut watcher, &mut git_folders) {
+                        Ok(false) => {}
+                        // What was put there before it was watched went unseen.
+                        Ok(true) => change = Change::EVERYTHING,
+                        Err(e) => log::warn!("couldn't watch the git directory for changes: {e}"),
+                    }
+                }
+                // As after another commit is checked out, or .gitmodules edited.
+                if change == Change::EVERYTHING {
+                    places.find_submodules();
+                }
                 if per_folder && change.files {
                     places.watch_new_folders(&mut watcher, &mut folders);
                 }
@@ -196,10 +216,7 @@ impl Batch {
     }
 
     fn everything(&mut self) {
-        self.change = Change {
-            git: true,
-            files: true,
-        };
+        self.change = Change::EVERYTHING;
     }
 
     fn change(mut self, places: &Places) -> Change {
@@ -252,15 +269,23 @@ impl Places {
         let git_dir = dir(&["rev-parse", "--absolute-git-dir"])?;
         let common_dir = dir(&["rev-parse", "--git-common-dir"])?;
         let bare = ask(&["rev-parse", "--is-inside-work-tree"])? != "true";
-        let submodules = submodule::list(&root)
-            .map(|list| list.iter().map(|s| PathBuf::from(&s.path)).collect())
-            .unwrap_or_default();
-        Ok(Self {
+        let mut places = Self {
             worktree: (!bare).then_some(root),
             git_dir,
             common_dir,
-            submodules,
-        })
+            submodules: Vec::new(),
+        };
+        places.find_submodules();
+        Ok(places)
+    }
+
+    /// Reads which folders are submodules, keeping the last answer if that fails.
+    fn find_submodules(&mut self) {
+        let Some(root) = &self.worktree else { return };
+        match submodule::list(root) {
+            Ok(list) => self.submodules = list.iter().map(|s| PathBuf::from(&s.path)).collect(),
+            Err(e) => log::warn!("couldn't list submodules to watch for changes: {e:#}"),
+        }
     }
 
     /// The folders that hold everything, none inside another.
@@ -287,29 +312,43 @@ impl Places {
     }
 
     /// Watches the few folders in the git directory that matter, for systems
-    /// that watch folders one by one. Commits made inside submodules go
-    /// unnoticed there until something else changes or the window is focused.
-    fn watch_git_folders(&self, watcher: &mut RecommendedWatcher) -> Result<()> {
-        watcher.watch(&self.git_dir, RecursiveMode::NonRecursive)?;
-        if self.common_dir != self.git_dir {
-            watcher.watch(&self.common_dir, RecursiveMode::NonRecursive)?;
-        }
-        for (folder, mode) in [
-            ("refs", RecursiveMode::Recursive),
-            ("reftable", RecursiveMode::Recursive),
-            ("worktrees", RecursiveMode::Recursive),
-            ("logs/refs", RecursiveMode::NonRecursive),
+    /// that watch folders one by one, leaving out those in `watched`, and adds
+    /// them to it. Returns whether there were any. Commits made inside
+    /// submodules go unnoticed there until something else changes or the
+    /// window is focused.
+    fn watch_git_folders(
+        &self,
+        watcher: &mut RecommendedWatcher,
+        watched: &mut HashSet<PathBuf>,
+    ) -> Result<bool> {
+        // Git makes some of these only once they're needed, and may remove
+        // them again, which takes the watch with it.
+        watched.retain(|path| path.is_dir());
+        let mut added = false;
+        for (path, mode) in [
+            (self.git_dir.clone(), RecursiveMode::NonRecursive),
+            (self.common_dir.clone(), RecursiveMode::NonRecursive),
+            (self.common_dir.join("info"), RecursiveMode::NonRecursive),
+            (self.common_dir.join("refs"), RecursiveMode::Recursive),
+            (self.common_dir.join("reftable"), RecursiveMode::Recursive),
+            (self.common_dir.join("worktrees"), RecursiveMode::Recursive),
+            (
+                self.common_dir.join("logs/refs"),
+                RecursiveMode::NonRecursive,
+            ),
         ] {
-            let path = self.common_dir.join(folder);
-            if path.is_dir() {
+            if !watched.contains(&path) && path.is_dir() {
                 watcher.watch(&path, mode)?;
+                watched.insert(path);
+                added = true;
             }
         }
-        Ok(())
+        Ok(added)
     }
 
-    /// Watches each folder of the working tree with files git doesn't ignore,
-    /// leaving out those in `watched`, and adds them to it.
+    /// Watches each folder of the working tree that git doesn't ignore,
+    /// leaving out those in `watched`, and adds them to it. Stops watching
+    /// those that git ignores by now.
     fn watch_new_folders(&self, watcher: &mut RecommendedWatcher, watched: &mut HashSet<PathBuf>) {
         let Some(root) = &self.worktree else { return };
         let args = [
@@ -330,8 +369,20 @@ impl Places {
                 }
             }
         }
-        // A folder that went away took its watch with it.
-        watched.retain(|folder| folders.contains(folder) && root.join(folder).is_dir());
+        folders.extend(self.untracked_folders(root));
+        watched.retain(|folder| {
+            let path = root.join(folder);
+            // A folder that went away took its watch with it.
+            if !path.is_dir() {
+                return false;
+            }
+            if !folders.contains(folder)
+                && let Err(e) = watcher.unwatch(&path)
+            {
+                log::debug!("couldn't stop watching {}: {e}", path.display());
+            }
+            folders.contains(folder)
+        });
         let mut new: Vec<PathBuf> = folders.difference(watched).cloned().collect();
         new.sort_by_key(|f| f.components().count());
         for folder in new {
@@ -349,6 +400,47 @@ impl Places {
             }
             watched.insert(folder);
         }
+    }
+
+    /// Folders with nothing tracked in them, empty ones included: git lists
+    /// files, so it doesn't mention those. The first file put in one would go
+    /// unseen.
+    fn untracked_folders(&self, root: &Path) -> Vec<PathBuf> {
+        let args = [
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+        ];
+        let Ok(out) = cli::read(root, &args) else {
+            return Vec::new();
+        };
+        // Only the topmost ones, ending in "/". Go through what's in them.
+        let mut level: Vec<String> = String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter_map(|path| path.strip_suffix('/').map(str::to_owned))
+            .collect();
+        let mut found = Vec::new();
+        while !level.is_empty() && found.len() < MAX_FOLDERS {
+            // Another repository's files are its own business.
+            level.retain(|folder| !root.join(folder).join(".git").exists());
+            let inside: HashSet<String> = level
+                .iter()
+                .flat_map(|folder| {
+                    let entries = root.join(folder).read_dir().into_iter().flatten().flatten();
+                    entries
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                        .map(move |e| format!("{folder}/{}", e.file_name().to_string_lossy()))
+                })
+                .collect();
+            found.extend(level.iter().map(PathBuf::from));
+            let Ok(ignored) = ignored(root, &inside) else {
+                break;
+            };
+            level = inside.difference(&ignored).cloned().collect();
+        }
+        found
     }
 
     fn classify(&self, path: &Path) -> Meaning {
@@ -391,19 +483,28 @@ impl Places {
         let Some(root) = &self.worktree else {
             return false;
         };
-        // "./" keeps a name starting with ":" from being read as a pattern.
-        let input: String = files.iter().map(|f| format!("./{f}\0")).collect();
-        match cli::run(
-            root,
-            Access::Read,
-            &["check-ignore", "-z", "--stdin"],
-            Some(input.as_bytes()),
-            &[1],
-        ) {
-            Ok(out) => out.iter().filter(|&&b| b == 0).count() < files.len(),
-            Err(_) => true,
-        }
+        ignored(root, files).map_or(true, |ignored| ignored.len() < files.len())
     }
+}
+
+/// Those of `paths`, named from `root` with `/` separators, that git ignores.
+fn ignored(root: &Path, paths: &HashSet<String>) -> Result<HashSet<String>> {
+    if paths.is_empty() {
+        return Ok(HashSet::new());
+    }
+    // "./" keeps a name starting with ":" from being read as a pattern.
+    let input: String = paths.iter().map(|f| format!("./{f}\0")).collect();
+    let out = cli::run(
+        root,
+        Access::Read,
+        &["check-ignore", "-z", "--stdin"],
+        Some(input.as_bytes()),
+        &[1],
+    )?;
+    Ok(String::from_utf8_lossy(&out)
+        .split_terminator('\0')
+        .map(|path| path.strip_prefix("./").unwrap_or(path).to_owned())
+        .collect())
 }
 
 /// Whether `path` is a folder itself, rather than a link to one.
@@ -559,6 +660,79 @@ mod tests {
         assert_eq!(change(renamed, "src"), files);
         assert_eq!(change(EventKind::Create(CreateKind::Folder), "src"), files);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sees_folders_that_start_empty_or_stop_being_ignored() {
+        let dir = temp_repo("watch-empty");
+        fs::write(dir.join(".gitignore"), "node_modules/\n").unwrap();
+        commit(&dir, "a.txt", "1\n", "one", 1_000);
+        fs::create_dir_all(dir.join("notes/deep")).unwrap();
+        fs::create_dir_all(dir.join("notes/node_modules/x")).unwrap();
+        let seen = Seen::start(&dir, true);
+
+        fs::write(dir.join("notes/deep/b.txt"), "1\n").unwrap();
+        assert!(seen.settle().files);
+        fs::write(dir.join("notes/node_modules/x/y.js"), "1").unwrap();
+        assert_eq!(seen.settle(), Change::default());
+
+        // Made while watching, and only used later.
+        fs::create_dir_all(dir.join("later")).unwrap();
+        seen.settle();
+        fs::write(dir.join("later/c.txt"), "1\n").unwrap();
+        assert!(seen.settle().files);
+
+        // Ignored from a file in the git directory.
+        fs::create_dir_all(dir.join(".git/info")).unwrap();
+        seen.settle();
+        fs::write(dir.join(".git/info/exclude"), "later/\n").unwrap();
+        assert!(seen.settle().files);
+        fs::write(dir.join("later/c.txt"), "2\n").unwrap();
+        assert_eq!(seen.settle(), Change::default());
+        fs::write(dir.join(".git/info/exclude"), "").unwrap();
+        assert!(seen.settle().files);
+        fs::write(dir.join("later/c.txt"), "3\n").unwrap();
+        assert!(seen.settle().files);
+
+        drop(seen);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_that_stops_being_a_submodule_counts_again() {
+        let dir = temp_repo("watch-submodule");
+        let lib = temp_repo("watch-submodule-lib");
+        commit(&lib, "x.txt", "1\n", "lib", 1_000);
+        commit(&dir, "a.txt", "1\n", "one", 1_000);
+        let url = lib.to_str().unwrap();
+        git(
+            &dir,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                url,
+                "vendor/ui",
+            ],
+        );
+        git(&dir, &["commit", "-q", "-m", "with a submodule"]);
+        let seen = Seen::start(&dir, cfg!(target_os = "linux"));
+        let file = dir.join("vendor/ui/x.txt");
+        fs::write(&file, "2\n").unwrap();
+        assert_eq!(seen.settle(), Change::default());
+
+        git(&dir, &["rm", "-q", "-f", "vendor/ui"]);
+        fs::create_dir_all(dir.join("vendor/ui")).unwrap();
+        fs::write(&file, "3\n").unwrap();
+        seen.settle();
+        fs::write(&file, "4\n").unwrap();
+        assert!(seen.settle().files);
+
+        drop(seen);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&lib);
     }
 
     #[test]

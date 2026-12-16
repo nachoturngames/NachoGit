@@ -70,7 +70,8 @@ export function useAutoFetch({ path, active, isBusy, onFetched }: Options) {
       const settled = fetch.done.then(
         () => {
           running.current = null;
-          if (stopped) return;
+          // Even if it was stopped: that came too late, and this is what it brought.
+          if (pathRef.current !== path) return;
           markFetched();
           onFetchedRef.current();
         },
@@ -81,6 +82,8 @@ export function useAutoFetch({ path, active, isBusy, onFetched }: Options) {
             if (pathRef.current === path) lastTry.current = before;
             return;
           }
+          // Wait from now, not from the start of a try that took minutes to fail.
+          lastTry.current = Date.now();
           failures.current += 1;
           setProblem(String(e));
         },

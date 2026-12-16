@@ -21,7 +21,7 @@
 //! | Rename branch | Renames it back | Renames it again |
 //! | Create tag | Deletes it | Creates it again at the same commit |
 //! | Pull into a branch that isn't checked out | Moves the branch back | Moves it forward again |
-//! | Reset | `reset` back the same way (`--soft` or `--mixed`); after a hard one, as for a merge. Uncommitted changes a hard reset threw away stay gone | Resets again |
+//! | Reset | `reset` back the same way (`--soft` or `--mixed`, which also stages again what it unstaged); after a hard one, as for a merge. Uncommitted changes a hard reset threw away stay gone | Resets again |
 //! | Pull, merge, rebase, cherry-pick, revert | `reset --keep` to the old tip, then switches back if the merge or rebase switched branches; with `force`, `reset --hard` | Switches again if it did, then the same, to the new tip |
 
 use std::fmt::Display;
@@ -134,6 +134,10 @@ pub enum Step {
         branch: Option<String>,
         before: String,
         after: String,
+        /// The tree that was staged, if a mixed reset unstaged changes: some
+        /// of it may be in no commit and no file.
+        #[serde(default)]
+        index: Option<String>,
     },
     /// A tag was made, pointing straight at commit `id`.
     CreateTag { name: String, id: String },
@@ -598,7 +602,13 @@ pub fn rename_branch(dir: &Path, old: &str, new: &str) -> Result<Option<Step>> {
 
 /// Pulls (see [`remote::pull`]) and returns how to undo it, if it moved the
 /// branch.
-pub fn pull(dir: &Path, mode: PullMode) -> Result<Option<Step>> {
+///
+/// Given a `branch`, fails unless it's the one checked out: whoever asked
+/// had been told about that one.
+pub fn pull(dir: &Path, mode: PullMode, branch: Option<&str>) -> Result<Option<Step>> {
+    if branch.is_some() {
+        pick::ensure_on(dir, branch)?;
+    }
     record_move(dir, "pull", || remote::pull(dir, mode))
 }
 
@@ -628,15 +638,13 @@ pub fn record_move(
 /// Copies commit `id` onto `branch` (see [`pick::cherry_pick`]), which must
 /// still be the one checked out, and returns how to undo it.
 pub fn cherry_pick(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integration> {
-    pick::ensure_on(dir, branch)?;
-    record_pick(dir, "cherry-pick", || pick::cherry_pick(dir, id))
+    record_pick(dir, "cherry-pick", || pick::cherry_pick(dir, id, branch))
 }
 
 /// Reverts commit `id` on `branch` (see [`pick::revert`]), which must still
 /// be the one checked out, and returns how to undo it.
 pub fn revert(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integration> {
-    pick::ensure_on(dir, branch)?;
-    record_pick(dir, "revert", || pick::revert(dir, id))
+    record_pick(dir, "revert", || pick::revert(dir, id, branch))
 }
 
 fn record_pick(
@@ -655,20 +663,42 @@ fn record_pick(
 /// Moves `branch` (HEAD when None: detached), which must still be the one
 /// checked out, to commit `id`, and returns how to undo it.
 pub fn reset(dir: &Path, id: &str, mode: ResetMode, branch: Option<&str>) -> Result<Option<Step>> {
-    pick::ensure_on(dir, branch)?;
     ensure_no_operation_in_progress(dir)?;
     let after = merge::commit_of(dir, id)?;
-    let before = head(dir)?;
+    let index = match mode {
+        ResetMode::Mixed => staged_tree(dir)?,
+        ResetMode::Soft | ResetMode::Hard => None,
+    };
+    let before = pick::ensure_on(dir, branch)?;
     cli::write(dir, &["reset", "-q", mode.flag(), &after], None)?;
     Ok(before
         .id
-        .filter(|before| *before != after)
+        .filter(|before| *before != after || index.is_some())
         .map(|b| Step::Reset {
             mode,
             branch: before.branch,
             before: b,
             after,
+            index,
         }))
+}
+
+/// What's staged, written as a tree, if it differs from HEAD. None too when
+/// the index holds conflicts, which no tree can.
+fn staged_tree(dir: &Path) -> Result<Option<String>> {
+    if resolve(dir, "HEAD")?.is_none() || index_is(dir, "HEAD")? {
+        return Ok(None);
+    }
+    let Ok(out) = cli::write(dir, &["write-tree"], None) else {
+        return Ok(None);
+    };
+    Ok(Some(String::from_utf8_lossy(&out).trim().to_owned()))
+}
+
+/// Whether the index holds just what `tree` (or a commit's tree) does.
+fn index_is(dir: &Path, tree: &str) -> Result<bool> {
+    let args = ["diff-index", "--cached", "--name-only", tree, "--"];
+    Ok(cli::read(dir, &args)?.is_empty())
 }
 
 /// Makes a tag named `name` at commit `id` and returns how to undo it. It's
@@ -1018,6 +1048,7 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
             branch,
             before,
             after,
+            index,
         } => {
             let (from, to) = if undo {
                 (after, before)
@@ -1033,8 +1064,35 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
             ensure_commit(dir, to, d)?;
             match mode {
                 ResetMode::Hard => reset_to(dir, to, force)?,
-                _ => {
-                    cli::write(dir, &["reset", "-q", mode.flag(), to], None)?;
+                ResetMode::Soft => {
+                    cli::write(dir, &["reset", "-q", "--soft", to], None)?;
+                }
+                ResetMode::Mixed => {
+                    let staged = index.as_deref().filter(|_| undo);
+                    if let Some(tree) = staged
+                        && cli::read(dir, &["cat-file", "-e", tree]).is_err()
+                    {
+                        bail!(
+                            "what was staged before the reset is no longer in the repository, so \
+                             this can't be undone"
+                        );
+                    }
+                    let expected = if undo {
+                        after
+                    } else {
+                        index.as_ref().unwrap_or(before)
+                    };
+                    if !index_is(dir, expected)? {
+                        bail!(
+                            "You've staged changes since, and this would unstage them. Commit or \
+                             unstage them first. Nothing was changed."
+                        );
+                    }
+                    cli::write(dir, &["reset", "-q", "--mixed", to], None)?;
+                    if let Some(tree) = staged {
+                        // Without -u, this leaves the files themselves alone.
+                        cli::write(dir, &["read-tree", "--reset", tree], None)?;
+                    }
                 }
             }
         }
@@ -1190,6 +1248,60 @@ mod tests {
         );
         assert!(reset(&dir, &one, ResetMode::Hard, Some("other")).is_err());
         assert_eq!(rev(&dir, "main"), two);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_a_mixed_reset_stages_again_what_it_unstaged() {
+        let dir = temp_repo("undo-reset-staged");
+        make_commit(&dir, "a.txt", "1\n", "one", 1_000);
+        let one = rev(&dir, "HEAD");
+        make_commit(&dir, "a.txt", "2\n", "two", 2_000);
+        let two = rev(&dir, "HEAD");
+        let staged_text = || git(&dir, &["show", ":a.txt"]);
+
+        // To an older commit, and to the one it's at, which only unstages.
+        for target in [&one, &two] {
+            fs::write(dir.join("a.txt"), "staged\n").unwrap();
+            fs::write(dir.join("new.txt"), "new\n").unwrap();
+            git(&dir, &["add", "a.txt", "new.txt"]);
+            fs::write(dir.join("a.txt"), "edited\n").unwrap();
+            let step = reset(&dir, target, ResetMode::Mixed, Some("main"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(staged(&dir), "");
+
+            // Not over something staged since.
+            git(&dir, &["add", "a.txt"]);
+            let err = undo(&dir, &step, false).unwrap_err().to_string();
+            assert!(err.contains("staged changes since"), "{err}");
+            assert_eq!(&rev(&dir, "main"), target);
+            git(&dir, &["reset", "-q"]);
+
+            undo(&dir, &step, false).unwrap();
+            assert_eq!(
+                (rev(&dir, "main"), staged_text()),
+                (two.clone(), "staged".into())
+            );
+            redo(&dir, &step, false).unwrap();
+            assert_eq!((&rev(&dir, "main"), staged(&dir)), (target, String::new()));
+            undo(&dir, &step, false).unwrap();
+            assert_eq!(staged_text(), "staged");
+            assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "edited\n");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pull_meant_for_another_branch_is_refused() {
+        let dir = diverged("pull-other", "b.txt", "b\n");
+        let err = pull(&dir, PullMode::Merge, Some("feature"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("main is checked out now, not feature"),
+            "{err}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1736,7 +1848,7 @@ mod tests {
         make_commit(&ana, "a.txt", "2\n", "upstream", 2_000);
         git(&ana, &["push", "-q"]);
 
-        let step = pull(&bo, PullMode::FfOnly).unwrap().unwrap();
+        let step = pull(&bo, PullMode::FfOnly, None).unwrap().unwrap();
         let pulled = rev(&bo, "HEAD");
         assert_eq!(
             step,
@@ -1770,7 +1882,7 @@ mod tests {
 
         // A pull with nothing new records nothing.
         git(&bo, &["reset", "-q", "--hard", &pulled]);
-        assert_eq!(pull(&bo, PullMode::FfOnly).unwrap(), None);
+        assert_eq!(pull(&bo, PullMode::FfOnly, None).unwrap(), None);
         for d in [server, ana, bo] {
             let _ = fs::remove_dir_all(d);
         }
