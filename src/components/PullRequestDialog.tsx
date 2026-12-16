@@ -29,14 +29,20 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
 
   useModal(backdropRef, formRef, busy, onClose);
   useEffect(() => {
-    titleRef.current?.focus();
+    // There's no title to write when the rest is done in the browser.
+    (titleRef.current ?? formRef.current)?.focus();
     titleRef.current?.select();
   }, []);
 
   const same = target.from !== null && base.trim() === target.from;
   const placed = base.trim() !== "" && !same;
   const ready = placed && (target.browserOnly || title.trim() !== "");
-  const edited = title !== draft.title || body !== draft.body;
+  const edited =
+    title !== draft.title ||
+    body !== draft.body ||
+    project !== draft.targets[0].project ||
+    base !== target.base ||
+    asDraft;
 
   const inBrowser = () => onBrowser(target.project, base.trim());
   const create = () =>

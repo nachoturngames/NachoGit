@@ -279,6 +279,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const planRequest = useRef(0);
+  const draftRequest = useRef(0);
   const [cloning, setCloning] = useState<{
     job: CloneJob;
     progress: CloneProgress | null;
@@ -1602,7 +1603,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       `Checking out ${pull.branch}…`,
       online(async (path) => {
         const done = await checkoutPull(path, pull);
-        if (done.from === null) return done.step;
+        if (done.from === null) {
+          if (done.update.kind === "blocked")
+            setNotice(`${done.branch} is checked out, but couldn't be brought up to date.\n${done.update.message}`);
+          return done.step;
+        }
         const short = done.from.replace(/^refs\/remotes\//, "");
         if (done.added !== null)
           setNotice(`${done.branch} is checked out. It's from a fork, which is now the remote ${done.added}.`);
@@ -1673,11 +1678,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setMenu(null);
     setNotice(null);
     const path = repo.path;
+    // Only the latest request counts, so one that took longer doesn't replace what's being written.
+    const request = ++draftRequest.current;
+    const current = () => request === draftRequest.current && path === activePath.current;
     try {
       const draft = await pullDraft(path, branch);
-      if (path === activePath.current) setPullDialog(draft);
+      if (current()) setPullDialog(draft);
     } catch (e) {
-      if (path === activePath.current) setError(e);
+      if (current()) setError(e);
     }
   }
 

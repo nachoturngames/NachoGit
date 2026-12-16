@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { CheckedOutPull, PullDraft, PullRequest, PullRequests, RepoSnapshot, WorkingStatus } from "./types";
@@ -144,4 +144,16 @@ it("goes on in the browser with the branch pushed", async () => {
   await user.click(await screen.findByRole("button", { name: "Write it on GitHub instead" }));
   expect(pullPage).toHaveBeenCalledWith("/repo", "fix", "github.com/team/repo", "main");
   await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://github.com/form"));
+});
+
+it("opens the one asked for last, whichever is ready first", async () => {
+  const user = await openTab();
+  let slow: (pull: PullDraft) => void = () => {};
+  pullDraft.mockReturnValueOnce(new Promise((resolve) => (slow = resolve)));
+  const button = screen.getByRole("button", { name: "Create pull request…" });
+  await user.click(button);
+  await user.click(button);
+  await screen.findByRole("dialog");
+  await act(async () => slow({ ...draft, title: "An older one" }));
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Fix it");
 });

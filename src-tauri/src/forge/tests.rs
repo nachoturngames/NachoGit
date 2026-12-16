@@ -781,6 +781,43 @@ fn pushes_a_branch_and_makes_a_pull_request() {
 }
 
 #[test]
+fn wont_make_one_with_commits_that_arent_here() {
+    let dir = with_branch("forge-behind");
+    git(&dir, &["push", "-q", "-u", "origin", "fix-the-crash"]);
+    git(&dir, &["reset", "-q", "--hard", "HEAD~"]);
+    let (forge, _) = forge(GITHUB, |_, query, variables| {
+        assert!(!query.starts_with("mutation"));
+        Ok((200, about(variables)))
+    });
+    let err = forge.pull_draft(&dir, "fix-the-crash").unwrap_err();
+    assert!(err.to_string().contains("has a commit on origin"), "{err}");
+    let new = NewPull::for_test("Fix it", "main");
+    assert!(forge.create_pull(&dir, "fix-the-crash", &new).is_err());
+}
+
+#[test]
+fn goes_by_where_a_remote_pushes_to() {
+    let dir = with_branch("forge-push-url");
+    git(
+        &dir,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:team/repo.git",
+        ],
+    );
+    let mine = "git@github.com:me/repo.git";
+    git(&dir, &["remote", "set-url", "--push", "origin", mine]);
+    let (forge, _) = forge(GITHUB, |_, _, variables| Ok((200, about(variables))));
+    let draft = forge.pull_draft(&dir, "fix-the-crash").unwrap();
+    let draft = serde_json::to_value(draft).unwrap();
+    assert_eq!(draft["targets"][0]["project"], "github.com/team/repo");
+    assert_eq!(draft["targets"][1]["project"], "github.com/me/repo");
+    assert_eq!(draft["targets"][1]["from"], "fix-the-crash");
+}
+
+#[test]
 fn says_why_there_is_no_pull_request() {
     let dir = with_branch("forge-create-fails");
     let new = NewPull::for_test("Fix it", "main");

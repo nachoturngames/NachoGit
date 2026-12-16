@@ -27,14 +27,18 @@ export function usePulls(
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let asked = 0;
+    let latest = 0;
 
     async function ask(path: string) {
       clearTimeout(timer);
       asked = Date.now();
+      // One that took so long that another was asked meanwhile has older news.
+      const request = ++latest;
+      const over = () => stopped || request !== latest;
       let wait = EVERY;
       try {
         const pulls = await pullRequests(path);
-        if (stopped) return;
+        if (over()) return;
         // Better the list from before than none, while the forge can't be reached.
         const missing = pulls.retryIn !== null && pulls.list.length === 0;
         setKnown((before) => (missing && before?.key === key ? before : { key, pulls }));
@@ -42,7 +46,7 @@ export function usePulls(
       } catch (e) {
         logError(`Couldn't list the pull requests: ${e}`);
       }
-      if (stopped) return;
+      if (over()) return;
       clearTimeout(timer);
       timer = setTimeout(() => !document.hidden && void ask(path), wait);
     }
