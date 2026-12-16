@@ -20,6 +20,12 @@ pub struct App {
     pub client_id: &'static str,
     /// Where tokens are given out and renewed.
     pub token_url: &'static str,
+    /// Where the browser is sent back to, as it's registered.
+    pub redirect: Option<&'static str>,
+    /// Where to end a sign-in, if that works without a client secret.
+    pub revoke_url: Option<&'static str>,
+    /// The page where the user can see and take back NachoGit's access.
+    pub manage_url: &'static str,
 }
 
 pub const GITHUB: App = App {
@@ -27,6 +33,21 @@ pub const GITHUB: App = App {
     host: "github.com",
     client_id: "Ov23liAareqnPNbj8UKn",
     token_url: "https://github.com/login/oauth/access_token",
+    redirect: None,
+    revoke_url: None,
+    manage_url: "https://github.com/settings/connections/applications/Ov23liAareqnPNbj8UKn",
+};
+
+/// Only gitlab.com, as each GitLab has apps of its own.
+pub const GITLAB: App = App {
+    kind: Kind::GitLab,
+    host: "gitlab.com",
+    client_id: "491b6cdde4978b83dd09977353d405c6a99e9a62d7c75fb06507a44c8abb4ad9",
+    token_url: "https://gitlab.com/oauth/token",
+    // The port is `super::browser::PORT`.
+    redirect: Some("http://127.0.0.1:47823/callback"),
+    revoke_url: Some("https://gitlab.com/oauth/revoke"),
+    manage_url: "https://gitlab.com/-/user_settings/applications",
 };
 
 /// How long before a token runs out to get the next. More than the while
@@ -199,7 +220,7 @@ impl Vault for Keychain {
 }
 
 /// Why something can't be done without a [`Vault::turn`].
-const BUSY: &str = "another NachoGit is busy with the keychain";
+pub const BUSY: &str = "another NachoGit is busy with the keychain";
 
 /// Whether two sign-ins have the same tokens.
 fn same(one: &Option<SignIn>, other: &Option<SignIn>) -> bool {
@@ -214,7 +235,7 @@ fn same(one: &Option<SignIn>, other: &Option<SignIn>) -> bool {
 
 /// The account signed in to from NachoGit at one forge, if there is one.
 pub struct Own {
-    app: &'static App,
+    pub app: &'static App,
     vault: Box<dyn Vault>,
     web: Arc<dyn Transport>,
     /// Held while a token is renewed, as a refresh token only works once.
@@ -277,14 +298,31 @@ impl Own {
         !state.unsaved
     }
 
-    /// Forgets the account. Err says why the keychain still has it.
-    pub fn sign_out(&self) -> Result<(), String> {
+    /// Forgets the account. Err says why the keychain still has it. `gone_here`
+    /// is called once it's forgotten here, before the forge is told, which can
+    /// take a while.
+    pub fn sign_out(&self, gone_here: impl FnOnce()) -> Result<(), String> {
         let mut state = self.state();
         // Without a turn, another NachoGit could bring it back.
-        let _turn = self.vault.turn().ok_or(BUSY)?;
+        let turn = self.vault.turn().ok_or(BUSY)?;
+        // So that it's the latest token that's told of below.
+        self.adopt(&mut state);
         self.vault.clear()?;
-        state.sign_in = None;
+        let gone = state.sign_in.take();
         state.unsaved = false;
+        drop(state);
+        drop(turn);
+        gone_here();
+        if let (Some(url), Some(gone)) = (self.app.revoke_url, gone) {
+            let token = gone.grant.access.reveal();
+            let fields = [("client_id", self.app.client_id), ("token", token)];
+            // It's out of NachoGit's hands by now, so this is for good measure.
+            match self.web.post(url, &fields) {
+                Ok(reply) if reply.status == 200 => {}
+                Ok(reply) => log::info!("{url} answered with status {}", reply.status),
+                Err(why) => log::info!("couldn't tell {}: {why}", self.app.host),
+            }
+        }
         Ok(())
     }
 
@@ -365,12 +403,14 @@ impl Own {
 
     fn ask_for_another(&self, refresh: &Token) -> Renewal {
         // No client secret: GitHub only wants one for tokens that didn't
-        // come from the device flow.
-        let fields = [
+        // come from the device flow, and GitLab knows NachoGit hasn't got one.
+        let mut fields = vec![
             ("client_id", self.app.client_id),
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh.reveal()),
         ];
+        // GitLab wants the one from signing in again.
+        fields.extend(self.app.redirect.map(|url| ("redirect_uri", url)));
         let reply = match self.web.post(self.app.token_url, &fields) {
             Ok(reply) => reply,
             Err(why) => return Renewal::Unknown(why),
@@ -596,7 +636,7 @@ pub mod tests {
         assert_eq!(next.hosts()[0].name, "github.com");
         assert_eq!(get(&next).as_deref(), Some("access-1"));
 
-        first.sign_out().unwrap();
+        first.sign_out(|| {}).unwrap();
         assert!(!first.signed_in());
         assert_eq!(*drawer.text.lock().unwrap(), None);
     }
@@ -617,6 +657,34 @@ pub mod tests {
         let text = drawer.text.lock().unwrap().clone().unwrap();
         assert!(text.contains("refresh-2") && text.contains("octo"));
         assert!(!text.contains("refresh-1"));
+    }
+
+    #[test]
+    fn ends_a_gitlab_sign_in_on_gitlab_too() {
+        let drawer = Drawer::default();
+        *drawer.text.lock().unwrap() = Some(kept(1, 60));
+        let script = Script::new([renewed(2), Err("no route".to_owned())]);
+        let web = Arc::clone(&script) as Arc<dyn Transport>;
+        let own = Arc::new(Own::new(&GITLAB, Box::new(drawer.clone()), web));
+        assert_eq!(own.hosts()[0].name, "gitlab.com");
+        assert_eq!(get(&own).as_deref(), Some("access-2"));
+        // Not being able to say so doesn't keep anyone signed in.
+        let asked = || script.sent.lock().unwrap().len();
+        own.sign_out(|| assert_eq!(asked(), 1, "GitLab was told first"))
+            .unwrap();
+        assert!(!own.signed_in());
+        assert_eq!(*drawer.text.lock().unwrap(), None);
+        let id = GITLAB.client_id;
+        assert_eq!(
+            *script.sent.lock().unwrap(),
+            [
+                format!(
+                    "https://gitlab.com/oauth/token client_id={id}&grant_type=refresh_token\
+                     &refresh_token=refresh-1&redirect_uri=http://127.0.0.1:47823/callback"
+                ),
+                format!("https://gitlab.com/oauth/revoke client_id={id}&token=access-2"),
+            ]
+        );
     }
 
     #[test]
@@ -746,7 +814,7 @@ pub mod tests {
         // Nothing is asked either, as the answer couldn't be kept.
         let own = Arc::new(Own::new(&GITHUB, Box::new(drawer.clone()), Script::new([])));
         assert_eq!(get(&own).as_deref(), Some("access-1"));
-        assert_eq!(own.sign_out(), Err(BUSY.to_owned()));
+        assert_eq!(own.sign_out(|| {}), Err(BUSY.to_owned()));
         assert!(own.signed_in());
         let grant = Grant::read(&renewed(2).unwrap()).unwrap();
         assert!(!own.sign_in(None, grant));
@@ -780,7 +848,7 @@ pub mod tests {
         };
         *drawer.text.lock().unwrap() = Some(kept(1, HOUR));
         let own = Own::new(&GITHUB, Box::new(drawer), Script::new([]));
-        assert!(own.sign_out().is_err());
+        assert!(own.sign_out(|| {}).is_err());
         assert!(own.signed_in());
     }
 
@@ -801,7 +869,7 @@ pub mod tests {
         own.renew(Kind::GitHub, "github.com", &old);
         assert_eq!(get(&own).as_deref(), Some("access-3"));
         // Saying it's signed out would be wrong, as it would be back.
-        assert!(own.sign_out().is_err());
+        assert!(own.sign_out(|| {}).is_err());
         assert!(own.signed_in());
     }
 
@@ -824,7 +892,7 @@ pub mod tests {
         let accounts = Accounts::new(vec![Box::new(Arc::clone(&own)), Box::new(Other)]);
         let get = || accounts.token(Kind::GitHub, "github.com").unwrap();
         assert_eq!(get().reveal(), "access-1");
-        own.sign_out().unwrap();
+        own.sign_out(|| {}).unwrap();
         accounts.forget();
         assert_eq!(get().reveal(), "from-gh");
     }

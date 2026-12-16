@@ -24,7 +24,7 @@ function setUp(says: Record<string, CiState>, ages: Record<string, number> = {})
   const states = vi.fn((ids: string[]): Promise<CiStates> =>
     Promise.resolve({
       available: true,
-      signIn: false,
+      signIn: null,
       states: Object.fromEntries(ids.filter((id) => id in says).map((id) => [id, says[id]])),
       incomplete: [],
       retryIn: null,
@@ -149,7 +149,7 @@ describe("CiFeed", () => {
 
   it("leaves it for a while when there's no one to ask, unless the user comes back", async () => {
     const { feed, states } = setUp({});
-    states.mockResolvedValue({ available: false, signIn: false, states: {}, incomplete: [], retryIn: null });
+    states.mockResolvedValue({ available: false, signIn: null, states: {}, incomplete: [], retryIn: null });
     feed.want("a");
     await wait(4 * MINUTE);
     expect(states).toHaveBeenCalledTimes(1);
@@ -166,7 +166,7 @@ describe("CiFeed", () => {
     const { feed, states } = setUp({ a: "passed", b: "passed" });
     states.mockResolvedValueOnce({
       available: true,
-      signIn: false,
+      signIn: null,
       states: { a: "passed" },
       incomplete: ["b"],
       retryIn: 30,
@@ -185,7 +185,7 @@ describe("CiFeed", () => {
     const { feed, states } = setUp({ a: "failed" }, { a: 30 * DAY });
     states.mockResolvedValueOnce({
       available: true,
-      signIn: false,
+      signIn: null,
       states: { a: "passed" },
       incomplete: ["a"],
       retryIn: 30,
@@ -205,7 +205,7 @@ describe("CiFeed", () => {
     await wait(SECOND);
     states.mockResolvedValueOnce({
       available: true,
-      signIn: false,
+      signIn: null,
       states: { a: "passed" },
       incomplete: ["a"],
       retryIn: 30,
@@ -223,7 +223,7 @@ describe("CiFeed", () => {
     await wait(SECOND);
     feed.recheck();
     await wait(SECOND);
-    answer({ available: true, signIn: false, states: { a: "local" }, incomplete: [], retryIn: null });
+    answer({ available: true, signIn: null, states: { a: "local" }, incomplete: [], retryIn: null });
     await wait(SECOND);
     expect(feed.state("a")).toBe("passed");
     expect(states).toHaveBeenCalledTimes(2);
@@ -245,7 +245,7 @@ describe("CiFeed", () => {
 
   it("lists the jobs one remote knows while another can't answer", async () => {
     const { feed, states, jobs } = setUp({ a: "passed" });
-    const some = { available: true, signIn: false, states: { a: "passed" as const }, incomplete: ["a"], retryIn: 30 };
+    const some = { available: true, signIn: null, states: { a: "passed" as const }, incomplete: ["a"], retryIn: 30 };
     states.mockResolvedValue(some);
     jobs.mockResolvedValue({ state: "passed", jobs: [job("test", "passed")], more: false, retryIn: 30 });
     feed.want("a");

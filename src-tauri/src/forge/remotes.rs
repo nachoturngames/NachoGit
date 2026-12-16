@@ -144,6 +144,11 @@ fn parse_url(url: &str) -> Option<Address> {
     })
 }
 
+/// The host in a remote's URL.
+pub fn host_name(url: &str) -> Option<String> {
+    parse_url(url).map(|address| address.host)
+}
+
 /// The host that `name` stands for in the user's SSH config. This reads the
 /// config without connecting to anything.
 fn ssh_host_name(name: &str) -> Option<String> {

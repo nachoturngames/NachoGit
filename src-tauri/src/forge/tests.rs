@@ -13,9 +13,9 @@ use super::*;
 use crate::git::test_support::{bare_remote, clone_of, commit, git, temp_repo};
 
 /// An account on every host in `.0`.
-struct Account(&'static [(Kind, &'static str)]);
+struct Someone(&'static [(Kind, &'static str)]);
 
-impl Source for Account {
+impl Source for Someone {
     fn hosts(&self) -> Vec<Host> {
         let host = |&(kind, name): &(Kind, &str)| Host {
             kind,
@@ -75,8 +75,8 @@ fn forge(
         answer: Box::new(answer),
         asked: Arc::clone(&asked),
     };
-    let vault = Box::new(Drawer::default());
-    let forge = Forge::new(vault, vec![Box::new(Account(hosts))], Arc::new(server));
+    let vault = |_| -> Box<dyn Vault> { Box::new(Drawer::default()) };
+    let forge = Forge::new(vault, vec![Box::new(Someone(hosts))], Arc::new(server));
     (forge, asked)
 }
 
@@ -426,24 +426,28 @@ fn signs_in_to_github_and_out_again() {
         ))
     });
     let before = forge.ci_states(&dir, &ids).unwrap();
-    assert!(before.sign_in && !before.available);
+    assert_eq!(before.sign_in, Some(Offer::GitHub));
+    assert!(!before.available);
     assert!(asked.lock().unwrap().is_empty());
-    assert_eq!(forge.github_account(), GitHubAccount::None);
+    assert_eq!(forge.account(Kind::GitHub), Account::None);
 
     // Called off while it was being approved.
     let calls = std::cell::Cell::new(0);
     let late = |_| calls.replace(calls.get() + 1) == 0;
-    assert_eq!(forge.sign_in(|_| {}, late).unwrap(), SignIn::Cancelled);
-    assert_eq!(forge.github_account(), GitHubAccount::None);
+    assert_eq!(
+        forge.sign_in(Kind::GitHub, |_| {}, late).unwrap(),
+        SignIn::Cancelled
+    );
+    assert_eq!(forge.account(Kind::GitHub), Account::None);
 
     let shown = std::cell::RefCell::new(None);
     let show = |prompt| *shown.borrow_mut() = Some(prompt);
-    let done = forge.sign_in(show, |_| true).unwrap();
+    let done = forge.sign_in(Kind::GitHub, show, |_| true).unwrap();
     assert_eq!(done, SignIn::Done { kept: true });
     assert!(shown.borrow().is_some());
     // As the frontend gets it.
     assert_eq!(
-        serde_json::to_value(forge.github_account()).unwrap(),
+        serde_json::to_value(forge.account(Kind::GitHub)).unwrap(),
         json!({
             "kind": "own", "login": "octo",
             "manageUrl": "https://github.com/settings/connections/applications/Ov23liAareqnPNbj8UKn",
@@ -451,17 +455,116 @@ fn signs_in_to_github_and_out_again() {
     );
     // At once, though there was no account a moment ago.
     let after = forge.ci_states(&dir, &ids).unwrap();
-    assert!(!after.sign_in && after.available);
+    assert!(after.sign_in.is_none() && after.available);
     assert_eq!(after.states[&pushed], CiState::Passed);
 
-    forge.sign_out().unwrap();
-    assert_eq!(forge.github_account(), GitHubAccount::None);
-    assert!(forge.ci_states(&dir, &ids).unwrap().sign_in);
+    forge.sign_out(Kind::GitHub).unwrap();
+    assert_eq!(forge.account(Kind::GitHub), Account::None);
+    let offer = forge.ci_states(&dir, &ids).unwrap().sign_in;
+    assert_eq!(offer, Some(Offer::GitHub));
+}
+
+#[test]
+fn signs_in_to_gitlab_through_the_browser() {
+    let (dir, pushed, _) = repo("forge-sign-in-gitlab", "git@gitlab.com:me/repo.git");
+    let ids = [pushed.clone()];
+    let (forge, asked) = forge(&[], |url, query, _| {
+        Ok((
+            200,
+            match url {
+                "https://gitlab.com/oauth/token" => json!({
+                    "access_token": "made-up-for-gitlab.com", "expires_in": 7200,
+                    "refresh_token": "made-up-too",
+                }),
+                "https://gitlab.com/oauth/revoke" => json!({}),
+                _ if query.contains("currentUser") => {
+                    json!({ "data": { "currentUser": { "username": "octo" } } })
+                }
+                _ => {
+                    json!({ "data": { "project": { "c0": { "nodes": [{ "status": "SUCCESS" }] } } } })
+                }
+            },
+        ))
+    });
+    let offer = |forge: &Forge| forge.ci_states(&dir, &ids).unwrap().sign_in;
+    assert_eq!(offer(&forge), Some(Offer::GitLab));
+
+    // A port that's free now, as the real one may not be.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let show = |prompt: Prompt| {
+        assert_eq!(prompt.code, None);
+        let state = &browser::tests::link(&prompt)["state"];
+        let target = format!("/callback?code=made-up-code&state={state}");
+        std::thread::spawn(move || browser::tests::visit(port, &target));
+    };
+    let pause = |time| {
+        std::thread::sleep(time);
+        true
+    };
+    let done = forge.sign_in_on(port, Kind::GitLab, show, pause).unwrap();
+    assert_eq!(done, SignIn::Done { kept: true });
+    assert_eq!(
+        serde_json::to_value(forge.account(Kind::GitLab)).unwrap(),
+        json!({
+            "kind": "own", "login": "octo",
+            "manageUrl": "https://gitlab.com/-/user_settings/applications",
+        })
+    );
+    // One has nothing to do with the other.
+    assert_eq!(forge.account(Kind::GitHub), Account::None);
+    let after = forge.ci_states(&dir, &ids).unwrap();
+    assert_eq!(after.states[&pushed], CiState::Passed);
+    assert_eq!(after.sign_in, None);
+
+    forge.sign_out(Kind::GitLab).unwrap();
+    assert!(asked.lock().unwrap().last().unwrap().contains("revoke"));
+    assert_eq!(offer(&forge), Some(Offer::GitLab));
+}
+
+#[test]
+fn asks_a_gitlab_of_ones_own_with_the_token_for_it() {
+    let (dir, pushed, _) = repo("forge-own-gitlab", "git@ssh.code.example:team/repo.git");
+    let ids = [pushed.clone()];
+    let works = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let still = Arc::clone(&works);
+    let (forge, _) = forge(&[], move |url, query, _| {
+        assert_eq!(url, "https://code.example/api/graphql");
+        if !still.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok((401, Value::Null));
+        }
+        Ok((
+            200,
+            json!({ "data": if query.contains("currentUser") {
+            json!({
+                "currentUser": { "username": "octo" },
+                "projects": { "nodes": [{ "sshUrlToRepo": "git@ssh.code.example:a/b.git" }] },
+            })
+        } else {
+            json!({ "project": { "c0": { "nodes": [{ "status": "FAILED" }] } } })
+        } }),
+        ))
+    });
+    // There's no telling that this is a GitLab.
+    assert_eq!(forge.ci_states(&dir, &ids).unwrap(), CiStates::default());
+    forge
+        .add_gitlab_host("code.example", "made-up-for-code.example")
+        .unwrap();
+    let answer = forge.ci_states(&dir, &ids).unwrap();
+    assert_eq!(answer.states[&pushed], CiState::Failed);
+
+    works.store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = forge.ci_states(&dir, &ids).unwrap();
+    let answer = forge.ci_states(&dir, &ids).unwrap();
+    assert_eq!(answer.sign_in, Some(Offer::Token));
+    forge.remove_gitlab_host("code.example").unwrap();
+    assert!(forge.gitlab_hosts().is_empty());
 }
 
 #[test]
 fn offers_to_sign_in_only_where_it_would_help() {
-    let (dir, pushed, _) = repo("forge-no-offer", "https://gitlab.com/me/repo.git");
+    let (dir, pushed, _) = repo("forge-no-offer", "https://elsewhere.example/me/repo.git");
     let (nobody, _) = forge(&[], |_, _, _| unreachable!());
     let ids = [pushed];
     assert_eq!(nobody.ci_states(&dir, &ids).unwrap(), CiStates::default());
@@ -469,8 +572,9 @@ fn offers_to_sign_in_only_where_it_would_help() {
         &dir,
         &["remote", "set-url", "origin", "https://github.com/me/repo"],
     );
-    assert!(nobody.ci_states(&dir, &ids).unwrap().sign_in);
+    let offer = nobody.ci_states(&dir, &ids).unwrap().sign_in;
+    assert_eq!(offer, Some(Offer::GitHub));
     let (gh, _) = forge(GITHUB, |_, _, _| Ok((200, rollup("SUCCESS"))));
-    assert!(!gh.ci_states(&dir, &ids).unwrap().sign_in);
-    assert_eq!(gh.github_account(), GitHubAccount::Gh);
+    assert_eq!(gh.ci_states(&dir, &ids).unwrap().sign_in, None);
+    assert_eq!(gh.account(Kind::GitHub), Account::Tool);
 }

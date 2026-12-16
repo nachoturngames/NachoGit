@@ -4,10 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import "./App.css";
 import { launchPath, logError, repoRoot } from "./api";
 import { Dialog } from "./components/Dialog";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { IS_MAC } from "./lib/platform";
 import { recentRepos } from "./lib/recent";
+import { SettingsContext } from "./lib/settings";
 import { savedTabs, saveTabs } from "./lib/tabs";
 import { busyIn, hasTerminals } from "./lib/terminalSession";
 import {
@@ -21,7 +23,7 @@ import {
   type ThemeChoice,
 } from "./lib/theme";
 import { RepoTab, type TabInfo } from "./RepoTab";
-import type { TabTarget } from "./types";
+import type { AccountPage, TabTarget } from "./types";
 
 interface Tab {
   id: number;
@@ -220,17 +222,23 @@ function App() {
     [closeNow],
   );
 
-  // The macOS menu's New Tab and Close Tab, whose shortcuts the menu takes. The tab on screen has the rest.
+  // Null while they're closed.
+  const [settings, setSettings] = useState<{ page?: AccountPage } | null>(null);
+  const openSettings = useCallback((page?: AccountPage) => setSettings({ page }), []);
+  const closeSettings = useCallback(() => setSettings(null), []);
+
+  // The macOS menu's Settings, New Tab and Close Tab, whose shortcuts the menu takes. The tab on screen has the rest.
   useEffect(() => {
     const stop = listen<string>("menu", (e) => {
       if (!tabsRef.current || modalOpen()) return;
       if (e.payload === "new-tab") addTab(null);
       else if (e.payload === "close-tab") closeTab(activeRef.current);
+      else if (e.payload === "settings") openSettings();
     });
     return () => void stop.then((unlisten) => unlisten()).catch(() => {});
-  }, [addTab, closeTab]);
+  }, [addTab, closeTab, openSettings]);
 
-  // Keyboard: new, close and switch tabs. Not while a dialog is open.
+  // Keyboard: settings, and new, close and switch tabs. Not while a dialog is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const list = tabsRef.current;
@@ -243,7 +251,7 @@ function App() {
       } else if (mod && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
         // As in browsers, 9 is the last tab.
         next = e.key === "9" ? list[list.length - 1] : list[Number(e.key) - 1];
-      } else if (IS_MAC && mod && /^[tw]$/i.test(e.key)) {
+      } else if (IS_MAC && mod && /^[tw,]$/i.test(e.key)) {
         // The menu has these.
         return;
       } else if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "t") {
@@ -254,6 +262,10 @@ function App() {
         e.preventDefault();
         closeTab(activeRef.current);
         return;
+      } else if (mod && !e.altKey && !e.shiftKey && e.key === ",") {
+        e.preventDefault();
+        openSettings();
+        return;
       } else {
         return;
       }
@@ -262,7 +274,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addTab, closeTab]);
+  }, [addTab, closeTab, openSettings]);
 
   if (!tabs) return null;
   return (
@@ -274,19 +286,23 @@ function App() {
           onSelect={setActiveId}
           onClose={closeTab}
           onNew={() => addTab(null)}
+          onSettings={() => openSettings()}
         />
         {/* Once for the whole window. It stays mounted so a download in
           progress or a "Later" isn't lost. */}
         <UpdateBanner />
-        {tabs.map((t) => (
-          <RepoTab
-            key={t.id}
-            initial={t.initial}
-            active={t.id === activeId}
-            route={(target, empty) => route(t.id, target, empty)}
-            onInfo={(info) => updateInfo(t.id, info)}
-          />
-        ))}
+        <SettingsContext.Provider value={openSettings}>
+          {tabs.map((t) => (
+            <RepoTab
+              key={t.id}
+              initial={t.initial}
+              active={t.id === activeId}
+              route={(target, empty) => route(t.id, target, empty)}
+              onInfo={(info) => updateInfo(t.id, info)}
+            />
+          ))}
+        </SettingsContext.Provider>
+        {settings && <SettingsDialog page={settings.page} onClose={closeSettings} />}
         {closing && (
           <Dialog
             spec={{

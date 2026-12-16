@@ -606,8 +606,8 @@ export type CiState = "none" | "passed" | "pending" | "failed" | "local";
 export interface CiStates {
   /** Whether the repository is on GitHub or GitLab, with an account to ask there. */
   available: boolean;
-  /** Whether it has a remote on GitHub, and signing in there would help. */
-  signIn: boolean;
+  /** What would tell more about it, if an account is missing. */
+  signIn: AccountPage | null;
   /** By commit id. */
   states: Record<string, CiState>;
   /** The commits not every remote has answered for. What `states` says about one, if anything, may change. */
@@ -616,17 +616,32 @@ export interface CiStates {
   retryIn: number | null;
 }
 
-/** Whose account GitHub is asked with. Mirrors `GitHubAccount` in src-tauri/src/forge/mod.rs. */
-export type GitHubAccount =
-  /** One signed in to from NachoGit, and the page on GitHub to take its access back on. */
+/** Where NachoGit has an account of its own. Mirrors `Kind` in src-tauri/src/forge/mod.rs. */
+export type ForgeKind = "github" | "gitlab";
+
+/** An account in the settings: the one on github.com or gitlab.com, or tokens for other GitLabs. Mirrors `Offer`. */
+export type AccountPage = ForgeKind | "token";
+
+/** Whose account github.com or gitlab.com is asked with. Mirrors `Account` in src-tauri/src/forge/mod.rs. */
+export type Account =
+  /** One signed in to from NachoGit, and the page to take its access back on. */
   | { kind: "own"; login: string | null; manageUrl: string }
-  /** The one the `gh` command-line tool is signed in to. */
-  | { kind: "gh" }
+  /** The one the `gh` or `glab` command-line tool is signed in to. */
+  | { kind: "tool" }
   | { kind: "none" };
 
-/** The code to approve a sign-in with, and where. Mirrors `Prompt` in src-tauri/src/forge/device.rs. */
+/** A self-hosted GitLab there's a token for. Mirrors `GitLabHost` in src-tauri/src/forge/tokens.rs. */
+export interface GitLabHost {
+  host: string;
+  login: string | null;
+  /** Whether it no longer accepts the token. */
+  refused: boolean;
+}
+
+/** Where to approve a sign-in. Mirrors `Prompt` in src-tauri/src/forge/device.rs. */
 export interface SignInPrompt {
-  code: string;
+  /** The code to type in there, if it takes one. */
+  code: string | null;
   url: string;
 }
 

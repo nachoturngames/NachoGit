@@ -1,6 +1,6 @@
 // Runs the UI in a plain browser on recorded git data, for screenshots and design work.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { GitHubAccount } from "../types";
+import type { Account, ForgeKind, GitLabHost } from "../types";
 import fixture from "./fixture.json";
 
 const data = fixture as Record<string, unknown>;
@@ -42,8 +42,9 @@ const tauri = () =>
   (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } })
     .__TAURI_INTERNALS__;
 
-/** Whose account GitHub is asked with, as far as the mock goes. */
-let githubAccount: GitHubAccount = { kind: "gh" };
+/** Whose accounts the forges are asked with, as far as the mock goes. */
+const accounts: Record<ForgeKind, Account> = { github: { kind: "tool" }, gitlab: { kind: "none" } };
+let gitlabs: GitLabHost[] = [{ host: "git.example.org", login: "octo", refused: true }];
 let cancelSignIn = () => {};
 
 /** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
@@ -104,21 +105,24 @@ mockIPC(
       case "ci_states": {
         const ids = args.ids as unknown as string[];
         const states = Object.fromEntries(ids.map((id) => [id, ciOf(id)]));
-        return { available: true, signIn: false, states, incomplete: [], retryIn: null };
+        return { available: true, signIn: null, states, incomplete: [], retryIn: null };
       }
       case "ci_jobs":
         return ciJobsOf(args.id);
-      case "github_account":
-        return githubAccount;
-      case "sign_in_to_github": {
-        const channel = args.onCode as unknown as { id: number };
+      case "forge_account":
+        return accounts[args.kind as ForgeKind];
+      case "sign_in": {
+        const channel = args.onPrompt as unknown as { id: number };
         tauri().runCallback(channel.id, {
           index: 0,
-          message: { code: "WDJB-MJHT", url: "https://github.com/login/device" },
+          message:
+            args.kind === "github"
+              ? { code: "WDJB-MJHT", url: "https://github.com/login/device" }
+              : { code: null, url: "https://gitlab.com/oauth/authorize" },
         });
         return new Promise((done) => {
           const timer = setTimeout(() => {
-            githubAccount = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/applications" };
+            accounts[args.kind as ForgeKind] = { kind: "own", login: "octo", manageUrl: `https://${args.kind}.com` };
             done({ kind: "done", kept: true });
           }, 6000);
           cancelSignIn = () => {
@@ -130,8 +134,17 @@ mockIPC(
       case "cancel_sign_in":
         cancelSignIn();
         return null;
-      case "sign_out_of_github":
-        githubAccount = { kind: "gh" };
+      case "sign_out":
+        accounts[args.kind as ForgeKind] = { kind: "none" };
+        return null;
+      case "gitlab_hosts":
+        return gitlabs;
+      case "add_gitlab_host":
+        gitlabs = gitlabs.filter((g) => g.host !== args.address);
+        gitlabs.push({ host: args.address, login: "octo", refused: false });
+        return null;
+      case "remove_gitlab_host":
+        gitlabs = gitlabs.filter((g) => g.host !== args.host);
         return null;
       default:
         return null;

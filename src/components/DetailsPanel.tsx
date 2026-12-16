@@ -1,4 +1,4 @@
-import type { CommitDetails, FileChange, FileStatus } from "../types";
+import type { AccountPage, CommitDetails, FileChange, FileStatus } from "../types";
 import type { CiFeed } from "../lib/ci";
 import { fullDate, shortId } from "../lib/format";
 import { CiJobs } from "./CiJobs";
@@ -16,7 +16,7 @@ interface Props {
   /** Lists the CI jobs that ran on the commit. */
   ci?: CiFeed | null;
   /** Opens the dialog for signing in to GitHub. */
-  onSignIn: () => void;
+  onSignIn: (page: AccountPage) => void;
 }
 
 const STATUS_LETTER: Record<FileStatus, string> = {

@@ -107,6 +107,13 @@ const PATHS = {
   stop: <path d="M6 6h12v12H6z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   back: <path d="M15 18l-6-6 6-6" />,
+  settings: (
+    <>
+      <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+      <circle cx="16" cy="7" r="3" />
+      <circle cx="8" cy="17" r="3" />
+    </>
+  ),
   grip: (
     <>
       <circle cx="9" cy="6" r="1" />

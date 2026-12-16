@@ -1,4 +1,5 @@
 import type {
+  AccountPage,
   CommitRow,
   PullMode,
   RefInfo,
@@ -38,6 +39,8 @@ export interface PaletteItem {
   label: string;
   /** Shown on the right, such as a shortcut or a path. */
   detail?: string;
+  /** Other things to find it by, for what its label doesn't say. */
+  terms?: string[];
   /** Why it can't run now. Set means it's listed but can't be chosen. */
   disabled?: string;
   /** Indexes of the label's characters the query matched. */
@@ -85,8 +88,8 @@ export interface CommandContext {
   openPath: (path: string) => void;
   clone: () => void;
   create: () => void;
-  /** Shows the GitHub account, to sign in or out. */
-  githubAccount: () => void;
+  /** Opens the settings, at an account if one is given. */
+  settings: (page?: AccountPage) => void;
   checkout: (ref: RefInfo) => void;
   /** Minutes between background fetches; 0 for never. */
   autoFetch: number;
@@ -314,11 +317,36 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
     { key: "create", kind: "command", label: "Create a repository…", run: ctx.create },
     {
+      key: "settings",
+      kind: "command",
+      label: "Settings…",
+      detail: `${MOD},`,
+      terms: ["Preferences", "Integrations", "Accounts"],
+      run: () => ctx.settings(),
+    },
+    {
       key: "github",
       kind: "command",
       label: "GitHub account…",
       detail: "Sign in or out",
-      run: ctx.githubAccount,
+      terms: ["Sign in to GitHub", "Sign out of GitHub", "Connect GitHub"],
+      run: () => ctx.settings("github"),
+    },
+    {
+      key: "gitlab",
+      kind: "command",
+      label: "GitLab account…",
+      detail: "Sign in or out",
+      terms: ["Sign in to GitLab", "Sign out of GitLab", "Connect GitLab"],
+      run: () => ctx.settings("gitlab"),
+    },
+    {
+      key: "gitlab-token",
+      kind: "command",
+      label: "Self-hosted GitLab…",
+      detail: "Add an access token",
+      terms: ["Sign in to self-hosted GitLab", "Connect self-hosted GitLab"],
+      run: () => ctx.settings("token"),
     },
     ...AUTO_FETCH_CHOICES.map(({ minutes, label }) => ({
       key: `autofetch:${minutes}`,
@@ -417,7 +445,10 @@ export function searchPalette(sources: PaletteSources, query: string): PaletteIt
   const commands = ranked(
     sources.commands.flatMap((c, index) => {
       const m = fuzzyMatch(c.label, q);
-      return m ? [{ item: { ...c, positions: m.positions }, score: m.score, index }] : [];
+      if (m) return [{ item: { ...c, positions: m.positions }, score: m.score, index }];
+      // After a label that matches as well, since the row doesn't show why it's there.
+      const scores = (c.terms ?? []).flatMap((term) => fuzzyMatch(term, q)?.score ?? []);
+      return scores.length > 0 ? [{ item: { ...c, positions: [] }, score: Math.max(...scores) - 10, index }] : [];
     }),
   );
   if (!q) return commands;

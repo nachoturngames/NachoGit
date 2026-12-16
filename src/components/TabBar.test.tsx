@@ -9,7 +9,7 @@ const tabs: TabSummary[] = [
 ];
 
 function renderBar() {
-  const handlers = { onSelect: vi.fn(), onClose: vi.fn(), onNew: vi.fn() };
+  const handlers = { onSelect: vi.fn(), onClose: vi.fn(), onNew: vi.fn(), onSettings: vi.fn() };
   render(<TabBar tabs={tabs} activeId={1} {...handlers} />);
   return handlers;
 }
@@ -35,6 +35,12 @@ describe("TabBar", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent(screen.getByRole("tab", { name: "nachogit" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the settings", async () => {
+    const { onSettings } = renderBar();
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onSettings).toHaveBeenCalledTimes(1);
   });
 
   it("opens a new tab", async () => {

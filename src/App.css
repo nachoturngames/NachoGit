@@ -1045,7 +1045,7 @@ body.ref-dragging * {
 }
 
 .details-body {
-  margin: 0 0 12px;
+  margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
@@ -1246,6 +1246,19 @@ body.ref-dragging * {
 
 .ci-more {
   padding: 2px 0 0 20px;
+}
+
+.token-hosts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.token-hosts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
 }
 
 /* The code to approve a sign-in with, as large as it needs to be to copy by eye. */
@@ -3430,6 +3443,135 @@ button.danger {
   cursor: default;
 }
 
+/* ---------- Settings ---------- */
+
+.dialog.settings {
+  width: min(580px, 92vw);
+  max-height: 85vh;
+  margin-top: -5vh;
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 0;
+  /* Room for focus outlines, which scrolling would cut off. */
+  margin: 0 -20px;
+  padding: 2px 20px;
+  overflow-y: auto;
+}
+
+.settings-body > section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings :is(h3, h4, p) {
+  margin: 0;
+}
+
+.settings h3 {
+  font-size: 13px;
+}
+
+.settings h4 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings p {
+  line-height: 1.45;
+}
+
+.integration {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.integration:focus {
+  outline: none;
+}
+
+.integration-head,
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.integration :is(.primary, .secondary) {
+  flex: none;
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.integration-head :is(.primary, .secondary) {
+  align-self: center;
+}
+
+.integration-head h4 {
+  margin-bottom: 3px;
+}
+
+.integration-text {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.integration-text .link {
+  padding: 0;
+}
+
+.integration-text code:not(.sign-in-code) {
+  color: var(--text);
+}
+
+.integration-text .sign-in-code {
+  color: var(--text);
+}
+
+/* An integration that's connected and working. */
+.connected {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 1px 8px 1px 6px;
+  border-radius: 999px;
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+.integration-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-row select {
+  min-width: 190px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
 /* ---------- Command palette ---------- */
 
 .palette-backdrop {
@@ -3958,6 +4100,23 @@ button.danger {
 }
 
 .tab-new:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tab-settings {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+}
+
+.tab-settings:hover {
   background: var(--hover);
   color: var(--text);
 }

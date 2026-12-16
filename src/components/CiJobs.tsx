@@ -3,16 +3,22 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { logError } from "../api";
 import { hideSignIn, useSignInHidden } from "../lib/account";
 import { JOB_LABEL, jobCounts, jobDuration, type CiFeed } from "../lib/ci";
-import type { CiJob, CiJobs as Jobs, JobState } from "../types";
+import type { AccountPage, CiJob, CiJobs as Jobs, JobState } from "../types";
 import { Icon } from "./Icon";
 
 /** How many jobs to list before the rest wait behind a button. */
 const SHORT_LIST = 6;
 
+const OFFER: Record<AccountPage, string> = {
+  github: "Sign in to GitHub",
+  gitlab: "Sign in to GitLab",
+  token: "Add a new GitLab token",
+};
+
 interface Props {
   ci: CiFeed;
   id: string;
-  onSignIn: () => void;
+  onSignIn: (page: AccountPage) => void;
 }
 
 /**
@@ -33,11 +39,11 @@ export function CiJobs({ ci, id, onSignIn }: Props) {
       <section className="ci-jobs" aria-label="CI jobs">
         <h2>CI</h2>
         <p className="muted">
-          <button className="link" onClick={onSignIn}>
-            Sign in to GitHub
+          <button className="link" onClick={() => onSignIn(wantsSignIn)}>
+            {OFFER[wantsSignIn]}
           </button>{" "}
           to see how CI went ·{" "}
-          <button className="link" onClick={hideSignIn} title="You can still sign in from the command palette">
+          <button className="link" onClick={hideSignIn} title="You can still sign in from the settings">
             Hide
           </button>
         </p>
