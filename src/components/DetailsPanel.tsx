@@ -1,5 +1,7 @@
 import type { CommitDetails, FileChange, FileStatus } from "../types";
+import type { CiFeed } from "../lib/ci";
 import { fullDate, shortId } from "../lib/format";
+import { CiJobs } from "./CiJobs";
 
 interface Props {
   details: CommitDetails | null;
@@ -11,6 +13,8 @@ interface Props {
   onFileMenu?: (e: React.MouseEvent, file: FileChange) => void;
   /** Path of the file open in the diff view, to highlight it. */
   openPath: string | null;
+  /** Lists the CI jobs that ran on the commit. */
+  ci?: CiFeed | null;
 }
 
 const STATUS_LETTER: Record<FileStatus, string> = {
@@ -21,7 +25,7 @@ const STATUS_LETTER: Record<FileStatus, string> = {
   copied: "C",
 };
 
-export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFileMenu, openPath }: Props) {
+export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFileMenu, openPath, ci }: Props) {
   if (error) {
     return (
       <aside className="details">
@@ -78,6 +82,8 @@ export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFi
           ))}
         </dd>
       </dl>
+
+      {ci && <CiJobs key={details.id} ci={ci} id={details.id} />}
 
       {details.files === null ? (
         <p className="muted">Changed files aren't available: this commit's parent isn't in this shallow clone.</p>

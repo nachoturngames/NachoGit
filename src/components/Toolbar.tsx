@@ -42,6 +42,8 @@ interface Props {
   onOpen: () => void;
   onOpenPath: (path: string) => void;
   onClone: () => void;
+  /** Asks for a folder to make a repository. */
+  onCreate: () => void;
   onCheckoutBranch: (name: string) => void;
   /** Pulls the way `pullMode` says, then pushes. */
   onSync: () => void;
@@ -201,6 +203,7 @@ export function Toolbar(props: Props) {
       ...(others.length > 0 ? (["separator"] as const) : []),
       { label: "Open a repository…", onSelect: props.onOpen },
       { label: "Clone a repository…", onSelect: props.onClone },
+      { label: "Create a repository…", onSelect: props.onCreate },
     ]);
   }
 

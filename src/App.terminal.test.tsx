@@ -29,6 +29,8 @@ const clean: WorkingStatus = {
   operation: null,
 };
 
+let status = clean;
+
 /** What the backend would be running. */
 interface Program {
   id: number;
@@ -59,7 +61,8 @@ vi.mock("./api", async () => ({
   openRepo: (path: string) => Promise.resolve(snapshot(path)),
   repoRoot: (path: string) => Promise.resolve(path),
   trackedFiles: () => Promise.resolve({ files: [], truncated: false }),
-  workingStatus: () => Promise.resolve(clean),
+  workingStatus: () => Promise.resolve(status),
+  conflictFile: () => Promise.reject(new Error("not part of this test")),
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
   logError: vi.fn(),
@@ -110,6 +113,9 @@ vi.mock("@xterm/xterm", () => ({
     focus() {
       this.input.focus();
     }
+    blur() {
+      this.input.blur();
+    }
     hasSelection() {
       return false;
     }
@@ -118,6 +124,14 @@ vi.mock("@xterm/xterm", () => ({
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+// The graph's row for conflicts measures itself.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
 const { default: App } = await import("./App");
 
 const web = { id: "w", name: "web", command: "pnpm dev" };
@@ -128,6 +142,7 @@ beforeEach(() => {
   programs = [];
   busy = [];
   starting = Promise.resolve();
+  status = clean;
   writeTerminal.mockClear();
   stopTerminal.mockClear();
   localStorage.setItem("nachogit.openTabs", JSON.stringify({ paths: ["/code/a", "/code/b"], active: 0 }));
@@ -197,6 +212,36 @@ describe("the terminal", () => {
     act(() => programs[0].end({ code: 0, signal: null }));
     vi.restoreAllMocks();
     await waitFor(() => expect(repo.queryByRole("region", { name: "Terminal" })).toBeNull());
+  });
+});
+
+describe("under the conflict resolver", () => {
+  it("goes on running, but doesn't get the keyboard", async () => {
+    const user = userEvent.setup();
+    status = { ...clean, conflicted: [{ path: "a.txt", oldPath: null, status: "conflicted" }] };
+    render(<App />);
+    const repo = await shown();
+    await user.click(await repo.findByRole("button", { name: "Terminal" }));
+    const input = await repo.findByRole("textbox", { name: "Terminal input" });
+    const resolve = await repo.findByRole("button", { name: "Resolve conflicts" });
+    act(() => input.focus());
+    // Not a click, which would take the keyboard away by itself.
+    fireEvent.click(resolve);
+    await repo.findByRole("region", { name: "Conflict resolver" });
+    expect(input).not.toHaveFocus();
+
+    // The panel can't be seen, so it isn't shown or hidden either.
+    toggle();
+    expect(input).toBeInTheDocument();
+    expect(input).not.toBeVisible();
+    expect(input).not.toHaveFocus();
+    expect(stopTerminal).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(repo.queryByRole("region", { name: "Conflict resolver" })).toBeNull();
+    expect(repo.getByRole("region", { name: "Terminal" })).toBeVisible();
+    toggle();
+    expect(repo.queryByRole("region", { name: "Terminal" })).toBeNull();
   });
 });
 

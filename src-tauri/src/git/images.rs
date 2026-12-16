@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
 use super::cli::{self, Access};
+use super::conflict;
 use super::diff::{self, DiffSource, LfsObject};
 
 /// Images larger than this aren't sent to the window.
@@ -28,6 +29,8 @@ pub enum Source {
     Working {
         source: DiffSource,
     },
+    /// Our side of a conflict and theirs, in that order.
+    Conflict,
 }
 
 /// The file before and after. None where it doesn't exist.
@@ -78,6 +81,11 @@ pub fn versions(
             DiffSource::Unstaged => (stored(dir, &format!(":0:{before}"))?, on_disk(dir, path)?),
             DiffSource::Untracked => (None, on_disk(dir, path)?),
         },
+        Source::Conflict => {
+            let side = |id: Option<String>| id.map_or(Ok(None), |id| stored(dir, &id));
+            let (ours, theirs) = conflict::blobs(dir, path)?;
+            (side(ours)?, side(theirs)?)
+        }
     };
     Ok(Versions { old, new })
 }
@@ -227,6 +235,26 @@ mod tests {
         fs::remove_file(dir.join("b [1].png")).unwrap();
         let deleted = see("b [1].png", None, working(DiffSource::Unstaged));
         assert_eq!(deleted, (is("three"), None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_both_sides_of_a_conflict_even_once_resolved() {
+        let dir = temp_repo("images-conflict");
+        commit(&dir, "a.png", "\0one", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        commit(&dir, "a.png", "\0theirs", "feature", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "a.png", "\0ours", "main", 3_000);
+        let _ = crate::git::merge::merge(&dir, "refs/heads/feature", "main", false).unwrap();
+        let sides = Versions {
+            old: Some(ready(b"\0ours")),
+            new: Some(ready(b"\0theirs")),
+        };
+        let see = || versions(&dir, "a.png", None, &Source::Conflict).unwrap();
+        assert_eq!(see(), sides);
+        git(&dir, &["add", "a.png"]);
+        assert_eq!(see(), sides);
         let _ = fs::remove_dir_all(&dir);
     }
 

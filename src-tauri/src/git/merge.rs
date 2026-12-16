@@ -26,8 +26,14 @@ pub struct Operation {
     /// detached HEAD.
     pub branch: Option<String>,
     /// The commit message so far, first line only
-    /// (`Merge branch 'feature' into main`); None for a rebase.
+    /// (`Merge branch 'feature' into main`); for a rebase, the message of the
+    /// commit it stopped on.
     pub message: Option<String>,
+    /// The commit being merged, replayed, copied or reverted. None for a
+    /// rebase that stopped between commits.
+    pub commit: Option<String>,
+    /// The commit a rebase replays onto; None for the others.
+    pub onto: Option<String>,
     /// A rebase's position: the commit it stopped on, counting from 1, and
     /// how many it is replaying.
     pub step: Option<u32>,
@@ -95,9 +101,9 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
     let git_dir = git_dir(dir)?;
     // A rebase that stops on a merge conflict has no MERGE_HEAD, but check
     // it first anyway: it's the one to finish.
-    for (sub, step, total) in [
-        ("rebase-merge", "msgnum", "end"),
-        ("rebase-apply", "next", "last"),
+    for (sub, step, total, message) in [
+        ("rebase-merge", "msgnum", "end", "message"),
+        ("rebase-apply", "next", "last", "final-commit"),
     ] {
         let state = git_dir.join(sub);
         if !state.is_dir() {
@@ -118,7 +124,9 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
         return Ok(Some(Operation {
             kind: OperationKind::Rebase,
             branch,
-            message: None,
+            message: read(message).as_deref().and_then(first_line),
+            commit: first_commit(&git_dir.join("REBASE_HEAD")),
+            onto: read("onto"),
             step: number(step),
             total: number(total),
         }));
@@ -133,17 +141,29 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
         }
         let message = std::fs::read_to_string(git_dir.join("MERGE_MSG"))
             .ok()
-            .and_then(|m| m.lines().next().map(|l| l.trim().to_owned()))
-            .filter(|l| !l.is_empty());
+            .as_deref()
+            .and_then(first_line);
         return Ok(Some(Operation {
             kind,
             branch: None,
             message,
+            commit: first_commit(&git_dir.join(marker)),
+            onto: None,
             step: None,
             total: None,
         }));
     }
     Ok(None)
+}
+
+fn first_line(text: &str) -> Option<String> {
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// The commit a file such as MERGE_HEAD names; the first, if it names several.
+fn first_commit(file: &Path) -> Option<String> {
+    first_line(&std::fs::read_to_string(file).ok()?)
 }
 
 /// This worktree's own git directory, where git keeps a stopped merge or
@@ -520,6 +540,7 @@ mod tests {
         let op = in_progress(&dir).unwrap().unwrap();
         assert_eq!(op.kind, OperationKind::Merge);
         assert_eq!(op.message.as_deref(), Some("Merge branch 'feature'"));
+        assert_eq!(op.commit, Some(tip(&dir, "feature")));
         let st = status::read(&dir).unwrap();
         assert_eq!(st.operation, Some(op));
 
@@ -657,6 +678,11 @@ mod tests {
         assert_eq!(op.kind, OperationKind::Rebase);
         assert_eq!(op.branch.as_deref(), Some("feature"));
         assert_eq!((op.step, op.total), (Some(1), Some(1)));
+        assert_eq!(op.message.as_deref(), Some("feature work"));
+        assert_eq!(
+            (op.commit, op.onto),
+            (Some(feature.clone()), Some(main.clone()))
+        );
 
         // Abort: the branch is where it was.
         assert_eq!(
@@ -718,6 +744,21 @@ mod tests {
         fs::write(&file, b"<<<<<<< x\n\0\n>>>>>>> y\n").unwrap();
         assert!(!has_conflict_markers(&file));
         assert!(!has_conflict_markers(&dir.join("missing.txt")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rebase_by_applying_names_its_commit() {
+        let dir = temp_repo("merge-rebase-apply");
+        commit(&dir, "f.txt", "a\n", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "topic"]);
+        commit(&dir, "f.txt", "topic\n", "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "f.txt", "main\n", "main work", 3_000);
+        git(&dir, &["switch", "-q", "topic"]);
+        assert!(cli::write(&dir, &["rebase", "--apply", "main"], None).is_err());
+        let op = in_progress(&dir).unwrap().unwrap();
+        assert_eq!(op.message.as_deref(), Some("feature work"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

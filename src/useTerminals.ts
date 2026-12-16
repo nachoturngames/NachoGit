@@ -57,7 +57,8 @@ export interface Terminals {
 /**
  * The terminals of the repository at `path`, and the commands saved under
  * `savedUnder`. They run until they're closed or the tab is, whether or not
- * the panel shows them.
+ * the panel shows them. `active` is whether the panel can be on screen: not
+ * in another tab, nor under the conflict resolver.
  */
 export function useTerminals(path: string | null, savedUnder: string | null, active: boolean): Terminals {
   const commands = useRunCommands(savedUnder);
@@ -214,6 +215,12 @@ export function useTerminals(path: string | null, savedUnder: string | null, act
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [active, toggle]);
+
+  // Out of sight, none of them should go on getting what's typed.
+  useEffect(() => {
+    if (active) return;
+    for (const session of [...runs.current.values(), ...shellsRef.current]) session.blur();
+  }, [active]);
 
   // Once the panel has drawn what was asked for, the keyboard goes there.
   useEffect(() => {

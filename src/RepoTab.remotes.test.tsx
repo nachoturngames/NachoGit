@@ -41,11 +41,14 @@ const conflictFile = vi.fn((): Promise<ConflictFile> =>
     path: "a.txt",
     inOurs: true,
     inTheirs: true,
+    inBase: true,
     submodule: false,
     regions: [{ kind: "conflict", ours: ["x"], base: null, theirs: ["y"], oursLabel: "HEAD", theirsLabel: "feature" }],
     reason: null,
+    versions: null,
     crlf: false,
     finalNewline: true,
+    sideNewlines: null,
     fingerprint: "a",
   }),
 );
@@ -127,26 +130,28 @@ describe("tags", () => {
       operation: { kind: "merge", branch: null, message: "Merge branch 'feature'", step: null, total: null },
     });
     const user = await openTab();
-    const banner = await screen.findByRole("status", { name: "merge in progress" });
-    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
-    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
-    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
-    const kept = () =>
-      expect(
-        within(screen.getByRole("region", { name: "Conflict 1" })).getByRole("button", { name: "Theirs" }),
-      ).toHaveAttribute("aria-pressed", "true");
+    const takeTheirs = async () => {
+      const banner = await screen.findByRole("status", { name: "merge in progress" });
+      await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+      return screen.findByRole("checkbox", { name: "Take feature in every conflict" });
+    };
+    await user.click(await takeTheirs());
+    const kept = async () => {
+      expect(await takeTheirs()).toBeChecked();
+      await user.keyboard("{Escape}");
+    };
+    await user.keyboard("{Escape}");
 
     await tagMenu(user, "Push to origin");
     expect(await screen.findByText("Pushed the tag v1 to origin.")).toBeInTheDocument();
     await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(2));
-    kept();
+    await kept();
 
     await tagMenu(user, "Delete…");
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    kept();
-    expect(conflictFile).toHaveBeenCalledTimes(1);
+    await kept();
     workingStatus.mockResolvedValue(clean);
   });
 

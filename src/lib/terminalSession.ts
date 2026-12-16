@@ -234,6 +234,10 @@ export class TerminalSession {
     });
   }
 
+  blur() {
+    if (this.hasFocus()) this.term.blur();
+  }
+
   hasFocus(): boolean {
     return this.element.contains(document.activeElement);
   }

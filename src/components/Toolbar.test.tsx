@@ -34,6 +34,7 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     onOpen: vi.fn(),
     onOpenPath: vi.fn(),
     onClone: vi.fn(),
+    onCreate: vi.fn(),
     lastFetch: null,
     fetchProblem: null,
     onSync: vi.fn(),
@@ -94,6 +95,7 @@ describe("Toolbar commit search", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
+        onCreate={vi.fn()}
         lastFetch={null}
         fetchProblem={null}
         onSync={vi.fn()}
@@ -202,6 +204,7 @@ describe("Toolbar stash", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
+        onCreate={vi.fn()}
         lastFetch={null}
         fetchProblem={null}
         onSync={vi.fn()}
@@ -281,6 +284,7 @@ describe("Toolbar undo and redo", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
+        onCreate={vi.fn()}
         lastFetch={null}
         fetchProblem={null}
         onSync={vi.fn()}
@@ -368,6 +372,7 @@ describe("Toolbar sync button", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
+        onCreate={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onBranch={vi.fn()}
         onStash={vi.fn()}
