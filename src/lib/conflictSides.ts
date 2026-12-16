@@ -20,7 +20,12 @@ export const inSentence = ({ name, quoted }: SideName): string => (quoted ? `“
 /** The branch at `commit`, if there's one to name it by. */
 function branchAt(refs: RefInfo[], commit: string | null | undefined, preferred?: string): string | undefined {
   const there = refs.filter((r) => r.target === commit && (r.kind === "local" || r.kind === "remote"));
-  return (there.find((r) => r.short === preferred) ?? there.find((r) => r.kind === "local") ?? there[0])?.short;
+  const found =
+    there.find((r) => r.short === preferred) ??
+    there.find((r) => r.kind === "remote" && preferred !== undefined && r.short.endsWith(`/${preferred}`)) ??
+    there.find((r) => r.kind === "local") ??
+    there[0];
+  return found?.short;
 }
 
 /** The branch git's own merge message names: "Merge branch 'x' of url", "Merge remote-tracking branch 'origin/x'". */

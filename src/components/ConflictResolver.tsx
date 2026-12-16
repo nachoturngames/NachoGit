@@ -84,6 +84,10 @@ function fresh(data: ConflictFile, version = 0): FileState {
 
 const unsaved = (state: FileState | undefined): boolean => state !== undefined && state.choice !== state.saved;
 
+/** What's kept for a file. Paths can be named like an object's own methods. */
+const of = <T,>(all: Record<string, T>, path: string): T | undefined =>
+  Object.prototype.hasOwnProperty.call(all, path) ? all[path] : undefined;
+
 /** How many of a file's conflicts are open, of how many. */
 function progress({ data, choice }: FileState): { open: number; total: number } {
   const regions = mixable(data);
@@ -137,7 +141,10 @@ export function ConflictResolver({
   const statesRef = useRef(states);
   statesRef.current = states;
   const update = useCallback((path: string, change: (state: FileState) => FileState) => {
-    setStates((all) => (all[path] ? { ...all, [path]: change(all[path]) } : all));
+    setStates((all) => {
+      const state = of(all, path);
+      return state ? { ...all, [path]: change(state) } : all;
+    });
   }, []);
 
   /** Why a file couldn't be read. */
@@ -152,7 +159,7 @@ export function ConflictResolver({
   /** The file saved last, until the status that still has it in conflict is replaced. */
   const [ahead, setAhead] = useState<{ path: string; status: WorkingStatus } | null>(null);
   const done = (path: string) =>
-    (!conflicted.has(path) || (ahead?.path === path && ahead.status === status)) && !unsaved(states[path]);
+    (!conflicted.has(path) || (ahead?.path === path && ahead.status === status)) && !unsaved(of(states, path));
 
   // ---------- Reading files ----------
 
@@ -170,23 +177,23 @@ export function ConflictResolver({
       try {
         const data = await conflictFile(repoPath, path);
         if (reads.current.get(path) !== n) return;
-        setUnread((all) => (path in all ? Object.fromEntries(Object.entries(all).filter(([p]) => p !== path)) : all));
+        setUnread((all) =>
+          of(all, path) !== undefined ? Object.fromEntries(Object.entries(all).filter(([p]) => p !== path)) : all,
+        );
         setStates((all) => {
-          const old = all[path];
+          const old = of(all, path);
           if (old?.data.fingerprint === data.fingerprint) {
             return old.newer ? { ...all, [path]: { ...old, newer: null } } : all;
           }
-          if (unsaved(old)) return { ...all, [path]: { ...old, newer: data } };
+          if (old && unsaved(old)) return { ...all, [path]: { ...old, newer: data } };
           return { ...all, [path]: fresh(data, (old?.version ?? -1) + 1) };
         });
       } catch (e) {
         if (reads.current.get(path) !== n) return;
-        const error = String(e);
-        if (statesRef.current[path]) update(path, (s) => ({ ...s, error }));
-        else setUnread((all) => ({ ...all, [path]: error }));
+        setUnread((all) => ({ ...all, [path]: String(e) }));
       }
     },
-    [repoPath, update],
+    [repoPath],
   );
 
   // The file on screen is read again whenever it may have changed.
@@ -195,7 +202,9 @@ export function ConflictResolver({
   }, [open, at, filesVersion, read]);
 
   // The others are read one at a time, for the counts in the list.
-  const waiting = open ? files.slice(0, READ_AHEAD).find((f) => f !== at && !states[f] && !unread[f]) : undefined;
+  const waiting = open
+    ? files.slice(0, READ_AHEAD).find((f) => f !== at && !of(states, f) && !of(unread, f))
+    : undefined;
   useEffect(() => {
     if (waiting) void read(waiting);
   }, [waiting, read]);
@@ -206,6 +215,8 @@ export function ConflictResolver({
     const left = files.filter((f) => f !== except && !done(f));
     return left.find((f) => after !== undefined && f > after) ?? left[0] ?? null;
   };
+  const latestLeft = useRef(firstLeft);
+  latestLeft.current = firstLeft;
   const [asked, setAsked] = useState<ResolveRequest | null>(null);
   if (request && request !== asked) {
     setAsked(request);
@@ -217,7 +228,8 @@ export function ConflictResolver({
 
   // ---------- Choosing ----------
 
-  const state = at ? states[at] : undefined;
+  const state = at ? of(states, at) : undefined;
+  const unreadable = at ? of(unread, at) : undefined;
   const typedAt = useRef<{ path: string; time: number } | null>(null);
 
   const choose = (choice: Choice, typing = false) => {
@@ -251,7 +263,7 @@ export function ConflictResolver({
   };
 
   /** Files resolved once and changed again since. Git knows only the version saved. */
-  const reopened = files.filter((f) => !conflicted.has(f) && unsaved(states[f]));
+  const reopened = files.filter((f) => !conflicted.has(f) && unsaved(of(states, f)));
 
   /** Goes back to the graph. Choices for files still in conflict wait there; changes to resolved ones wouldn't. */
   const close = () => {
@@ -274,10 +286,10 @@ export function ConflictResolver({
 
   // ---------- Saving ----------
 
-  /** Runs a change to the file on screen, then opens the next one to settle. */
+  /** Runs a change to the file on screen, then opens the next one to settle. It gives the new fingerprint, or null if it staged the file as it is. */
   async function settle(path: string, label: string, change: () => Promise<string | null>) {
     // What's saved, whatever is chosen while that runs.
-    const choice = statesRef.current[path]?.choice;
+    const choice = of(statesRef.current, path)?.choice;
     setSaving(true);
     try {
       const problem = await withLock(label, async () => {
@@ -285,13 +297,17 @@ export function ConflictResolver({
         try {
           const fingerprint = await change();
           bump(path);
-          update(path, (s) => ({
-            ...s,
-            data: fingerprint === null ? s.data : { ...s.data, fingerprint },
-            saved: choice ?? s.choice,
-            newer: null,
-            error: null,
-          }));
+          update(path, (s) => {
+            const now = { ...s, newer: null, error: null };
+            if (fingerprint !== null) {
+              return { ...now, data: { ...s.data, fingerprint }, saved: choice ?? s.choice };
+            }
+            // Staged as it is, whichever side was picked before.
+            const saved: Choice = { whole: null };
+            return s.choice === choice
+              ? { ...now, saved, choice: saved, past: [...s.past, s.choice] }
+              : { ...now, saved };
+          });
         } catch (e) {
           // It may have changed since it was read, or git changed it before failing.
           await onChanged();
@@ -300,7 +316,7 @@ export function ConflictResolver({
         }
         setAhead({ path, status: statusRef.current });
         setAnnounced(`${path} is resolved`);
-        const next = firstLeft(path, path);
+        const next = latestLeft.current(path, path);
         setAt((now) => (now === path ? next : now));
         await onChanged();
       });
@@ -310,7 +326,7 @@ export function ConflictResolver({
     }
   }
 
-  const left = state ? progress(state).open : 1;
+  const left = !at || !state ? 1 : done(at) ? 0 : progress(state).open;
   const others = at ? files.some((f) => f !== at && !done(f)) : false;
 
   function save() {
@@ -455,7 +471,7 @@ export function ConflictResolver({
             <FileItem
               key={path}
               path={path}
-              state={states[path]}
+              state={of(states, path)}
               done={done(path)}
               current={path === at}
               onOpen={() => setAt(path)}
@@ -478,7 +494,7 @@ export function ConflictResolver({
                 <li key={path}>
                   <Mark kind="done" />
                   <span className="resolve-cut">{path}</span>
-                  <Outcome state={states[path]} />
+                  <Outcome state={of(states, path)} />
                 </li>
               ))}
             </ul>
@@ -551,15 +567,15 @@ export function ConflictResolver({
                 </button>
               </div>
             )}
-            {state?.error && !state.newer && (
+            {state && !state.newer && (state.error ?? unreadable) && (
               <div className="resolve-notice" role="alert">
-                <span>{state.error}</span>
+                <span>{state.error ?? unreadable}</span>
               </div>
             )}
             {!state ? (
-              unread[at] ? (
+              unreadable ? (
                 <div className="resolve-empty" role="alert">
-                  <p>{unread[at]}</p>
+                  <p>{unreadable}</p>
                   <button className="resolve-btn" onClick={() => void read(at)}>
                     Try again
                   </button>

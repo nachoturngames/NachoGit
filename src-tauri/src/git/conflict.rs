@@ -130,7 +130,10 @@ pub enum Side {
 const SUBMODULE: &str = "It's a submodule. Check out the commit you want inside it, \
                          then stage it from the command line.";
 
-const UNMERGED: &str = "Git didn't mix the two versions, and what's in your folder is one side's.";
+const UNMERGED: &str =
+    "It has no conflict markers, and what's in your folder is one side's version.";
+
+const NOT_TEXT: &str = "One side's version isn't text that can be shown here.";
 
 const IN_LFS: &str = "It's stored with Git LFS, so its lines can't be mixed here.";
 
@@ -238,17 +241,16 @@ fn regions(
             let same =
                 |a: &[&str], b: &[&str]| a.iter().map(|l| bare(l)).eq(b.iter().map(|l| bare(l)));
             let unmerged = !stages.resolved
-                && stages.ours.is_some()
-                && stages.theirs.is_some()
-                && !same(&ours, &theirs)
+                && matches!((&sides.ours, &sides.theirs), (Blob::Text(a), Blob::Text(b)) if a != b)
                 && (same(&lines, &ours) || same(&lines, &theirs));
             if unmerged {
                 return Err(UNMERGED.into());
             }
             align(regions, &ours, &theirs)
         }
-        // A side that isn't text, or a file without a common ancestor that
-        // only one side has: nothing to line up.
+        _ if stages.ours.is_some() && stages.theirs.is_some() => return Err(NOT_TEXT.into()),
+        // A file without a common ancestor that only one side has: nothing to
+        // line up.
         _ => regions,
     };
     // Git ends its markers with a line break whether or not the sides do.
@@ -408,8 +410,14 @@ pub fn resolve(dir: &Path, path: &str, text: &str, fingerprint: &str) -> Result<
     if snap.bytes.as_deref() != Some(text.as_bytes()) {
         std::fs::write(&full, text)?;
     }
+    // Taken before staging, so an edit made meanwhile shows as a change.
+    let saved = if text.len() as u64 <= MAX_EDIT_BYTES {
+        hash(text.as_bytes())
+    } else {
+        snapshot(&full)?.fingerprint
+    };
     cli::write(dir, &["add", "--", path], None)?;
-    Ok(snapshot(&full)?.fingerprint)
+    Ok(saved)
 }
 
 /// Resolves `path` by taking one side's version whole, and stages it, if the
@@ -428,20 +436,42 @@ pub fn take_side(dir: &Path, path: &str, side: Side, fingerprint: &str) -> Resul
              Look it over again, then choose."
         );
     }
-    if stages.resolved {
-        reopen(dir, path, &stages)?;
-    }
     let (present, flag) = match side {
         Side::Ours => (stages.ours.is_some(), "--ours"),
         Side::Theirs => (stages.theirs.is_some(), "--theirs"),
     };
-    if present {
+    let take = || {
+        if !present {
+            cli::write(dir, &["rm", "-q", "--", path], None)?;
+            return Ok(snapshot(&full)?.fingerprint);
+        }
         cli::write(dir, &["checkout", flag, "--", path], None)?;
+        // Taken before staging, so an edit made meanwhile shows as a change.
+        let saved = snapshot(&full)?.fingerprint;
         cli::write(dir, &["add", "--", path], None)?;
-    } else {
-        cli::write(dir, &["rm", "-q", "--", path], None)?;
+        Ok(saved)
+    };
+    if !stages.resolved {
+        return take();
     }
-    Ok(snapshot(&full)?.fingerprint)
+    let staged = cli::read(dir, &["ls-files", "-s", "-z", "--", path])?;
+    reopen(dir, path, &stages)?;
+    take().inspect_err(|_| {
+        // Still resolved the way it was.
+        let mut info = removal(path, &stages).into_bytes();
+        info.extend(staged);
+        let _ = cli::write(dir, &["update-index", "-z", "--index-info"], Some(&info));
+    })
+}
+
+/// The line for `git update-index --index-info` that takes `path` out.
+fn removal(path: &str, stages: &Stages) -> String {
+    let id = [&stages.base, &stages.ours, &stages.theirs]
+        .into_iter()
+        .flatten()
+        .next()
+        .map_or(40, |stage| stage.id.len());
+    format!("0 {}\t{path}\0", "0".repeat(id))
 }
 
 /// Puts a resolved file's conflict stages back in the index. The working
@@ -449,11 +479,10 @@ pub fn take_side(dir: &Path, path: &str, side: Side, fingerprint: &str) -> Resul
 fn reopen(dir: &Path, path: &str, stages: &Stages) -> Result<()> {
     let all = [(1, &stages.base), (2, &stages.ours), (3, &stages.theirs)];
     let present = || all.iter().filter_map(|(n, s)| s.as_ref().map(|s| (n, s)));
-    // Mode 0 takes the resolved entry out first.
-    let Some((_, Stage { id, .. })) = present().next() else {
+    if present().next().is_none() {
         bail!("{path} isn't in conflict anymore. Refresh and try again.");
-    };
-    let mut info = format!("0 {}\t{path}\0", "0".repeat(id.len()));
+    }
+    let mut info = removal(path, stages);
     for (n, Stage { mode, id }) in present() {
         info.push_str(&format!("{mode} {id} {n}\t{path}\0"));
     }
@@ -1053,6 +1082,46 @@ mod tests {
         let fp = take_side(&dir, "f.txt", Side::Theirs, &file.fingerprint).unwrap();
         assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), "c\n");
         assert_eq!(read(&dir, "f.txt").unwrap().fingerprint, fp);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_git_left_unmerged_can_differ_only_at_its_end() {
+        let dir = merging_with("conflict-unmerged-end", "a\n", "b\n", "b", "f.txt -merge\n");
+        let file = read(&dir, "f.txt").unwrap();
+        assert_eq!(file.reason.as_deref(), Some(UNMERGED));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_text_file_against_a_binary_one_is_taken_whole() {
+        let dir = merging_with("conflict-half-binary", "a\n", "b\n", "c\0\n", "");
+        let file = read(&dir, "f.txt").unwrap();
+        assert_eq!(file.reason.as_deref(), Some(NOT_TEXT));
+        assert!(file.versions.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_resolution_stays_staged_when_taking_a_side_fails() {
+        let dir = merging("conflict-take-fails");
+        let file = read(&dir, "f.txt").unwrap();
+        let fp = resolve(&dir, "f.txt", "mine\n", &file.fingerprint).unwrap();
+        // Writing the other side out fails.
+        fs::write(dir.join(".git/info/attributes"), "f.txt filter=broken\n").unwrap();
+        git(&dir, &["config", "filter.broken.smudge", "false"]);
+        git(&dir, &["config", "filter.broken.required", "true"]);
+        assert!(take_side(&dir, "f.txt", Side::Theirs, &fp).is_err());
+        assert_eq!(git(&dir, &["show", ":0:f.txt"]), "mine");
+        // And it can still be taken once that's put right.
+        fs::write(dir.join(".git/info/attributes"), "").unwrap();
+        let fp = read(&dir, "f.txt").unwrap().fingerprint;
+        take_side(&dir, "f.txt", Side::Theirs, &fp).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("f.txt")).unwrap(),
+            "one\nfeature two\nthree\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

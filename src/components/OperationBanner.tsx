@@ -9,6 +9,8 @@ interface Props {
   /** A git operation is running; the buttons wait for it. */
   busy: boolean;
   onStep: (step: OperationStep) => void;
+  /** Conflicts were resolved here since it stopped, and can be looked over. */
+  resolved?: boolean;
   /** Opens the conflict resolver, on `file` if given. */
   onResolve: (file: string | null) => void;
 }
@@ -18,7 +20,7 @@ interface Props {
  * in conflict, and buttons to continue, skip the commit (not for a merge) or abort.
  * Conflicts without an operation get only the way to resolve them.
  */
-export function OperationBanner({ operation, conflicted, busy, onStep, onResolve }: Props) {
+export function OperationBanner({ operation, conflicted, busy, resolved, onStep, onResolve }: Props) {
   const n = conflicted.length;
   const noun = operation?.kind;
   return (
@@ -58,6 +60,15 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onResolve
             <button className={n > 0 ? "secondary" : "primary"} disabled={busy} onClick={() => onStep("continue")}>
               Continue
             </button>
+            {n === 0 && resolved && (
+              <button
+                className="secondary"
+                onClick={() => onResolve(null)}
+                title="Look over the files you resolved, or change them"
+              >
+                Review files
+              </button>
+            )}
             {noun !== "merge" && (
               <button
                 className="secondary"

@@ -71,45 +71,50 @@ export function ticked(conflict: Conflict, part: Part, side: ConflictSide): Tick
   return n === 0 ? "none" : n === lines.length ? "all" : "some";
 }
 
-/** How much of a side is in the result over the whole file. */
+/** How much of a side is in the result over the whole file. A side without lines doesn't count where others are chosen. */
 export function tickedInFile(regions: ConflictRegion[], resolution: Resolution, side: ConflictSide): Ticked {
-  const each = conflictIndexes(regions).map((i) => ticked(regions[i] as Conflict, resolution[i], side));
+  const each = conflictIndexes(regions)
+    .filter((i) => sideLines(regions[i], side).length > 0 || resolution[i].rows.length === 0)
+    .map((i) => ticked(regions[i] as Conflict, resolution[i], side));
   if (each.length > 0 && each.every((t) => t === "all")) return "all";
   return each.every((t) => t === "none") ? "none" : "some";
 }
 
 /** Adds or removes one line. A new line goes last, but never out of order within its own side. */
-export function setLine(conflict: Conflict, part: Part, side: ConflictSide, at: number, on: boolean): Part {
-  if (!on) return { rows: part.rows.filter((r) => !(r.from === side && r.at === at)), empty: null };
-  if (hasLine(part, side, at)) return part;
-  const rows = [...part.rows];
-  const later = rows.findIndex((r) => r.from === side && r.at > at);
-  rows.splice(later < 0 ? rows.length : later, 0, { from: side, at, text: conflict[side][at] });
-  return { rows, empty: null };
+export const setLine = (conflict: Conflict, part: Part, side: ConflictSide, at: number, on: boolean): Part =>
+  setLines(conflict, part, side, at, at, on);
+
+/** Adds or removes the lines from `low` up to and including `high`, as `setLine` does one by one. */
+export function setLines(
+  conflict: Conflict,
+  part: Part,
+  side: ConflictSide,
+  low: number,
+  high: number,
+  on: boolean,
+): Part {
+  const inRange = (r: Row) => r.from === side && r.at >= low && r.at <= high;
+  if (!on) return { rows: part.rows.filter((r) => !inRange(r)), empty: null };
+  const there = new Set(part.rows.filter(inRange).map((r) => r.at));
+  const added: Row[] = [];
+  for (let at = low; at <= high; at++) if (!there.has(at)) added.push({ from: side, at, text: conflict[side][at] });
+  if (added.length === 0) return part;
+  // Each goes in before the next line of its side.
+  const rows: Row[] = [];
+  let next = 0;
+  for (const row of part.rows) {
+    if (row.from === side) while (next < added.length && added[next].at < row.at) rows.push(added[next++]);
+    rows.push(row);
+  }
+  return { rows: rows.concat(added.slice(next)), empty: null };
 }
 
 /** Adds or removes every line of a side. */
 export function setSide(conflict: Conflict, part: Part, side: ConflictSide, on: boolean): Part {
   const lines = conflict[side];
-  if (lines.length === 0) {
-    // Nothing to add to lines already chosen.
-    return part.rows.length > 0 ? part : { rows: [], empty: on ? side : null };
-  }
-  const without = part.rows.filter((r) => r.from !== side);
-  if (!on) return { rows: without, empty: null };
-  if (without.length === part.rows.length) return { rows: [...without, ...asRows(lines, side)], empty: null };
-  // Some are in already: each of the others goes in before the next of its side.
-  const all = asRows(lines, side);
-  const rows: Row[] = [];
-  let next = 0;
-  for (const row of part.rows) {
-    if (row.from === side) {
-      while (next < row.at) rows.push(all[next++]);
-      next = row.at + 1;
-    }
-    rows.push(row);
-  }
-  return { rows: rows.concat(all.slice(next)), empty: null };
+  if (lines.length > 0) return setLines(conflict, part, side, 0, lines.length - 1, on);
+  // Nothing to add to lines already chosen.
+  return part.rows.length > 0 ? part : { rows: [], empty: on ? side : null };
 }
 
 /** Takes or leaves a side in every conflict of the file. */
@@ -199,6 +204,14 @@ export function typedInto(
   caretLine: number,
 ): { resolution: Resolution; region: number } {
   const old = shownRows(regions, resolution);
+  if (text === "" && shownText(old) !== "") {
+    // Emptied: no lines at all, rather than a blank one.
+    const region = Math.max(
+      0,
+      regions.findIndex((r) => r.kind === "conflict"),
+    );
+    return { region, resolution: resolution.map((part) => (part.rows.length > 0 ? LEFT_OUT : part)) };
+  }
   const now = text.split("\n");
   const sameFromEnd = (n: number) => {
     const was = old[old.length - 1 - n];
@@ -217,6 +230,8 @@ export function typedInto(
   const added = now.slice(head, now.length - tail);
   const near = gone[0] ?? (tail > below ? old[head] : old[head - 1]) ?? old[0];
   const region = near?.region ?? 0;
+  // The stand-in means a carriage return only where there was one.
+  const hadReturn = gone.some(({ row }) => row !== null && /\r./.test(row.text));
   const typed = added.map((line, i): Shown => {
     // As many lines as before: each stays in its own region.
     const was = gone.length === added.length ? gone[i] : undefined;
@@ -224,7 +239,10 @@ export function typedInto(
     // In a file that mixes line breaks, a typed line ends as the one it replaces or follows.
     const like = was ?? old[head - 1] ?? old[old.length - tail];
     const cr = like?.row?.text.endsWith("\r") ? "\r" : "";
-    return { region: was?.region ?? region, row: { from: "typed", at: 0, text: unboxed(line) + cr } };
+    return {
+      region: was?.region ?? region,
+      row: { from: "typed", at: 0, text: (hadReturn ? unboxed(line) : line) + cr },
+    };
   });
   // Beside typed lines, a conflict's blank line is one of them.
   const filled = new Set(typed.map((shown) => shown.region));
@@ -259,11 +277,14 @@ export function compose(file: ConflictFile, resolution: Resolution): string | nu
 }
 
 /** Whether the result ends with a line break. One that ends in a conflict ends as the side it took last does. */
-function endsWithNewline({ sideNewlines, finalNewline }: ConflictFile, resolution: Resolution): boolean {
-  if (!sideNewlines) return finalNewline;
+function endsWithNewline({ regions, sideNewlines, finalNewline }: ConflictFile, resolution: Resolution): boolean {
+  if (!sideNewlines || !regions) return finalNewline;
   const { rows, empty } = resolution[resolution.length - 1];
-  const from = rows.length > 0 ? rows[rows.length - 1].from : empty;
-  return from === "ours" || from === "theirs" ? sideNewlines[from] : sideNewlines.ours || sideNewlines.theirs;
+  const last = rows.length > 0 ? rows[rows.length - 1] : null;
+  const from = last ? last.from : empty;
+  if (from !== "ours" && from !== "theirs") return sideNewlines.ours || sideNewlines.theirs;
+  // A line from further up its side has a line break there.
+  return sideNewlines[from] || (last !== null && last.at < sideLines(regions[regions.length - 1], from).length - 1);
 }
 
 /** A stretch of a line, and whether it differs from the other side's line. */

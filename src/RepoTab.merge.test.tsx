@@ -264,6 +264,11 @@ describe("a stopped merge", () => {
     await user.click(screen.getByRole("button", { name: "Save and finish" }));
     await screen.findByRole("heading", { name: "Every conflict is settled" });
 
+    // The files stay within reach from the graph until the merge is committed.
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Review files" }));
+    expect(screen.getByRole("button", { name: "a.txt, resolved" })).toBeInTheDocument();
+
     workingStatus.mockResolvedValue(clean);
     await user.click(screen.getByRole("button", { name: "Commit merge" }));
     expect(resolveOperation).toHaveBeenCalledWith("/repo", "merge", "continue");

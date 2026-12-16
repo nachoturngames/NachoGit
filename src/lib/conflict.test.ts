@@ -12,6 +12,7 @@ import {
   regionAt,
   resultTops,
   setLine,
+  setLines,
   setSide,
   setSideInFile,
   shownRows,
@@ -80,6 +81,18 @@ describe("ticking lines", () => {
     expect(texts(setSide(conflict, part, "ours", true))).toEqual(["a1", "a2", "a3", "b1"]);
   });
 
+  it("ticks a range as fast as it ticks one line, in the same places", () => {
+    let part = setLine(conflict, CLEARED, "ours", 1, true);
+    part = setSide(conflict, part, "theirs", true);
+    const oneByOne = [0, 1, 2].reduce((p, at) => setLine(conflict, p, "ours", at, true), part);
+    expect(setLines(conflict, part, "ours", 0, 2, true)).toEqual(oneByOne);
+    expect(texts(setLines(conflict, oneByOne, "ours", 0, 1, false))).toEqual(["b1", "b2", "a3"]);
+    const long: Conflict = { ...conflict, ours: Array.from({ length: 30_000 }, (_, i) => `${i}`) };
+    const start = performance.now();
+    expect(setLines(long, setLine(long, CLEARED, "ours", 9, true), "ours", 0, 29_999, true).rows).toHaveLength(30_000);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it("reopens the conflict when the last line goes", () => {
     const part = line(line(CLEARED, "ours", 0), "ours", 0, false);
     expect(openCount(regions, put(initial(regions), 1, part))).toBe(2);
@@ -105,6 +118,14 @@ describe("ticking lines", () => {
     const kept = setSide(removed, part, "ours", true);
     expect(kept.empty).toBeNull();
     expect(ticked(removed, kept, "theirs")).toBe("none");
+  });
+
+  it("can leave a side again that had no lines to add in one conflict", () => {
+    const two = [conflict, removed];
+    const some = [CLEARED, setSide(removed, CLEARED, "ours", true)];
+    const both = setSideInFile(two, some, "theirs", true);
+    expect(tickedInFile(two, both, "theirs")).toBe("all");
+    expect(tickedInFile(two, setSideInFile(two, both, "theirs", false), "theirs")).toBe("none");
   });
 
   it("takes a side in every conflict, and says how much is taken", () => {
@@ -138,6 +159,18 @@ describe("the saved text", () => {
     const ours = setSide(conflict, CLEARED, "ours", true);
     expect(compose(one, [ours])).toBe("a1\na2\na3");
     expect(compose(one, [setSide(conflict, ours, "theirs", true)])).toBe("a1\na2\na3\nb1\nb2\n");
+  });
+
+  it("keeps the line break of a line that isn't its side's last", () => {
+    const one = { ...file, regions: [conflict], sideNewlines: { ours: false, theirs: false } };
+    expect(compose(one, [setLine(conflict, CLEARED, "ours", 0, true)])).toBe("a1\n");
+    expect(compose(one, [setLine(conflict, CLEARED, "ours", 2, true)])).toBe("a3");
+  });
+
+  it("can save nothing at all", () => {
+    const settled = [setSide(conflict, CLEARED, "ours", true)];
+    const { resolution } = typedInto([conflict], settled, "", 0);
+    expect(compose({ ...file, regions: [conflict] }, resolution)).toBe("");
   });
 
   it("keeps CRLF", () => {
@@ -210,6 +243,11 @@ describe("typing in the result", () => {
     // Enter at the end of the first line, then at the end of the second.
     expect(typedInto(twice, taken, "}\n\n}", 1).resolution.map((p) => p.rows.length)).toEqual([2, 1]);
     expect(typedInto(twice, taken, "}\n}\n", 2).resolution.map((p) => p.rows.length)).toEqual([1, 2]);
+  });
+
+  it("keeps a typed stand-in for a carriage return as it is", () => {
+    const one: ConflictRegion[] = [{ kind: "common", lines: ["x"] }];
+    expect(texts(typedInto(one, initial(one), "a\u240db", 0).resolution[0])).toEqual(["a\u240db"]);
   });
 
   it("survives everything being replaced at once", () => {

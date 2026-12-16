@@ -1437,6 +1437,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const stopped = status?.operation;
   const stopKey = stopped ? [repo?.path, stopped.kind, stopped.commit, stopped.step].join(" ") : (repo?.path ?? "");
   const conflicts = status?.conflicted.length ?? 0;
+  /** The last stop that had conflicts; its resolver still has the files. */
+  const [conflictsAt, setConflictsAt] = useState<string | null>(null);
+  if (conflicts > 0 && conflictsAt !== stopKey) setConflictsAt(stopKey);
   const stoppedAt = useRef(stopKey);
   useEffect(() => {
     if (stoppedAt.current === stopKey) return;
@@ -2244,6 +2247,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               conflicted={status.conflicted.map((e) => e.path)}
               busy={busy !== null}
               onStep={stepOperation}
+              resolved={conflictsAt === stopKey}
               onResolve={showConflicts}
             />
           )}

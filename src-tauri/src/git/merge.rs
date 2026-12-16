@@ -101,9 +101,9 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
     let git_dir = git_dir(dir)?;
     // A rebase that stops on a merge conflict has no MERGE_HEAD, but check
     // it first anyway: it's the one to finish.
-    for (sub, step, total) in [
-        ("rebase-merge", "msgnum", "end"),
-        ("rebase-apply", "next", "last"),
+    for (sub, step, total, message) in [
+        ("rebase-merge", "msgnum", "end", "message"),
+        ("rebase-apply", "next", "last", "final-commit"),
     ] {
         let state = git_dir.join(sub);
         if !state.is_dir() {
@@ -124,7 +124,7 @@ pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
         return Ok(Some(Operation {
             kind: OperationKind::Rebase,
             branch,
-            message: read("message").as_deref().and_then(first_line),
+            message: read(message).as_deref().and_then(first_line),
             commit: first_commit(&git_dir.join("REBASE_HEAD")),
             onto: read("onto"),
             step: number(step),
@@ -744,6 +744,21 @@ mod tests {
         fs::write(&file, b"<<<<<<< x\n\0\n>>>>>>> y\n").unwrap();
         assert!(!has_conflict_markers(&file));
         assert!(!has_conflict_markers(&dir.join("missing.txt")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rebase_by_applying_names_its_commit() {
+        let dir = temp_repo("merge-rebase-apply");
+        commit(&dir, "f.txt", "a\n", "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "topic"]);
+        commit(&dir, "f.txt", "topic\n", "feature work", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "f.txt", "main\n", "main work", 3_000);
+        git(&dir, &["switch", "-q", "topic"]);
+        assert!(cli::write(&dir, &["rebase", "--apply", "main"], None).is_err());
+        let op = in_progress(&dir).unwrap().unwrap();
+        assert_eq!(op.message.as_deref(), Some("feature work"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -224,6 +224,23 @@ describe("moving through files", () => {
   });
 });
 
+describe("reading files", () => {
+  it("copes with a file named like an object's own method", async () => {
+    show(["toString"]);
+    expect(await screen.findByRole("group", { name: "Conflict 1, main" })).toBeInTheDocument();
+  });
+
+  it("drops the error once the file can be read again", async () => {
+    const { redraw } = show();
+    await group("Conflict 1, main");
+    read.mockRejectedValueOnce("no luck");
+    redraw(["a.txt"], 1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no luck");
+    redraw(["a.txt"], 2);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+});
+
 describe("a file that changes on disk", () => {
   const edited = file({ fingerprint: "9", regions: [{ kind: "common", lines: ["edited"] }] });
 
@@ -324,6 +341,24 @@ describe("files taken whole", () => {
       ]),
     );
     expect(conflictImages).toHaveBeenCalledWith("/repo", "a.png");
+  });
+
+  it("says a file was staged as it is, whichever side was picked before", async () => {
+    const user = userEvent.setup();
+    read.mockResolvedValue(file({ regions: null, reason: "It's a binary file.", versions }));
+    const { redraw } = show();
+    await user.click(await screen.findByRole("radio", { name: /feature/ }));
+    await user.click(screen.getByRole("button", { name: "Mark resolved as it is" }));
+    await act(async () => {
+      await onConfirm.mock.lastCall?.[0].onConfirm();
+    });
+    redraw([]);
+    expect(await screen.findByText("Marked resolved")).toBeInTheDocument();
+    // Opening it again leads back to the last screen without picking a side.
+    await user.click(screen.getByRole("button", { name: "a.txt, resolved" }));
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(screen.getByRole("heading", { name: "Every conflict is settled" })).toBeInTheDocument();
+    expect(takeConflictSide).not.toHaveBeenCalled();
   });
 
   it("can stage a file sorted out elsewhere, after asking", async () => {

@@ -15,6 +15,7 @@ import {
   resultTops,
   ROW,
   setLine,
+  setLines,
   setSide,
   setSideInFile,
   shownRows,
@@ -232,7 +233,7 @@ export function ConflictMerge({
     onCurrent(conflicts.indexOf(region));
     if (shift && last?.region === region && last.side === side) {
       const [low, high] = [Math.min(at, last.at), Math.max(at, last.at)];
-      for (let i = low; i <= high; i++) part = setLine(conflict, part, side, i, last.on);
+      part = setLines(conflict, part, side, low, high, last.on);
     } else {
       const on = !hasLine(part, side, at);
       part = setLine(conflict, part, side, at, on);

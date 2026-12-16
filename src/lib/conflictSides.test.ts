@@ -33,6 +33,9 @@ describe("naming the sides of a conflict", () => {
   it("tells a pulled branch from the local one of the same name", () => {
     const pull = op({ message: "Merge branch 'main' of github.com:me/repo", commit: id("b") });
     expect(sideNames(pull, "main", refs).theirs.name).toBe("origin/main");
+    // Nor is it another local branch that happens to be there.
+    const backup: RefInfo = { name: "refs/heads/backup", short: "backup", kind: "local", target: id("b") };
+    expect(sideNames(pull, "main", [backup, ...refs]).theirs.name).toBe("origin/main");
   });
 
   it("falls back to the message, then the commit", () => {
