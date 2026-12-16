@@ -43,6 +43,20 @@ const onSignIn = vi.fn();
 beforeEach(() => openUrl.mockClear());
 
 describe("CiJobs", () => {
+  it("offers to sign in when the remotes that could be asked have nothing", async () => {
+    const ci = new CiFeed({
+      states: () =>
+        Promise.resolve({ available: true, signIn: "github", states: { c1: "none" }, incomplete: [], retryIn: null }),
+      jobs: () => Promise.resolve(null),
+      commitTime: () => 0,
+    });
+    ci.run(true);
+    ci.want("c1");
+    render(<CiJobs ci={ci} id="c1" onSignIn={onSignIn} />);
+    await waitFor(() => expect(ci.state("c1")).toBe("none"));
+    expect(await screen.findByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
+  });
+
   it("offers to sign in when that's what it takes, until that's hidden", async () => {
     const user = userEvent.setup();
     const ci = new CiFeed({

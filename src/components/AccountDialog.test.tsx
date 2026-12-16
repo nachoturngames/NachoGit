@@ -128,11 +128,12 @@ describe("AccountDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("locked");
     await user.click(await button("open its page on GitHub"));
     expect(openUrl).toHaveBeenCalledWith("https://github.com/settings/nachogit");
-    signOut.mockImplementationOnce(() => {
-      account = { kind: "tool" };
-      return Promise.resolve();
-    });
+    let finish = () => {};
+    signOut.mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
     await user.click(await button("Sign out"));
+    expect(await button("Sign out")).toBeDisabled();
+    account = { kind: "tool" };
+    finish();
     await waitFor(() => expect(screen.getByText(/gh command-line tool/)).toBeVisible());
     expect(screen.queryByRole("alert")).toBeNull();
   });

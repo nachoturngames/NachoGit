@@ -26,6 +26,8 @@ export function AccountDialog({ kind, onClose }: Props) {
   const [account, setAccount] = useState<Account | null>(null);
   /** Set while signing in, with where to approve it once that's there. */
   const [waiting, setWaiting] = useState<{ prompt: SignInPrompt | null } | null>(null);
+  /** A second sign-out could end a sign-in made after the first. */
+  const [signingOut, setSigningOut] = useState(false);
   /** How the last try went, if there's something to say about it. */
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export function AccountDialog({ kind, onClose }: Props) {
   async function signOut() {
     setNote(null);
     setError(null);
+    setSigningOut(true);
     try {
       await api.signOut(kind);
       accountChanged();
@@ -87,6 +90,7 @@ export function AccountDialog({ kind, onClose }: Props) {
       setError(String(e));
     }
     await lookUp();
+    setSigningOut(false);
   }
 
   const open = (url: string) =>
@@ -157,7 +161,7 @@ export function AccountDialog({ kind, onClose }: Props) {
         )}
         <div className="dialog-buttons">
           {!waiting && account?.kind === "own" ? (
-            <button type="button" className="secondary" onClick={() => void signOut()}>
+            <button type="button" className="secondary" disabled={signingOut} onClick={() => void signOut()}>
               Sign out
             </button>
           ) : (

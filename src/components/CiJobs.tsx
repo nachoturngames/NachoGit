@@ -33,7 +33,8 @@ export function CiJobs({ ci, id, onSignIn }: Props) {
   const [showAll, setShowAll] = useState(false);
   useEffect(() => ci.openJobs(id), [ci, id]);
 
-  if (state === undefined && wantsSignIn && !signInHidden) {
+  // "none" is only what the remotes with an account say.
+  if ((state === undefined || state === "none") && wantsSignIn && !signInHidden) {
     return (
       <section className="ci-jobs" aria-label="CI jobs">
         <h2>CI</h2>

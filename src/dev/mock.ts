@@ -45,6 +45,7 @@ const tauri = () =>
 /** Whose accounts the forges are asked with, as far as the mock goes. */
 const accounts: Record<ForgeKind, Account> = { github: { kind: "tool" }, gitlab: { kind: "none" } };
 let gitlabs: GitLabHost[] = [{ host: "git.example.org", login: "octo", refused: true }];
+let cancelSignIn = () => {};
 
 /** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
 function ciOf(id: string) {
@@ -120,12 +121,19 @@ mockIPC(
               : { code: null, url: "https://gitlab.com/oauth/authorize" },
         });
         return new Promise((done) => {
-          setTimeout(() => {
+          const timer = setTimeout(() => {
             accounts[args.kind as ForgeKind] = { kind: "own", login: "octo", manageUrl: `https://${args.kind}.com` };
             done({ kind: "done", kept: true });
           }, 6000);
+          cancelSignIn = () => {
+            clearTimeout(timer);
+            done({ kind: "cancelled" });
+          };
         });
       }
+      case "cancel_sign_in":
+        cancelSignIn();
+        return null;
       case "sign_out":
         accounts[args.kind as ForgeKind] = { kind: "none" };
         return null;

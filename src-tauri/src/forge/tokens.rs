@@ -10,7 +10,7 @@ use tauri::Url;
 
 use super::accounts::{Host, Source, Token};
 use super::http::{self, Transport, Trouble};
-use super::own::{GITLAB, Vault};
+use super::own::{BUSY, GITLAB, Vault};
 use super::{Kind, gitlab, remotes, text};
 
 /// Who the token is for, and one project, whose address tells what the host
@@ -149,7 +149,10 @@ impl Tokens {
     /// Changes what's kept. If the keychain won't have that, nothing changes.
     fn change(&self, change: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
         self.with(|state| {
-            let _turn = self.vault.turn();
+            let _turn = self
+                .vault
+                .turn()
+                .ok_or_else(|| format!("Couldn't change what's in the keychain: {BUSY}"))?;
             // Another NachoGit may have changed it. And if it can't be read,
             // writing to it would replace tokens this one doesn't know of.
             self.read(state)
@@ -371,9 +374,16 @@ mod tests {
             stuck: true,
             ..Drawer::default()
         };
-        let tokens = tokens(welcome(""), &stuck);
-        assert!(tokens.add("code.example", "made-up").is_err());
-        assert!(tokens.list().is_empty());
+        let busy = Drawer {
+            busy: true,
+            ..Drawer::default()
+        };
+        for drawer in [stuck, busy] {
+            let tokens = tokens(welcome(""), &drawer);
+            assert!(tokens.add("code.example", "made-up").is_err());
+            assert!(tokens.list().is_empty());
+            assert_eq!(*drawer.text.lock().unwrap(), None);
+        }
     }
 
     /// A keychain the user hasn't let NachoGit into, until they do.
