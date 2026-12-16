@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::cli;
 use super::graph::{self, GraphData};
 use super::lfs::{self, LfsInfo, LfsState};
+use super::remotes::{self, RemoteInfo};
 use super::submodule::{self, SubmoduleInfo};
 use super::worktree::{self, WorktreeInfo};
 
@@ -27,6 +28,7 @@ pub struct RepoSnapshot {
     pub head_id: Option<String>,
     pub refs: Vec<RefInfo>,
     pub stashes: Vec<StashInfo>,
+    pub remotes: Vec<RemoteInfo>,
     /// Every worktree of the repository, the main one first.
     pub worktrees: Vec<WorktreeInfo>,
     /// The repository's submodules, by path. Nested ones aren't listed.
@@ -152,21 +154,23 @@ pub fn root(path: &Path) -> Result<PathBuf> {
     Ok(root_dir(&open(path)?))
 }
 
-/// The refs and stashes of a repository, as [`load`] gives them.
+/// The refs, stashes and remotes of a repository, as [`load`] gives them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefList {
     pub refs: Vec<RefInfo>,
     pub stashes: Vec<StashInfo>,
+    pub remotes: Vec<RemoteInfo>,
 }
 
-/// Reads just the refs and stashes, to tell whether anything moved without
+/// Reads just the refs, stashes and remotes, to tell whether anything moved without
 /// reading the history again.
 pub fn list_refs(path: &Path) -> Result<RefList> {
     let repo = open(path)?;
     Ok(RefList {
         refs: read_refs(&repo)?,
         stashes: read_stashes(&root_dir(&repo)),
+        remotes: remotes::list(&repo),
     })
 }
 
@@ -235,6 +239,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         head_id: head_id.map(|id| id.to_string()),
         refs,
         stashes: read_stashes(&root),
+        remotes: remotes::list(&repo),
         worktrees,
         // Like stashes, a failure here shouldn't stop the repository from opening.
         submodules: submodule::list(&root).unwrap_or_else(|e| {

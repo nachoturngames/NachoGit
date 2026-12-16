@@ -9,6 +9,7 @@ import type {
   WorkingStatus,
 } from "../types";
 import { AUTO_FETCH_CHOICES } from "./autoFetch";
+import { diffLayout, setDiffLayout } from "./diffLayout";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
@@ -61,6 +62,7 @@ export interface CommandContext {
   sync: () => void;
   newBranch: () => void;
   newWorktree: () => void;
+  addRemote: () => void;
   /** Sets up the submodules given if needed and checks out their recorded commits. */
   updateSubmodules: (subs: SubmoduleInfo[]) => void;
   addSubmodule: () => void;
@@ -74,6 +76,8 @@ export interface CommandContext {
   redo: () => void;
   showChanges: () => void;
   searchCommits: () => void;
+  /** Asks for text to find in the code commits changed. */
+  searchCode: () => void;
   reload: () => void;
   open: () => void;
   openPath: (path: string) => void;
@@ -185,6 +189,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         run: ctx.showChanges,
       },
       { key: "search", kind: "command", label: "Search commits", detail: `${MOD}F`, run: ctx.searchCommits },
+      { key: "search-code", kind: "command", label: "Search changed code…", run: ctx.searchCode },
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
       {
         key: "worktree",
@@ -193,6 +198,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         disabled: repo.commits.length === 0 ? "Make a first commit first" : notIdle,
         run: ctx.newWorktree,
       },
+      { key: "remote:add", kind: "command", label: "Add remote…", disabled: notIdle, run: ctx.addRemote },
       // Other worktrees open in a tab of their own, like other repositories.
       ...repo.worktrees
         .filter((w) => cantOpen(w) === null)
@@ -277,6 +283,12 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       detail: minutes === ctx.autoFetch ? "Current" : undefined,
       run: () => ctx.setAutoFetch(minutes),
     })),
+    {
+      key: "diff-layout",
+      kind: "command",
+      label: diffLayout() === "split" ? "Show diffs in one column" : "Show diffs side by side",
+      run: () => setDiffLayout(diffLayout() === "split" ? "unified" : "split"),
+    },
     ...THEME_CHOICES.map(({ choice, label }) => ({
       key: `theme:${choice}`,
       kind: "command" as const,

@@ -81,6 +81,8 @@ export function describeStep(step: UndoStep): string {
       return `${step.mode} reset of ${step.branch ?? "HEAD"}`;
     case "createTag":
       return `creating tag ${step.name}`;
+    case "deleteTag":
+      return `deleting tag ${step.name}`;
   }
 }
 

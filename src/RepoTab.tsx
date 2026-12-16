@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALREADY_REPO,
+  addRemote,
   addWorktree,
   checkNewRepo,
   listRefs,
@@ -69,8 +70,10 @@ import { NewRepoMessage } from "./components/NewRepoMessage";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
+import { RemoteDialog } from "./components/RemoteDialog";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
+import { SearchStrip } from "./components/SearchStrip";
 import { StagingPanel } from "./components/StagingPanel";
 import { SubmoduleDialog } from "./components/SubmoduleDialog";
 import { TabActive } from "./components/TabActive";
@@ -85,14 +88,16 @@ import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
 import type { CommandContext } from "./lib/palette";
 import { IS_MAC } from "./lib/platform";
-import { findCommits, stepMatch } from "./lib/search";
+import { stepMatch } from "./lib/search";
 import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
+import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
 import { useMenuCommands } from "./useMenuCommands";
+import { useCommitSearch } from "./useCommitSearch";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -108,6 +113,7 @@ import type {
   PullMode,
   RebasePlan,
   RefInfo,
+  RemoteInfo,
   RepoSnapshot,
   ResetMode,
   StashInfo,
@@ -237,8 +243,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
   const operation = useRef<symbol | null>(null);
-  const [query, setQuery] = useState("");
-  const [matchPos, setMatchPos] = useState(-1);
+  /** The commit the search last stepped to. */
+  const [matchId, setMatchId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -247,6 +253,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
+  const [remoteDialog, setRemoteDialog] = useState(false);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
@@ -477,7 +484,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (seq !== loadSeq.current || current?.path !== path) return;
     // A commit made in another worktree may be one history doesn't have yet.
     const heads = (list: WorktreeInfo[]) => list.map((w) => w.head);
-    const moved = refs && (!same(refs.refs, current.refs) || !same(refs.stashes, current.stashes));
+    const moved =
+      refs &&
+      (!same(refs.refs, current.refs) || !same(refs.stashes, current.stashes) || !same(refs.remotes, current.remotes));
     if (
       moved ||
       (worktrees &&
@@ -621,22 +630,31 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     [rowById],
   );
 
-  // Commit search: matches a message or author, or the start of an id.
-  const matches = useMemo(() => (repo ? findCommits(repo.commits, query) : []), [repo, query]);
+  const search = useCommitSearch(repo, rowById);
+  const { matches } = search;
+  // By id, since matches above it can still turn up.
+  const matchPos = useMemo(() => {
+    const row = matchId === null ? undefined : rowById.get(matchId);
+    return row === undefined ? -1 : matches.indexOf(row);
+  }, [matchId, rowById, matches]);
 
   function searchFor(q: string) {
-    setQuery(q);
-    setMatchPos(-1);
+    search.setQuery(q);
+    setMatchId(null);
+  }
+
+  function searchCode(q: string) {
+    search.searchCode(q);
+    setMatchId(null);
   }
 
   function stepToMatch(direction: 1 | -1) {
     const next = stepMatch(matchPos, direction, matches.length);
     if (!repo || next < 0) return;
-    setMatchPos(next);
-    jumpTo(repo.commits[matches[next]].id, false);
+    const { id } = repo.commits[matches[next]];
+    setMatchId(id);
+    jumpTo(id, false);
   }
-
-  useEffect(() => searchFor(""), [repoPath]);
 
   const offset = dirty ? 1 : 0;
   const displaySelected = wipSelected ? 0 : selected >= 0 ? selected + offset : -1;
@@ -774,6 +792,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     op: (path: string) => Promise<UndoStep | null | void>,
     opts: {
       selectHead?: boolean;
+      /** Leaves everything on screen as it is, such as a conflict being edited. */
+      keepView?: boolean;
       followUp?: (message: string) => AppError["action"];
       onSuccess?: () => void;
       onError?: (message: string) => void;
@@ -794,7 +814,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     } finally {
       // Stay busy through the reload, so nothing acts on the old state.
       try {
-        await load(path, !opts.selectHead, true);
+        await (opts.keepView ? reloadInPlace(path) : load(path, !opts.selectHead, true));
       } finally {
         if (operation.current === token) {
           operation.current = null;
@@ -1039,7 +1059,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   function doFetch() {
-    void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
+    fetchRemotes(false);
+  }
+
+  function fetchRemotes(keepView: boolean) {
+    void runGit("Fetching…", online(fetchAll), { keepView, onSuccess: autoFetch.markFetched });
   }
 
   /** Says both sides have new commits, and offers the two ways to pull them into `branch`. */
@@ -1312,6 +1336,48 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           await load(path, true, true);
         }),
     });
+  }
+
+  /** What the menus of tags and remotes can do here; see remoteActions.tsx. */
+  function actionHost(current: RepoSnapshot): ActionHost {
+    return {
+      repo: current,
+      idle: busy === null,
+      openDialog,
+      change: (label, op) =>
+        withLock(label, async () => {
+          try {
+            record(current.path, await online(op)(current.path));
+          } catch (e) {
+            return String(e);
+          } finally {
+            await reloadInPlace(current.path);
+          }
+        }),
+      run: (label, op, done) => {
+        if (operation.current) return BUSY_MESSAGE;
+        setNotice(null);
+        void runGit(label, online(op), { keepView: true, onSuccess: () => setNotice(done) });
+      },
+    };
+  }
+
+  function remoteMenu(e: React.MouseEvent, remote: RemoteInfo) {
+    e.preventDefault();
+    if (repo) setMenu({ x: e.clientX, y: e.clientY, items: remoteItems(actionHost(repo), remote) });
+  }
+
+  function openRemoteDialog() {
+    setMenu(null);
+    setRemoteDialog(true);
+  }
+
+  /** Adds a remote, then fetches so its branches show. */
+  async function createRemote(name: string, url: string): Promise<string | void> {
+    if (!repo) return;
+    const problem = await actionHost(repo).change("Adding remote…", (path) => addRemote(path, name, url));
+    if (problem) return problem;
+    fetchRemotes(true);
   }
 
   /** Continues, skips a commit of, or (after asking) aborts the stopped operation. */
@@ -1878,6 +1944,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         onSelect: () => deleteRef(ref),
       });
     }
+    if (ref.kind === "tag" && repo) items.push("separator", ...tagItems(actionHost(repo), ref));
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
 
@@ -2019,6 +2086,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     // One branch's actions are right here; several get a menu each.
     if (refs.length === 1) items.push(...branchOnCommitItems(refs[0], true));
     else items.push(...refs.map((r) => ({ label: r.short, items: branchOnCommitItems(r, false) })));
+    const host = actionHost(repo);
+    const tags = repo.refs.filter((r) => r.target === c.id && r.kind === "tag");
+    items.push(...tags.map((t) => ({ label: `Tag ${t.short}`, items: tagItems(host, t) })));
     if (items.length > 0) items.push("separator");
     items.push(
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
@@ -2126,6 +2196,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         sync: () => doSync(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
+        addRemote: openRemoteDialog,
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
@@ -2140,6 +2211,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           input?.focus();
           input?.select();
         },
+        searchCode: () =>
+          openDialog({
+            title: "Search changed code",
+            message: "Finds commits that added or removed this text, matching case. It can take a while.",
+            input: { value: search.query.trim(), placeholder: "Text in the code" },
+            confirmLabel: "Search",
+            onConfirm: searchCode,
+          }),
         reload: () => repo && void load(repo.path, true),
         open: chooseRepo,
         openPath: (p) => void openPath(p),
@@ -2169,7 +2248,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           opening={opening !== null}
           pullMode={pullMode}
           recent={recent}
-          search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
+          search={{
+            query: search.query,
+            onQuery: searchFor,
+            onStep: stepToMatch,
+            matches: matches.length,
+            current: matchPos,
+          }}
           nextUndo={nextStep(history, repo?.path ?? null, "undo")}
           nextRedo={nextStep(history, repo?.path ?? null, "redo")}
           onUndo={() => undoOrRedo("undo")}
@@ -2197,6 +2282,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         />
 
         <div className="banners">
+          {repo && search.query.trim() && (
+            <SearchStrip
+              query={search.query}
+              run={search.run}
+              matches={matches.length}
+              onSearchCode={() => searchCode(search.query)}
+              onSearchMessages={search.searchMessages}
+              onStop={search.stop}
+            />
+          )}
           {status?.operation && (
             <OperationBanner
               operation={status.operation}
@@ -2281,6 +2376,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onWorktreeMenu={worktreeMenu}
               onNewWorktree={repo.commits.length > 0 ? () => openWorktreeDialog() : undefined}
               onSubmoduleMenu={submoduleMenu}
+              onRemoteMenu={remoteMenu}
+              onAddRemote={openRemoteDialog}
               onAddSubmodule={repo.headId !== null ? openSubmoduleDialog : undefined}
             />
             <main className="graph">
@@ -2471,6 +2568,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             initial={worktreeDialog}
             onCreate={createWorktree}
             onClose={() => setWorktreeDialog(null)}
+          />
+        )}
+        {remoteDialog && repo && (
+          <RemoteDialog
+            initialName={repo.remotes?.length ? "" : "origin"}
+            onAdd={createRemote}
+            onClose={() => setRemoteDialog(false)}
           />
         )}
         {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}

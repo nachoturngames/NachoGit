@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommitRow } from "../types";
-import { findCommits, stepMatch } from "./search";
+import { findCommits, mergeMatches, stepMatch } from "./search";
 
 const commit = (id: string, summary: string, author: string): CommitRow => ({
   id,
@@ -32,6 +32,19 @@ describe("findCommits", () => {
   it("ignores surrounding spaces, and matches nothing when blank", () => {
     expect(findCommits(commits, "  fix  ")).toEqual([0, 2]);
     expect(findCommits(commits, "   ")).toEqual([]);
+  });
+});
+
+describe("mergeMatches", () => {
+  const rows = new Map(commits.map((c, i) => [c.id, i]));
+
+  it("adds commits in graph order, once, and skips ones that aren't in the graph", () => {
+    expect(mergeMatches([1], ["c3d4e5f6", "b2c3d4e5", "a1b2c3d4", "gone"], rows)).toEqual([0, 1, 2]);
+  });
+
+  it("gives back the same list when nothing is new", () => {
+    const found = [0, 2];
+    expect(mergeMatches(found, ["a1b2c3d4"], rows)).toBe(found);
   });
 });
 

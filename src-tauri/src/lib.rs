@@ -53,7 +53,7 @@ async fn repo_root(path: PathBuf) -> Result<String, String> {
     blocking(move || git::repo::root(&path).map(|p| p.to_string_lossy().into_owned())).await
 }
 
-/// The refs and stashes alone, to see whether anything moved.
+/// The refs, stashes and remotes alone, to see whether anything moved.
 #[tauri::command]
 async fn list_refs(path: PathBuf) -> Result<RefList, String> {
     blocking(move || git::repo::list_refs(&path)).await
@@ -213,6 +213,43 @@ async fn pull_branch(path: PathBuf, name: String) -> Result<Updated, String> {
 #[tauri::command]
 async fn create_tag(path: PathBuf, name: String, id: String) -> Result<Option<Step>, String> {
     blocking(move || git::undo::create_tag(&path, &name, &id)).await
+}
+
+/// Deletes a tag here, leaving any copy on a remote.
+#[tauri::command]
+async fn delete_tag(path: PathBuf, name: String) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::delete_tag(&path, &name)).await
+}
+
+#[tauri::command]
+async fn push_tag(path: PathBuf, remote: String, name: String) -> Result<(), String> {
+    blocking(move || git::remote::push_tag(&path, &remote, &name)).await
+}
+
+#[tauri::command]
+async fn delete_remote_tag(path: PathBuf, remote: String, name: String) -> Result<(), String> {
+    blocking(move || git::remote::delete_remote_tag(&path, &remote, &name)).await
+}
+
+#[tauri::command]
+async fn add_remote(path: PathBuf, name: String, url: String) -> Result<(), String> {
+    blocking(move || git::remotes::add(&path, &name, &url)).await
+}
+
+#[tauri::command]
+async fn rename_remote(path: PathBuf, old: String, new: String) -> Result<(), String> {
+    blocking(move || git::remotes::rename(&path, &old, &new)).await
+}
+
+#[tauri::command]
+async fn set_remote_url(path: PathBuf, name: String, url: String) -> Result<(), String> {
+    blocking(move || git::remotes::set_url(&path, &name, &url)).await
+}
+
+/// Removes a remote along with its remote-tracking branches.
+#[tauri::command]
+async fn remove_remote(path: PathBuf, name: String) -> Result<(), String> {
+    blocking(move || git::remotes::remove(&path, &name)).await
 }
 
 /// Copies the commit `id` onto `branch`, the one checked out (None: detached).
@@ -496,6 +533,41 @@ fn cancel_fetch(fetches: tauri::State<'_, Fetches>, id: u64) {
     fetches.flag(id).store(true, Ordering::Relaxed);
 }
 
+/// Commit searches in progress, kept like [`Fetches`].
+#[derive(Default)]
+struct Searches(Fetches);
+
+/// Searches every commit for `query`, sending the ids of those that match to
+/// `on_found` as git finds them, until it's done or `cancel_search` stops it.
+#[tauri::command]
+async fn search_commits(
+    searches: tauri::State<'_, Searches>,
+    id: u64,
+    path: PathBuf,
+    query: String,
+    kind: git::search::Kind,
+    on_found: tauri::ipc::Channel<Vec<String>>,
+) -> Result<(), String> {
+    let stop = searches.0.flag(id);
+    let result = blocking(move || {
+        git::search::commits(&path, &query, kind, |ids| {
+            if !ids.is_empty() {
+                let _ = on_found.send(ids);
+            }
+            !stop.load(Ordering::Relaxed)
+        })
+    })
+    .await;
+    let mut running = searches.0.0.lock().unwrap_or_else(|e| e.into_inner());
+    running.remove(&id);
+    result
+}
+
+#[tauri::command]
+fn cancel_search(searches: tauri::State<'_, Searches>, id: u64) {
+    searches.0.flag(id).store(true, Ordering::Relaxed);
+}
+
 /// Repositories being watched for changes, by the id the frontend gave each.
 #[derive(Default)]
 struct Watches(Mutex<HashMap<u64, Watch>>);
@@ -740,6 +812,7 @@ pub fn run() {
         )
         .manage(Clones::default())
         .manage(Fetches::default())
+        .manage(Searches::default())
         .manage(Watches::default())
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
@@ -809,6 +882,13 @@ pub fn run() {
             checkout_remote,
             pull_branch,
             create_tag,
+            delete_tag,
+            push_tag,
+            delete_remote_tag,
+            add_remote,
+            rename_remote,
+            set_remote_url,
+            remove_remote,
             cherry_pick,
             revert_commit,
             reset_branch,
@@ -839,6 +919,8 @@ pub fn run() {
             fetch,
             fetch_in_background,
             cancel_fetch,
+            search_commits,
+            cancel_search,
             watch_repo,
             unwatch_repo,
             pull,

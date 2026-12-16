@@ -20,6 +20,7 @@
 //! | Delete branch | Recreates it at its old tip, with its upstream and other config | Deletes it again |
 //! | Rename branch | Renames it back | Renames it again |
 //! | Create tag | Deletes it | Creates it again at the same commit |
+//! | Delete tag | Makes it again as it was, message and signature included | Deletes it again |
 //! | Pull into a branch that isn't checked out | Moves the branch back | Moves it forward again |
 //! | Reset | `reset` back the same way (`--soft` or `--mixed`, which also stages again what it unstaged); after a hard one, as for a merge. Uncommitted changes a hard reset threw away stay gone | Resets again |
 //! | Pull, merge, rebase, cherry-pick, revert | `reset --keep` to the old tip, then switches back if the merge or rebase switched branches; with `force`, `reset --hard` | Switches again if it did, then the same, to the new tip |
@@ -141,6 +142,9 @@ pub enum Step {
     },
     /// A tag was made, pointing straight at commit `id`.
     CreateTag { name: String, id: String },
+    /// A tag was deleted. `id` is the object it pointed straight at: a commit,
+    /// or a tag object with a message of its own.
+    DeleteTag { name: String, id: String },
 }
 
 /// What a reset does with the changes between the two commits.
@@ -731,6 +735,44 @@ pub fn create_tag(dir: &Path, name: &str, id: &str) -> Result<Option<Step>> {
     }))
 }
 
+/// The object tag `name` points straight at, or None if there's no such tag.
+fn tag_object(dir: &Path, name: &str) -> Result<Option<String>> {
+    let full = format!("refs/tags/{name}");
+    let args = ["rev-parse", "-q", "--verify", &full];
+    let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+    let id = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok((!id.is_empty()).then_some(id))
+}
+
+/// Deletes the ref of tag `name` if it's still at `id`. A tag that stands for
+/// another ref is refused: deleting through it would delete that ref, such as
+/// a branch, and undo couldn't make it stand for the ref again.
+fn delete_tag_ref(dir: &Path, name: &str, id: &str, msg: &str) -> Result<()> {
+    let full = format!("refs/tags/{name}");
+    let args = ["symbolic-ref", "-q", &full];
+    let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+    let other = String::from_utf8_lossy(&out).trim().to_owned();
+    if !other.is_empty() {
+        bail!("the tag {name} stands for {other}, so it wasn't deleted");
+    }
+    // Only ever the tag, even if it was replaced just now.
+    let args = ["update-ref", "--no-deref", "-m", msg, "-d", &full, id];
+    cli::write(dir, &args, None)?;
+    Ok(())
+}
+
+/// Deletes tag `name` here, not on any remote, and returns how to undo it.
+pub fn delete_tag(dir: &Path, name: &str) -> Result<Option<Step>> {
+    let Some(id) = tag_object(dir, name)? else {
+        bail!("there's no tag named '{name}'");
+    };
+    delete_tag_ref(dir, name, &id, "NachoGit: delete tag")?;
+    Ok(Some(Step::DeleteTag {
+        name: name.to_owned(),
+        id,
+    }))
+}
+
 /// What a merge or rebase, or a step of a stopped one, did, and how to
 /// undo it when it moved a branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1107,13 +1149,43 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
                         format_args!("the tag {name} was moved or deleted"),
                     ));
                 }
-                set_ref(dir, &full, None, Some(id), &msg)?;
+                delete_tag_ref(dir, name, id, &msg)?;
             } else {
                 if now.is_some() {
                     return Err(stale(d, format_args!("a tag named {name} exists again")));
                 }
                 ensure_commit(dir, id, d)?;
                 set_ref(dir, &full, Some(id), None, &msg)?;
+            }
+        }
+        Step::DeleteTag { name, id } => {
+            let full = format!("refs/tags/{name}");
+            let msg = d.reflog("delete tag");
+            let now = tag_object(dir, name)?;
+            if undo {
+                match now {
+                    // A fetch brought it back already.
+                    Some(now) if now == *id => {}
+                    Some(_) => {
+                        return Err(stale(d, format_args!("a tag named {name} exists again")));
+                    }
+                    None => {
+                        if cli::read(dir, &["cat-file", "-e", id]).is_err() {
+                            bail!(
+                                "the tag {name} is no longer in the repository, so it can't come back"
+                            );
+                        }
+                        set_ref(dir, &full, Some(id), None, &msg)?;
+                    }
+                }
+            } else {
+                if now.as_ref() != Some(id) {
+                    return Err(stale(
+                        d,
+                        format_args!("the tag {name} was moved or deleted"),
+                    ));
+                }
+                delete_tag_ref(dir, name, id, &msg)?;
             }
         }
         Step::MoveHead {
@@ -1326,6 +1398,54 @@ mod tests {
         git(&dir, &["tag", "--no-sign", "-f", "v1.0", "HEAD"]);
         let err = undo(&dir, &step, false).unwrap_err().to_string();
         assert!(err.starts_with(STALE), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_that_stands_for_a_branch_never_takes_the_branch_with_it() {
+        let dir = temp_repo("undo-tag-symbolic");
+        make_commit(&dir, "a.txt", "1\n", "One", 1_000);
+        git(&dir, &["branch", "topic"]);
+        git(
+            &dir,
+            &["symbolic-ref", "refs/tags/release", "refs/heads/topic"],
+        );
+        let err = delete_tag(&dir, "release").unwrap_err().to_string();
+        assert!(err.contains("stands for refs/heads/topic"), "{err}");
+        assert!(branch_id(&dir, "topic").unwrap().is_some());
+        assert!(tag_object(&dir, "release").unwrap().is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_deleted_tag_comes_back_as_it_was() {
+        let dir = temp_repo("undo-delete-tag");
+        make_commit(&dir, "a.txt", "1\n", "one", 1_000);
+        git(&dir, &["tag", "plain"]);
+        git(&dir, &["tag", "-a", "-m", "Release notes", "v1.0"]);
+        // A branch of the same name is left alone.
+        git(&dir, &["branch", "v1.0"]);
+        for name in ["plain", "v1.0"] {
+            let full = format!("refs/tags/{name}");
+            let object = rev(&dir, &full);
+            let step = delete_tag(&dir, name).unwrap().unwrap();
+            assert!(tag_object(&dir, name).unwrap().is_none());
+            undo(&dir, &step, false).unwrap();
+            assert_eq!(rev(&dir, &full), object);
+            // Fine too when a fetch brought it back first.
+            undo(&dir, &step, false).unwrap();
+            redo(&dir, &step, false).unwrap();
+            assert!(tag_object(&dir, name).unwrap().is_none());
+
+            make_commit(&dir, "a.txt", name, "more", 2_000);
+            git(&dir, &["tag", name]);
+            let err = undo(&dir, &step, false).unwrap_err().to_string();
+            assert!(err.starts_with(STALE), "{err}");
+            let err = redo(&dir, &step, false).unwrap_err().to_string();
+            assert!(err.starts_with(STALE), "{err}");
+        }
+        assert!(branch_id(&dir, "v1.0").unwrap().is_some());
+        assert!(delete_tag(&dir, "missing").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
