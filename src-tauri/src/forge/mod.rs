@@ -48,7 +48,8 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     kind: Kind,
-    /// The host's name, as accounts know it.
+    /// The host's name, as accounts know it. A GitLab that's under a path has
+    /// that too, as in `example.com/gitlab`.
     host: String,
     /// `owner/repo`, or `group/subgroup/repo` on GitLab.
     path: String,

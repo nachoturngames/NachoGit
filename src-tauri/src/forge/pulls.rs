@@ -517,9 +517,10 @@ fn remote_of(located: &[Located], project: &Project) -> Option<String> {
 /// The project called `name`, as a [`Target`] has it. It's always on the host
 /// the branch is on, so no other is sent a token.
 fn target(source: &Source, name: &str) -> Result<Project> {
-    match name.split_once('/') {
-        Some((host, path)) if host == source.project.host => Ok(source.project.at(path.to_owned())),
-        _ => bail!("{name} isn't on {}", source.project.host),
+    let host = &source.project.host;
+    match name.strip_prefix(&**host).and_then(|n| n.strip_prefix('/')) {
+        Some(path) => Ok(source.project.at(path.to_owned())),
+        None => bail!("{name} isn't on {host}"),
     }
 }
 

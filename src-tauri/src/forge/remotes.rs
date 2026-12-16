@@ -100,7 +100,7 @@ fn detect(
         let Some(address) = parse_url(&url) else {
             continue;
         };
-        let known = known_host(&address.host, hosts).or_else(|| {
+        let known = find_host(&address.host, &address, hosts).or_else(|| {
             // `git@github-work:…`, as people with two accounts have it.
             if !address.ssh {
                 return None;
@@ -109,20 +109,16 @@ fn detect(
                 .entry(address.host.clone())
                 .or_insert_with(|| alias(&address.host))
                 .as_ref()?;
-            known_host(&real.to_ascii_lowercase(), hosts)
+            find_host(&real.to_ascii_lowercase(), &address, hosts)
         });
-        let Some((kind, host)) = known else {
+        let Some((kind, host, path)) = known else {
             continue;
         };
-        let parts = address.path.split('/').count();
+        let parts = path.split('/').count();
         if parts < 2 || (kind == Kind::GitHub && parts != 2) {
             continue;
         }
-        let project = Project {
-            kind,
-            host,
-            path: address.path,
-        };
+        let project = Project { kind, host, path };
         found.push(Located {
             remote,
             project,
@@ -132,22 +128,40 @@ fn detect(
     found
 }
 
-/// What runs on `name`, and the name its API goes by, if it's a host we know.
-fn known_host(name: &str, hosts: &[Host]) -> Option<(Kind, String)> {
+/// What runs on `name`, if it's a host we know, the name its API goes by, and
+/// the path there of the project at `address`.
+fn find_host(name: &str, address: &Address, hosts: &[Host]) -> Option<(Kind, String, String)> {
+    let path = || address.path.clone();
     match name {
         // The second of each is for SSH over port 443.
         "github.com" | "ssh.github.com" | "www.github.com" => {
-            return Some((Kind::GitHub, "github.com".to_owned()));
+            return Some((Kind::GitHub, "github.com".to_owned(), path()));
         }
         "gitlab.com" | "altssh.gitlab.com" => {
-            return Some((Kind::GitLab, "gitlab.com".to_owned()));
+            return Some((Kind::GitLab, "gitlab.com".to_owned(), path()));
         }
         _ => {}
     }
     hosts
         .iter()
-        .find(|h| h.name == name || h.ssh_name.as_deref() == Some(name))
-        .map(|h| (h.kind, h.name.clone()))
+        .filter_map(|h| {
+            let (at, root) = h.name.split_once('/').unwrap_or((&h.name, ""));
+            // Over SSH, the path that a GitLab is under isn't part of the URL.
+            if root.is_empty() || address.ssh {
+                let domain = at.split(':').next();
+                let same = match &h.ssh_name {
+                    Some(ssh) if ssh == name => true,
+                    None if !root.is_empty() => domain == Some(name),
+                    _ => root.is_empty() && at == name,
+                };
+                return same.then(|| (h, path()));
+            }
+            let path = address.path.strip_prefix(root)?.strip_prefix('/')?;
+            (at == name).then(|| (h, path.to_owned()))
+        })
+        // One under a path is likelier than one beside it that has the rest.
+        .max_by_key(|(h, _)| h.name.len())
+        .map(|(h, path)| (h.kind, h.name.clone(), path))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -317,6 +331,40 @@ mod tests {
     }
 
     #[test]
+    fn knows_a_gitlab_under_a_path() {
+        let name = "example.com/gitlab";
+        let project = "GitLab example.com/gitlab group/repo";
+        for ssh in [None, Some("example.com")] {
+            let hosts = [host(Kind::GitLab, name, ssh)];
+            let one = |url: &str| found(&[("origin", url)], &hosts).join(", ");
+            assert_eq!(one("https://example.com/gitlab/group/repo.git"), project);
+            assert_eq!(one("git@example.com:group/repo.git"), project);
+            assert_eq!(one("ssh://git@example.com:2222/group/repo.git"), project);
+            // Something else on the same server.
+            for url in ["group/repo", "gitlab2/group/repo", "gitlab/group"] {
+                assert_eq!(one(&format!("https://example.com/{url}")), "", "{url}");
+            }
+        }
+        let elsewhere = [host(Kind::GitLab, name, Some("ssh.example.com"))];
+        let url = [("origin", "git@ssh.example.com:group/repo.git")];
+        assert_eq!(found(&url, &elsewhere), [project]);
+        let url = [("origin", "git@example.com:group/repo.git")];
+        assert!(found(&url, &elsewhere).is_empty());
+
+        // With another at the root.
+        let both = [
+            host(Kind::GitLab, "example.com", None),
+            host(Kind::GitLab, name, Some("ssh.example.com")),
+        ];
+        let urls = [
+            ("a", "https://example.com/gitlab/group/repo"),
+            ("b", "https://example.com/group/repo"),
+        ];
+        let root = "GitLab example.com group/repo";
+        assert_eq!(found(&urls, &both), [project, root]);
+    }
+
+    #[test]
     fn asks_origin_and_upstream_first_and_not_too_many() {
         let urls = [
             ("ana", "https://github.com/ana/repo"),
@@ -353,6 +401,13 @@ mod tests {
         ] {
             assert_eq!(of(url, "me/c"), fork);
         }
+        let under = [host(Kind::GitLab, "example.com/gitlab", None)];
+        let url = "https://example.com/gitlab/team/b.git".to_owned();
+        let found = detect(vec![("origin".to_owned(), url)], &under, |_| None);
+        assert_eq!(
+            found[0].url_of("me/b").unwrap(),
+            "https://example.com/gitlab/me/b.git"
+        );
         assert_eq!(
             of("git@gitlab.com:team/sub/b.git", "me/b"),
             "git@gitlab.com:me/b.git"
