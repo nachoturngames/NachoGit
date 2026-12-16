@@ -72,6 +72,13 @@ impl Project {
     }
 }
 
+/// The path of the project called `name`, as [`Project`] writes it, if it's on
+/// `host`. A host can have a path of its own, so this can't be told from the
+/// name alone.
+fn path_on<'a>(host: &str, name: &'a str) -> Option<&'a str> {
+    name.strip_prefix(host)?.strip_prefix('/')
+}
+
 impl std::fmt::Display for Project {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.host, self.path)
