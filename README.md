@@ -36,6 +36,7 @@ NachoGit uses the `git` on your PATH for every change it makes, so install [Git]
 - Undo and redo for Git operations, backed by the reflog
 - Interactive rebase and merge conflict resolution, all in the GUI
 - GitHub and GitLab integration for pull requests
+- Terminals in the app, and saved commands to run dev servers next to the branch they're on
 
 ## Roadmap
 
