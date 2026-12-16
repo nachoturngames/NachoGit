@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use forge::{CiJobs, CiStates, Forge};
+use forge::{CiJobs, CiStates, Forge, GitHubAccount, Prompt, SignIn};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
@@ -713,6 +713,60 @@ async fn ci_jobs(
     blocking(move || forge.ci_jobs(&path, &id)).await
 }
 
+/// Sign-ins in progress, kept like [`Fetches`].
+#[derive(Default)]
+struct SignIns(Fetches);
+
+/// Whose account GitHub is asked with.
+#[tauri::command]
+async fn github_account(forge: tauri::State<'_, Arc<Forge>>) -> Result<GitHubAccount, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || Ok(forge.github_account())).await
+}
+
+/// Signs in to GitHub: sends the code to approve it with to `on_code`, then
+/// waits until the user has, or `cancel_sign_in` stops it.
+#[tauri::command]
+async fn sign_in_to_github(
+    forge: tauri::State<'_, Arc<Forge>>,
+    sign_ins: tauri::State<'_, SignIns>,
+    id: u64,
+    on_code: tauri::ipc::Channel<Prompt>,
+) -> Result<SignIn, String> {
+    let forge = Arc::clone(&forge);
+    let stop = sign_ins.0.flag(id);
+    let pause = move |time: std::time::Duration| {
+        let until = std::time::Instant::now() + time;
+        while !stop.load(Ordering::Relaxed) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(100)));
+        }
+        false
+    };
+    let show = move |prompt| {
+        let _ = on_code.send(prompt);
+    };
+    let result = blocking(move || forge.sign_in(show, pause)).await;
+    let mut running = sign_ins.0.0.lock().unwrap_or_else(|e| e.into_inner());
+    running.remove(&id);
+    result
+}
+
+#[tauri::command]
+fn cancel_sign_in(sign_ins: tauri::State<'_, SignIns>, id: u64) {
+    sign_ins.0.flag(id).store(true, Ordering::Relaxed);
+}
+
+/// Signs out of the GitHub account signed in to from NachoGit.
+#[tauri::command]
+async fn sign_out_of_github(forge: tauri::State<'_, Arc<Forge>>) -> Result<(), String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.sign_out()).await
+}
+
 /// Opens the folder holding NachoGit's log files, to attach one to a bug report.
 #[tauri::command]
 fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -817,6 +871,7 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     log_panics();
+    let context = tauri::generate_context!();
     let result = tauri::Builder::default()
         // First, so the other plugins' setup is logged too.
         .plugin(
@@ -842,8 +897,9 @@ pub fn run() {
         .manage(Fetches::default())
         .manage(Searches::default())
         .manage(Watches::default())
+        .manage(Arc::new(Forge::open(&context.config().identifier)))
+        .manage(SignIns::default())
         .manage(Terminals::default())
-        .manage(Arc::new(Forge::default()))
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
@@ -988,8 +1044,12 @@ pub fn run() {
             terminal::commands::suggest_commands,
             ci_states,
             ci_jobs,
+            github_account,
+            sign_in_to_github,
+            cancel_sign_in,
+            sign_out_of_github,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
     match result {
         Ok(app) => app.run(|app, event| {
             use tauri::Manager;

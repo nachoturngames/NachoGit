@@ -15,6 +15,8 @@ interface Props {
   openPath: string | null;
   /** Lists the CI jobs that ran on the commit. */
   ci?: CiFeed | null;
+  /** Opens the dialog for signing in to GitHub. */
+  onSignIn: () => void;
 }
 
 const STATUS_LETTER: Record<FileStatus, string> = {
@@ -25,7 +27,17 @@ const STATUS_LETTER: Record<FileStatus, string> = {
   copied: "C",
 };
 
-export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFileMenu, openPath, ci }: Props) {
+export function DetailsPanel({
+  details,
+  loading,
+  error,
+  onJump,
+  onOpenFile,
+  onFileMenu,
+  openPath,
+  ci,
+  onSignIn,
+}: Props) {
   if (error) {
     return (
       <aside className="details">
@@ -83,7 +95,7 @@ export function DetailsPanel({ details, loading, error, onJump, onOpenFile, onFi
         </dd>
       </dl>
 
-      {ci && <CiJobs key={details.id} ci={ci} id={details.id} />}
+      {ci && <CiJobs key={details.id} ci={ci} id={details.id} onSignIn={onSignIn} />}
 
       {details.files === null ? (
         <p className="muted">Changed files aren't available: this commit's parent isn't in this shallow clone.</p>

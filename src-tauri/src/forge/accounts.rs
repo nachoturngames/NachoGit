@@ -13,7 +13,7 @@ use super::Kind;
 
 /// How long to trust a token before reading it again, in case the user has
 /// switched accounts since.
-const TOKEN_LIFE: Duration = Duration::from_secs(600);
+pub const TOKEN_LIFE: Duration = Duration::from_secs(600);
 /// How long to go without looking again when there was no token.
 const NO_TOKEN_LIFE: Duration = Duration::from_secs(60);
 /// `gh` and `glab` answer at once, unless a keychain is waiting to be unlocked.
@@ -52,8 +52,8 @@ pub trait Source: Send + Sync {
     fn hosts(&self) -> Vec<Host>;
     /// Its token for a host that `hosts` gave.
     fn token(&self, kind: Kind, host: &str) -> Option<Token>;
-    /// Tries to make `token` give a fresh one, as the host refused the last.
-    fn renew(&self, _kind: Kind, _host: &str) {}
+    /// Tries to make `token` give a fresh one, as the host has `refused` one.
+    fn renew(&self, _kind: Kind, _host: &str, _refused: &Token) {}
 }
 
 /// What was last found for a host, and when.
@@ -63,7 +63,15 @@ type Found = (Instant, Option<Token>);
 pub struct Accounts {
     /// The first with a token for a host is the one used.
     sources: Vec<Box<dyn Source>>,
-    found: Mutex<HashMap<(Kind, String), Found>>,
+    found: Mutex<Memory>,
+}
+
+#[derive(Default)]
+struct Memory {
+    tokens: HashMap<(Kind, String), Found>,
+    /// Counts the times it was all forgotten, as what's being looked up then
+    /// may be out of date.
+    times: u32,
 }
 
 impl Accounts {
@@ -81,7 +89,9 @@ impl Accounts {
     /// The token for `host`; None when no account is signed in to it.
     pub fn token(&self, kind: Kind, host: &str) -> Option<Token> {
         let key = (kind, host.to_owned());
-        if let Some((at, token)) = self.lock().get(&key) {
+        let memory = self.lock();
+        let times = memory.times;
+        if let Some((at, token)) = memory.tokens.get(&key) {
             let life = if token.is_some() {
                 TOKEN_LIFE
             } else {
@@ -91,23 +101,38 @@ impl Accounts {
                 return token.clone();
             }
         }
+        drop(memory);
         let token = self
             .sources_for(kind, host)
             .find_map(|s| s.token(kind, host));
-        self.lock().insert(key, (Instant::now(), token.clone()));
+        self.remember(key, &token, times);
         token
     }
 
     /// Another token for `host`, which has just refused `old`. None when
     /// there's no better one, and for a while after.
     pub fn replace(&self, kind: Kind, host: &str, old: &Token) -> Option<Token> {
+        let times = self.lock().times;
         let token = self.sources_for(kind, host).find_map(|s| {
-            s.renew(kind, host);
+            s.renew(kind, host, old);
             s.token(kind, host).filter(|token| token != old)
         });
-        self.lock()
-            .insert((kind, host.to_owned()), (Instant::now(), token.clone()));
+        self.remember((kind, host.to_owned()), &token, times);
         token
+    }
+
+    /// Looks everything up again, as the user has signed in or out.
+    pub fn forget(&self) {
+        let mut memory = self.lock();
+        memory.tokens.clear();
+        memory.times += 1;
+    }
+
+    fn remember(&self, key: (Kind, String), token: &Option<Token>, times: u32) {
+        let mut memory = self.lock();
+        if memory.times == times {
+            memory.tokens.insert(key, (Instant::now(), token.clone()));
+        }
     }
 
     fn sources_for(&self, kind: Kind, host: &str) -> impl Iterator<Item = &dyn Source> {
@@ -117,7 +142,7 @@ impl Accounts {
             .filter(move |s| s.hosts().iter().any(|h| h.kind == kind && h.name == host))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Kind, String), Found>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Memory> {
         self.found.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -180,7 +205,7 @@ impl Source for Glab {
 
     /// Tokens from signing in with a browser last two hours. `glab` renews
     /// one when it next uses it, which this makes it do.
-    fn renew(&self, _kind: Kind, host: &str) {
+    fn renew(&self, _kind: Kind, host: &str, _refused: &Token) {
         run_tool("glab", &["auth", "status", "--hostname", host]);
     }
 }
@@ -471,7 +496,7 @@ last_update_check: 2026-12-16T00:00:00Z
             let n = self.renewed.load(Ordering::Relaxed);
             Token::new(self.tokens.get(n).or(self.tokens.last())?)
         }
-        fn renew(&self, _: Kind, _: &str) {
+        fn renew(&self, _: Kind, _: &str, _: &Token) {
             self.renewed.fetch_add(1, Ordering::Relaxed);
         }
     }

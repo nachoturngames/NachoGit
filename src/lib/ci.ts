@@ -77,6 +77,10 @@ export class CiFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Don't ask before this, and when that was decided. */
   private hold = { until: 0, since: 0 };
+  /** Whether signing in to GitHub would tell more. */
+  private signInHelps = false;
+  /** Whether the jobs on screen go before the states, if both are due. */
+  private jobsNext = false;
   /** Counts the times the refs moved. */
   private refs = 0;
 
@@ -90,6 +94,11 @@ export class CiFeed {
   /** How CI went on a commit; undefined until it's known. */
   state(id: string): CiState | undefined {
     return this.known.get(id)?.state;
+  }
+
+  /** Whether there's a remote on GitHub, but no account to ask it with. */
+  wantsSignIn(): boolean {
+    return this.signInHelps;
   }
 
   /** What ran on a commit; undefined until it's known. */
@@ -186,8 +195,14 @@ export class CiFeed {
 
     this.asking = true;
     try {
-      if (first <= 0) await this.askStates(due.filter(([, ms]) => ms <= TOGETHER).map(([id]) => id));
-      else if (this.open !== null) await this.askJobs(this.open);
+      // In turns when both are due: while one remote can't answer, the states always are.
+      if (this.open !== null && jobsDue <= 0 && (this.jobsNext || first > 0)) {
+        this.jobsNext = false;
+        await this.askJobs(this.open);
+      } else {
+        this.jobsNext = true;
+        await this.askStates(due.filter(([, ms]) => ms <= TOGETHER).map(([id]) => id));
+      }
     } catch {
       // The backend has logged why.
       this.holdFor(BROKEN);
@@ -199,7 +214,11 @@ export class CiFeed {
 
   private async askStates(ids: string[]) {
     const refs = this.refs;
-    const { available, states, incomplete, retryIn } = await this.source.states(ids);
+    const { available, signIn, states, incomplete, retryIn } = await this.source.states(ids);
+    if (signIn !== this.signInHelps) {
+      this.signInHelps = signIn;
+      this.tell();
+    }
     if (!available) return this.holdFor(UNAVAILABLE);
     const unsure = new Set(incomplete);
     for (const id of ids) {

@@ -85,6 +85,8 @@ export interface CommandContext {
   openPath: (path: string) => void;
   clone: () => void;
   create: () => void;
+  /** Shows the GitHub account, to sign in or out. */
+  githubAccount: () => void;
   checkout: (ref: RefInfo) => void;
   /** Minutes between background fetches; 0 for never. */
   autoFetch: number;
@@ -311,6 +313,13 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
     { key: "create", kind: "command", label: "Create a repository…", run: ctx.create },
+    {
+      key: "github",
+      kind: "command",
+      label: "GitHub account…",
+      detail: "Sign in or out",
+      run: ctx.githubAccount,
+    },
     ...AUTO_FETCH_CHOICES.map(({ minutes, label }) => ({
       key: `autofetch:${minutes}`,
       kind: "command" as const,

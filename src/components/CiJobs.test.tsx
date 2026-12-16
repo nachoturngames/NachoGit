@@ -27,6 +27,7 @@ function feed(state: CiState, jobs: CiJob[] = [], over: Partial<Jobs> = {}) {
     states: (ids) =>
       Promise.resolve({
         available: true,
+        signIn: false,
         states: Object.fromEntries(ids.map((id) => [id, state])),
         incomplete: [],
         retryIn: null,
@@ -38,13 +39,44 @@ function feed(state: CiState, jobs: CiJob[] = [], over: Partial<Jobs> = {}) {
   return ci;
 }
 
+const onSignIn = vi.fn();
 beforeEach(() => openUrl.mockClear());
 
 describe("CiJobs", () => {
+  it("offers to sign in when the remotes that could be asked have nothing", async () => {
+    const ci = new CiFeed({
+      states: () =>
+        Promise.resolve({ available: true, signIn: true, states: { c1: "none" }, incomplete: [], retryIn: null }),
+      jobs: () => Promise.resolve(null),
+      commitTime: () => 0,
+    });
+    ci.run(true);
+    ci.want("c1");
+    render(<CiJobs ci={ci} id="c1" onSignIn={onSignIn} />);
+    await waitFor(() => expect(ci.state("c1")).toBe("none"));
+    expect(await screen.findByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
+  });
+
+  it("offers to sign in when that's what it takes, until that's hidden", async () => {
+    const user = userEvent.setup();
+    const ci = new CiFeed({
+      states: () => Promise.resolve({ available: false, signIn: true, states: {}, incomplete: [], retryIn: null }),
+      jobs: () => Promise.resolve(null),
+      commitTime: () => 0,
+    });
+    ci.run(true);
+    const { container } = render(<CiJobs ci={ci} id="c1" onSignIn={onSignIn} />);
+    expect(container).toBeEmptyDOMElement();
+    await user.click(await screen.findByRole("button", { name: "Sign in to GitHub" }));
+    expect(onSignIn).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Hide" }));
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("lists what ran and opens a job's log", async () => {
     const user = userEvent.setup();
     const jobs = [job("test", { state: "failed" }), job("build"), job("review", { url: null, state: "running" })];
-    render(<CiJobs ci={feed("failed", jobs)} id="c1" />);
+    render(<CiJobs ci={feed("failed", jobs)} id="c1" onSignIn={onSignIn} />);
     const test = await screen.findByRole("button", { name: /test/ });
     expect(screen.getByRole("heading")).toHaveTextContent("CI · 1 failed, 1 running, 1 passed");
     expect(test).toHaveTextContent("1m 20s");
@@ -54,10 +86,10 @@ describe("CiJobs", () => {
   });
 
   it("tells an empty list from one that hasn't come", async () => {
-    const { unmount } = render(<CiJobs ci={feed("passed")} id="c1" />);
+    const { unmount } = render(<CiJobs ci={feed("passed")} id="c1" onSignIn={onSignIn} />);
     expect(await screen.findByText("No jobs are listed for this commit.")).toBeVisible();
     unmount();
-    render(<CiJobs ci={feed("passed", [], { retryIn: 30 })} id="c1" />);
+    render(<CiJobs ci={feed("passed", [], { retryIn: 30 })} id="c1" onSignIn={onSignIn} />);
     expect(await screen.findByText("Can't get the jobs right now.")).toBeVisible();
   });
 
@@ -68,7 +100,7 @@ describe("CiJobs", () => {
       job("Linux/test", { group: "CI" }),
       job("test", { group: "CI/Linux", project: "github.com/team/repo" }),
     ];
-    render(<CiJobs ci={feed("passed", jobs, { retryIn: 30 })} id="c1" />);
+    render(<CiJobs ci={feed("passed", jobs, { retryIn: 30 })} id="c1" onSignIn={onSignIn} />);
     expect(await screen.findAllByRole("listitem")).toHaveLength(3);
     expect(screen.getAllByTitle(/github.com\/team\/repo/)).toHaveLength(1);
     expect(screen.getByText("Some jobs may be missing.")).toBeVisible();
@@ -80,7 +112,7 @@ describe("CiJobs", () => {
   it("keeps a long list short until asked", async () => {
     const user = userEvent.setup();
     const jobs = Array.from({ length: 10 }, (_, i) => job(`job-${i}`));
-    render(<CiJobs ci={feed("passed", jobs)} id="c1" />);
+    render(<CiJobs ci={feed("passed", jobs)} id="c1" onSignIn={onSignIn} />);
     await user.click(await screen.findByRole("button", { name: "Show 4 more" }));
     expect(screen.getAllByRole("listitem")).toHaveLength(10);
   });
