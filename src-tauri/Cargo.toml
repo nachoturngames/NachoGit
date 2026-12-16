@@ -1,6 +1,6 @@
 [package]
 name = "nachogit"
-version = "0.2.0"
+version = "0.3.0"
 description = "NachoGit: nacho average Git client"
 authors = ["NachoTurn Games"]
 license = "MIT"
