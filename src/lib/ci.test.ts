@@ -26,7 +26,7 @@ function setUp(says: Record<string, CiState>, ages: Record<string, number> = {})
       available: true,
       states: Object.fromEntries(ids.filter((id) => id in says).map((id) => [id, says[id]])),
       incomplete: [],
-        retryIn: null,
+      retryIn: null,
     }),
   );
   const jobs = vi.fn((id: string): Promise<CiJobs | null> =>
