@@ -183,6 +183,10 @@ export interface WorkingStatus {
   headBranch: string | null;
   /** The branch's upstream, e.g. `origin/main`; null when it has none. */
   upstream: string | null;
+  /** The upstream has no such branch, as of the last fetch: it was deleted, or the remote is still empty. */
+  upstreamGone?: boolean;
+  /** The branch has no upstream, and there's no remote to push it to. */
+  noRemote?: boolean;
   /** Commits the upstream doesn't have, as of the last fetch. */
   ahead: number;
   /** Upstream commits the branch doesn't have, as of the last fetch. */
@@ -443,6 +447,17 @@ export type DiffTarget =
       status?: ChangeKind;
     }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
+
+/** One side of an image's diff. `size` is in bytes, of the large file when it's stored with Git LFS. */
+export type ImageVersion = { size: number } & (
+  { state: "ready"; /** In base64. */ data: string } | { state: "tooLarge" } | { state: "notDownloaded" }
+);
+
+/** An image before and after a change; null where there was none. */
+export interface ImageVersions {
+  old: ImageVersion | null;
+  new: ImageVersion | null;
+}
 
 /** What git last reported while cloning. */
 export interface CloneProgress {

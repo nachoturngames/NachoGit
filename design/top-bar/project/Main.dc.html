@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NachoGit top bar today</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+@keyframes ngspin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<div style="width: 1360px; height: 760px; box-sizing: border-box; padding: 40px; background: #141518; color: #e6e6e6; font-family: Inter, system-ui, sans-serif; font-size: 13px; display: flex; flex-direction: column; gap: 22px">
+  <div>
+    <h1 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em">Today: the v0.2 top bar</h1>
+    <p style="margin: 6px 0 0; color: #8b909a">Rebuilt from Toolbar.tsx and App.css, in the states it really takes.</p>
+  </div>
+  <sc-for list="{{states}}" as="st" hint-placeholder-count="5">
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 12px; color: #8b909a">{{st.label}}</div>
+      <div style="{{st.frame}}">
+        <sc-if value="{{st.tabs}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; height: 34px; background: #1b1d21; border-bottom: 1px solid #2c2f36; font-size: 13px">
+            <div style="display: flex; align-items: center; justify-content: space-between; width: 180px; padding: 0 10px; box-sizing: border-box; background: #22252a; box-shadow: inset 0 2px 0 #f5b82e; border-right: 1px solid #2c2f36"><span>nachogit</span><span style="color: #8b909a; font-size: 11px">✕</span></div>
+            <div style="display: flex; align-items: center; padding: 0 12px; color: #8b909a">+</div>
+          </div>
+        </sc-if>
+        <header style="height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: #22252a; box-sizing: border-box; min-width: 0">
+          <div style="display: flex; align-items: center; gap: 8px; color: #f5b82e; font-size: 15px; font-weight: 700; flex-shrink: 0">
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L21 19.5 L3 19.5 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path><circle cx="12" cy="9.5" r="1.6" fill="currentColor"></circle><circle cx="8.5" cy="16" r="1.6" fill="currentColor"></circle><circle cx="15.5" cy="16" r="1.6" fill="currentColor"></circle></svg>
+            <span>NachoGit</span>
+          </div>
+          <div style="display: flex; gap: 6px; min-width: 0">
+            <button type="button" style="{{s.picker}}"><sc-if value="{{st.captions}}" hint-placeholder-val="{{ true }}"><span style="color: #8b909a; font-size: 12px; font-weight: 400">Repository</span></sc-if><span>nachogit</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+            <button type="button" style="{{s.picker}}"><sc-if value="{{st.captions}}" hint-placeholder-val="{{ true }}"><span style="color: #8b909a; font-size: 12px; font-weight: 400">Branch</span></sc-if><span style="min-width: 3em; overflow: hidden; text-overflow: ellipsis">{{st.branch}}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+          </div>
+          <sc-if value="{{st.busy}}" hint-placeholder-val="{{ false }}">
+            <span role="status" style="display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: #8b909a; white-space: nowrap"><span style="width: 12px; height: 12px; box-sizing: border-box; border: 2px solid #2c2f36; border-top-color: #f5b82e; border-radius: 50%; animation: ngspin .8s linear infinite"></span>Pushing…</span>
+          </sc-if>
+          <nav aria-label="Repository actions" style="{{st.actions}}">
+            <button type="button" aria-label="Undo" style="{{st.undo}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Undo</span></sc-if></button>
+            <button type="button" aria-label="Redo" style="{{st.redo}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Redo</span></sc-if></button>
+            <span style="width: 1px; height: 24px; margin: 0 6px; background: #2c2f36"></span>
+            <button type="button" aria-label="Pull" style="{{st.tool}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="M7 10l5 5 5-5"></path><path d="M4 20h16"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Pull</span></sc-if><sc-if value="{{st.behind}}" hint-placeholder-val="{{ true }}"><span style="{{s.badge}}">↓{{st.behind}}</span></sc-if></button>
+            <button type="button" aria-label="Fetch, or pull another way" style="{{st.caret}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+            <button type="button" aria-label="Push" style="{{st.tool}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V9"></path><path d="M7 14l5-5 5 5"></path><path d="M4 4h16"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Push</span></sc-if><sc-if value="{{st.ahead}}" hint-placeholder-val="{{ true }}"><span style="{{s.badge}}">↑{{st.ahead}}</span></sc-if></button>
+            <button type="button" aria-label="Branch" style="{{st.tool}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10"></path><path d="M18 10c0 4-6 3-11.5 7.5"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Branch</span></sc-if></button>
+            <button type="button" aria-label="Stash" style="{{st.tool}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v11H4z"></path><path d="M7 4h10l3 4H4z"></path><path d="M10 12h4"></path></svg><sc-if value="{{st.words}}" hint-placeholder-val="{{ true }}"><span>Stash</span></sc-if></button>
+            <button type="button" aria-label="Stash, or bring a stash back" style="{{st.caret}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+            <span style="width: 1px; height: 24px; margin: 0 6px; background: #2c2f36"></span>
+            <button type="button" aria-label="Reload the repository" style="{{st.icon}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 4v7h-7"></path></svg></button>
+          </nav>
+          <label style="{{st.search}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="flex-shrink: 0"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><sc-if value="{{st.searchOpen}}" hint-placeholder-val="{{ true }}"><input type="search" placeholder="Search commits" aria-label="Search commits" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #e6e6e6; font: inherit"><kbd style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8b909a">⌘F</kbd></sc-if></label>
+        </header>
+      </div>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tool = 'display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #e6e6e6; font: inherit; white-space: nowrap; cursor: pointer';
+    const dim = '; opacity: 0.45';
+    const mk = (o) => {
+      const busy = !!o.busy;
+      const words = o.words !== false;
+      const t = tool + (busy ? dim : '');
+      const pad = words ? '' : '; padding: 0 8px';
+      return {
+        tabs: false, captions: true, words: true, searchOpen: true, branch: 'feat/top-bar', ...o,
+        frame: `width: ${o.w || '1280px'}; border: 1px solid #2c2f36; border-radius: 8px; overflow: hidden; background: #1b1d21`,
+        actions: `display: flex; align-items: center; gap: 2px; margin-left: ${busy ? '0' : 'auto'}`,
+        tool: t + pad,
+        undo: tool + pad + (busy || o.noUndo ? dim : ''),
+        redo: tool + pad + dim,
+        caret: tool + '; padding: 0 6px' + (busy ? dim : ''),
+        icon: tool + '; padding: 0 8px' + (busy ? dim : ''),
+        search: o.searchOpen === false
+          ? 'display: flex; align-items: center; justify-content: center; flex: 0 0 34px; height: 32px; border: 1px solid #2c2f36; border-radius: 6px; background: #1b1d21; color: #8b909a; box-sizing: border-box'
+          : 'display: flex; align-items: center; gap: 6px; flex: 0 1 200px; min-width: 120px; height: 32px; padding: 0 10px; border: 1px solid #2c2f36; border-radius: 6px; background: #1b1d21; color: #8b909a; box-sizing: border-box'
+      };
+    };
+    return {
+      s: {
+        picker: 'display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid #2c2f36; border-radius: 6px; background: #1b1d21; color: #e6e6e6; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer',
+        badge: 'padding: 0 5px; border-radius: 8px; background: #f5b82e; color: #16181c; font-size: 11px; font-weight: 700'
+      },
+      states: [
+        mk({ label: 'In the window, 1280 px wide: 3 behind and 2 ahead of origin', tabs: true, behind: 3, ahead: 2 }),
+        mk({ label: 'Pushing: the busy label is inserted and shoves the buttons right; every action dims at once', busy: true, behind: 3, ahead: 2 }),
+        mk({ label: 'Up to date, nothing to undo: no counts, so Pull and Push carry no sign of state at all', behind: 0, ahead: 0, noUndo: true }),
+        mk({ label: '1024 px: picker captions hide, search folds to an icon', w: '1024px', captions: false, searchOpen: false, behind: 3, ahead: 2 }),
+        mk({ label: 'Under 940 px: every word becomes a tooltip, leaving a row of look-alike icons', w: '900px', captions: false, searchOpen: false, words: false, behind: 3, ahead: 2 })
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

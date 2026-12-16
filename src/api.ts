@@ -10,9 +10,11 @@ import type {
   ConflictFile,
   ConflictSide,
   DiffSource,
+  DiffTarget,
   FileDiff,
   FileHistory,
   HunkPick,
+  ImageVersions,
   LfsInfo,
   NewWorktree,
   Integration,
@@ -234,6 +236,13 @@ export function workingFileDiff(
 
 export function commitFileDiff(path: string, id: string, file: string, oldFile: string | null): Promise<FileDiff> {
   return invoke("commit_file_diff", { path, id, file, oldFile });
+}
+
+/** Both versions of the image `target` is a diff of. */
+export function diffImages(path: string, target: DiffTarget): Promise<ImageVersions> {
+  const source =
+    target.kind === "commit" ? { kind: "commit", id: target.id } : { kind: "working", source: target.source };
+  return invoke("diff_images", { path, file: target.file, oldFile: target.oldFile, source });
 }
 
 /** The commits that changed `file`, newest first, following renames. */
