@@ -17,6 +17,7 @@ pub mod refspec;
 pub mod remote;
 pub mod remotes;
 pub mod repo;
+pub mod search;
 pub mod stash;
 pub mod status;
 pub mod submodule;

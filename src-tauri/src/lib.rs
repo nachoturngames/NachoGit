@@ -533,6 +533,41 @@ fn cancel_fetch(fetches: tauri::State<'_, Fetches>, id: u64) {
     fetches.flag(id).store(true, Ordering::Relaxed);
 }
 
+/// Commit searches in progress, kept like [`Fetches`].
+#[derive(Default)]
+struct Searches(Fetches);
+
+/// Searches every commit for `query`, sending the ids of those that match to
+/// `on_found` as git finds them, until it's done or `cancel_search` stops it.
+#[tauri::command]
+async fn search_commits(
+    searches: tauri::State<'_, Searches>,
+    id: u64,
+    path: PathBuf,
+    query: String,
+    kind: git::search::Kind,
+    on_found: tauri::ipc::Channel<Vec<String>>,
+) -> Result<(), String> {
+    let stop = searches.0.flag(id);
+    let result = blocking(move || {
+        git::search::commits(&path, &query, kind, |ids| {
+            if !ids.is_empty() {
+                let _ = on_found.send(ids);
+            }
+            !stop.load(Ordering::Relaxed)
+        })
+    })
+    .await;
+    let mut running = searches.0.0.lock().unwrap_or_else(|e| e.into_inner());
+    running.remove(&id);
+    result
+}
+
+#[tauri::command]
+fn cancel_search(searches: tauri::State<'_, Searches>, id: u64) {
+    searches.0.flag(id).store(true, Ordering::Relaxed);
+}
+
 /// Repositories being watched for changes, by the id the frontend gave each.
 #[derive(Default)]
 struct Watches(Mutex<HashMap<u64, Watch>>);
@@ -750,6 +785,7 @@ pub fn run() {
         )
         .manage(Clones::default())
         .manage(Fetches::default())
+        .manage(Searches::default())
         .manage(Watches::default())
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
@@ -855,6 +891,8 @@ pub fn run() {
             fetch,
             fetch_in_background,
             cancel_fetch,
+            search_commits,
+            cancel_search,
             watch_repo,
             unwatch_repo,
             pull,

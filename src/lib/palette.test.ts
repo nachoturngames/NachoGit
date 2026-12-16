@@ -59,6 +59,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     redo: vi.fn(),
     showChanges: vi.fn(),
     searchCommits: vi.fn(),
+    searchCode: vi.fn(),
     reload: vi.fn(),
     open: vi.fn(),
     openPath: vi.fn(),

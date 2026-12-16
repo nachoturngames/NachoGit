@@ -438,6 +438,33 @@ code,
   border-bottom: 1px solid var(--border);
 }
 
+.search-strip {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 6px 14px;
+  background: var(--toolbar);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.search-strip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-strip code {
+  color: var(--text);
+}
+
+.search-strip .link {
+  flex-shrink: 0;
+}
+
 /* The operation, notice and error banners stack in the banner row. */
 .banners {
   grid-area: banner;

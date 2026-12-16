@@ -111,6 +111,9 @@ export interface RepoChange {
   files: boolean;
 }
 
+/** Where git looks when searching commits: in whole messages, or in the code they added or removed. */
+export type SearchKind = "message" | "code";
+
 export interface CommitRow {
   id: string;
   summary: string;

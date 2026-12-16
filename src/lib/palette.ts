@@ -75,6 +75,8 @@ export interface CommandContext {
   redo: () => void;
   showChanges: () => void;
   searchCommits: () => void;
+  /** Asks for text to find in the code commits changed. */
+  searchCode: () => void;
   reload: () => void;
   open: () => void;
   openPath: (path: string) => void;
@@ -185,6 +187,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         run: ctx.showChanges,
       },
       { key: "search", kind: "command", label: "Search commits", detail: `${MOD}F`, run: ctx.searchCommits },
+      { key: "search-code", kind: "command", label: "Search changed code…", run: ctx.searchCode },
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
       {
         key: "worktree",
