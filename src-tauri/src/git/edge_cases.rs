@@ -418,7 +418,9 @@ fn resolved(
     let mut lines = Vec::new();
     for region in file.regions.as_ref().expect("the file can be edited") {
         match region {
-            Region::Common { lines: l } => lines.extend(l.iter().cloned()),
+            Region::Common { lines: l } | Region::Merged { lines: l, .. } => {
+                lines.extend(l.iter().cloned());
+            }
             Region::Conflict { ours, theirs, .. } => lines.extend(pick(ours, theirs)),
         }
     }
