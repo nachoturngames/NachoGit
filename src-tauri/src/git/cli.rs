@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -159,6 +159,21 @@ pub fn write_no_editor(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     )
 }
 
+/// [`write_no_editor`], with git's messages in English as for
+/// [`write_untranslated`].
+pub fn write_no_editor_untranslated(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            no_editor: true,
+            untranslated: true,
+            ..Opts::default()
+        },
+    )
+}
+
 /// Runs a rebase command with `editor` as the shell command git runs on
 /// messages, and `sequence_editor`, if any, on the todo list. Git appends
 /// the file's path to each.
@@ -234,6 +249,51 @@ pub fn network_watched(
     )
 }
 
+/// Runs a git command that talks to a remote for no one in particular, such
+/// as a fetch on a timer: like [`network_watched`], but it never asks for a
+/// password or a passphrase. Anything it would need to ask for makes it fail.
+pub fn network_unattended(
+    dir: &Path,
+    access: Access,
+    args: &[&str],
+    watch: Watch<'_>,
+) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        access,
+        &with_progress(args),
+        Opts {
+            idle: Some(NETWORK_IDLE_TIMEOUT),
+            watch: Some(watch),
+            unattended: true,
+            ..Opts::default()
+        },
+    )
+}
+
+/// Whether the installed git is at least version `major.minor`. False when
+/// its version can't be read.
+pub fn git_at_least(major: u32, minor: u32) -> bool {
+    static VERSION: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            let out = read(Path::new("."), &["version"]).ok()?;
+            parse_version(&String::from_utf8_lossy(&out))
+        })
+        .is_some_and(|installed| installed >= (major, minor))
+}
+
+/// `git version 2.50.1 (Apple Git-155)` → (2, 50).
+fn parse_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().strip_prefix("git version ")?.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?;
+    let digits = minor
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(minor.len());
+    Some((major, minor[..digits].parse().ok()?))
+}
+
 /// The error from a command its watcher stopped.
 #[derive(Debug)]
 pub struct Cancelled;
@@ -268,6 +328,9 @@ struct Opts<'a> {
     sequence_editor: Option<&'a str>,
     /// The command git runs to edit a message, in place of `no_editor`'s.
     editor: Option<&'a str>,
+    /// Nobody is waiting on it, so no window may ask for credentials; see
+    /// [`network_unattended`].
+    unattended: bool,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -280,6 +343,7 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         no_editor,
         sequence_editor,
         editor,
+        unattended,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
@@ -296,11 +360,20 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
     if let Some(editor) = sequence_editor {
         cmd.env("GIT_SEQUENCE_EDITOR", editor);
     }
+    if unattended {
+        // Empty, rather than unset: git then asks nothing, instead of going on
+        // to core.askPass and SSH_ASKPASS.
+        cmd.env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS_REQUIRE", "never")
+            // Git Credential Manager's sign-in window.
+            .env("GCM_INTERACTIVE", "never");
+    }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:
     // the files would be stashed and also left in place. NachoGit never
     // passes it a user's path.
-    if args.first() == Some(&"stash") {
+    // `git check-ignore` refuses to run with literal pathspecs at all.
+    if matches!(args.first(), Some(&("stash" | "check-ignore"))) {
         cmd.env("GIT_LITERAL_PATHSPECS", "0");
     }
     if stdin.is_some() {
@@ -616,6 +689,20 @@ mod tests {
     #[cfg(unix)]
     use crate::git::test_support::git;
     use crate::git::test_support::temp_repo;
+
+    #[test]
+    fn reads_gits_version() {
+        for (text, want) in [
+            ("git version 2.50.1 (Apple Git-155)\n", Some((2, 50))),
+            ("git version 2.45.2.windows.1", Some((2, 45))),
+            ("git version 2.31-rc1", Some((2, 31))),
+            ("not git", None),
+        ] {
+            assert_eq!(parse_version(text), want, "{text}");
+        }
+        assert!(git_at_least(2, 0));
+        assert!(!git_at_least(99, 0));
+    }
 
     #[test]
     fn clean_progress_keeps_errors_and_drops_meters() {

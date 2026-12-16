@@ -35,7 +35,8 @@ const launchPath = vi.fn(() => Promise.resolve<string | null>(null));
 const cancelClone = vi.fn();
 const cloneRepo = () => ({ done: new Promise<string>(() => {}), cancel: cancelClone });
 const repoRoot = (path: string) => Promise.resolve(path.replace(/\/src$/, ""));
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   cloneRepo,
   launchPath,

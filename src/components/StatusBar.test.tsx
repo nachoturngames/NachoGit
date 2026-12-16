@@ -33,21 +33,37 @@ function status(files: Partial<Pick<WorkingStatus, "staged" | "unstaged">>): Wor
   };
 }
 
+const quiet = { repo, lastFetch: null, fetchProblem: null, onShowChanges: vi.fn(), onFetchMenu: vi.fn() };
+
 describe("StatusBar changes", () => {
   it("shows the working changes when their counts are clicked", async () => {
     const user = userEvent.setup();
     const onShowChanges = vi.fn();
     const file = { path: "a.txt", oldPath: null, status: "modified" as const };
-    render(
-      <StatusBar repo={repo} status={status({ unstaged: [file] })} lastFetch={null} onShowChanges={onShowChanges} />,
-    );
+    render(<StatusBar {...quiet} status={status({ unstaged: [file] })} onShowChanges={onShowChanges} />);
     await user.click(screen.getByRole("button", { name: "1 unstaged · 0 staged" }));
     expect(onShowChanges).toHaveBeenCalledOnce();
   });
 
   it("says there's nothing to show when the tree is clean", () => {
-    render(<StatusBar repo={repo} status={status({})} lastFetch={null} onShowChanges={vi.fn()} />);
+    render(<StatusBar {...quiet} status={status({})} />);
     expect(screen.getByText("No changes")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /staged/ })).toBeNull();
+  });
+});
+
+describe("StatusBar fetching", () => {
+  it("opens the fetch menu", async () => {
+    const user = userEvent.setup();
+    const onFetchMenu = vi.fn();
+    render(<StatusBar {...quiet} status={status({})} lastFetch={Date.now()} onFetchMenu={onFetchMenu} />);
+    await user.click(screen.getByRole("button", { name: "Fetched now" }));
+    expect(onFetchMenu).toHaveBeenCalledOnce();
+  });
+
+  it("hints at a background fetch that failed, with the reason in its tooltip", () => {
+    render(<StatusBar {...quiet} status={status({})} fetchProblem="could not resolve host" />);
+    const button = screen.getByRole("button", { name: /Couldn't fetch/ });
+    expect(button).toHaveAttribute("title", expect.stringContaining("could not resolve host"));
   });
 });

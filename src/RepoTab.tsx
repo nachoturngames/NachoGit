@@ -1,13 +1,17 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   addWorktree,
+  listRefs,
   listSubmodules,
   listWorktrees,
   addSubmodule,
   checkout,
+  checkoutRemote,
+  cherryPick,
   cloneRepo,
   commitDetails,
   createBranch,
+  createTag,
   deleteBranch,
   fetchAll,
   INTERNAL_ERROR,
@@ -22,6 +26,7 @@ import {
   pickRepoFolder,
   pruneWorktrees,
   pull,
+  pullBranch,
   push,
   rebaseBranch,
   rebaseInteractive,
@@ -30,7 +35,9 @@ import {
   removeWorktree,
   renameBranch,
   repoRoot,
+  resetBranch,
   resolveOperation,
+  revertCommit,
   STALE_UNDO,
   stashApply,
   stashDrop,
@@ -41,6 +48,7 @@ import {
   unlockWorktree,
   lockWorktree,
   updateSubmodules,
+  watchRepo,
   workingStatus,
 } from "./api";
 import { CloneDialog } from "./components/CloneDialog";
@@ -63,6 +71,7 @@ import { SubmoduleDialog } from "./components/SubmoduleDialog";
 import { TabActive } from "./components/TabActive";
 import { Toolbar } from "./components/Toolbar";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
+import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
@@ -77,6 +86,7 @@ import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
+import { useAutoFetch } from "./useAutoFetch";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -92,19 +102,37 @@ import type {
   RebasePlan,
   RefInfo,
   RepoSnapshot,
+  ResetMode,
   StashInfo,
   SubmoduleInfo,
   TabTarget,
   TodoItem,
   UndoStep,
+  UpdatedBranch,
   WorkingStatus,
   WorktreeInfo,
 } from "./types";
 
+interface Action {
+  label: string;
+  run: () => void;
+}
+
 /** An error to show in the banner, with an optional follow-up such as "Force push…". */
 interface AppError {
   message: string;
-  action?: { label: string; run: () => void };
+  action?: Action;
+}
+
+/** Something worth saying that isn't an error, with the next steps there are. */
+interface Notice {
+  message: string;
+  actions: Action[];
+}
+
+/** Whether a pull only failed because git wants to be told to merge or rebase. */
+function wantsMergeOrRebase(message: string): boolean {
+  return message.includes("Need to specify how to reconcile divergent branches");
 }
 
 const PULL_MODE_KEY = "nachogit.pullMode";
@@ -124,10 +152,19 @@ function looksRejected(message: string): boolean {
   return /\[rejected\]|non-fast-forward|fetch first|stale info/.test(message);
 }
 
+/** What to check out for a local branch or a tag. A remote branch is also brought up to date; see checkoutRemote. */
 function checkoutTarget(ref: RefInfo): CheckoutTarget {
   if (ref.kind === "local") return { kind: "local", name: ref.short };
-  if (ref.kind === "remote") return { kind: "remote", name: ref.short };
   return { kind: "detached", target: ref.name };
+}
+
+/** Whether two values read from the backend say the same. */
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function commitCount(n: number): string {
+  return `${n} commit${n === 1 ? "" : "s"}`;
 }
 
 const EMPTY_COMMITS: CommitRow[] = [];
@@ -167,8 +204,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Starts as what the tab was made for, so the tab bar never shows it as empty.
   const [opening, setOpening] = useState<string | null>(initial?.kind === "open" ? initial.path : null);
   const [error, setErrorState] = useState<AppError | null>(null);
-  // How a merge or rebase ended, when the graph alone doesn't show it.
-  const [notice, setNotice] = useState<string | null>(null);
+  // How an operation ended, when the graph alone doesn't show it.
+  const [notice, setNoticeState] = useState<Notice | null>(null);
+  const setNotice = useCallback(
+    (message: string | null, ...actions: Action[]) => setNoticeState(message === null ? null : { message, actions }),
+    [],
+  );
   const setError = useCallback((e: unknown, action?: AppError["action"]) => {
     if (e === null) return setErrorState(null);
     const message = String(e);
@@ -184,8 +225,6 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
   const operation = useRef<symbol | null>(null);
-  // When this session last fetched or pulled, for the status bar.
-  const [lastFetch, setLastFetch] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [matchPos, setMatchPos] = useState(-1);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
@@ -214,6 +253,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // `focus: false` scrolls without moving keyboard focus to the graph (commit search keeps it).
   const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number; focus?: boolean } | null>(null);
   const [status, setStatus] = useState<WorkingStatus | null>(null);
+  // Counts the times files may have changed, so an open diff is read again.
+  const [filesVersion, setFilesVersion] = useState(0);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
   /** A file's history or blame, shown in place of the graph when no diff is open. */
   const [fileView, setFileView] = useState<FileView | null>(null);
@@ -243,6 +284,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // after they've moved on mustn't reload or report on its old repository.
   const activePath = useRef<string | null>(null);
 
+  // How many loads the user is waiting for, which a reload in place mustn't replace.
+  const loading = useRef(0);
+  // Something changed while catching up had to wait.
+  const missedChange = useRef(false);
+  const catchUpRef = useRef(() => {});
+  /** Once nothing is in the way any more, catches up with what changed meanwhile. */
+  const catchUpIfMissed = useCallback(() => {
+    if (missedChange.current && operation.current === null && loading.current === 0) catchUpRef.current();
+  }, []);
+
   // `quiet` reloads after an operation: no "Opening…" overlay, and the
   // operation's own error, if any, stays up.
   const load = useCallback(
@@ -250,6 +301,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       if (quiet && path !== activePath.current) return;
       if (!quiet) activePath.current = path;
       const seq = ++loadSeq.current;
+      loading.current += 1;
       if (!quiet) {
         setOpening(path);
         setError(null);
@@ -290,11 +342,45 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           if (!quiet) activePath.current = repoRef.current?.path ?? null;
         }
       } finally {
+        loading.current -= 1;
         if (seq === loadSeq.current) setOpening(null);
+        catchUpIfMissed();
       }
     },
-    [setError],
+    [setError, catchUpIfMissed],
   );
+
+  /**
+   * Reads the repository again because something else changed it. The user
+   * didn't ask, so everything they're looking at stays: the selected commit
+   * or changes, an open diff, the scroll position, and any error.
+   */
+  const reloadInPlace = useCallback(async (path: string) => {
+    if (path !== activePath.current) return;
+    if (loading.current > 0) {
+      missedChange.current = true;
+      return;
+    }
+    const seq = ++loadSeq.current;
+    try {
+      const snap = await openRepo(path);
+      const snapStatus = await workingStatus(snap.path);
+      const prev = repoRef.current;
+      if (seq !== loadSeq.current || prev?.path !== snap.path) return;
+      // An amend draft was made for the old HEAD and may hold its message.
+      if (prev.headId !== snap.headId) setDraft((d) => (d.amend ? withoutAmend(d) : d));
+      const was = prev.commits[selectedRef.current]?.id;
+      const row = (id: string | null | undefined) => (id ? snap.commits.findIndex((c) => c.id === id) : -1);
+      const kept = row(was);
+      setRepo(snap);
+      setStatus(snapStatus);
+      setSelected(kept >= 0 ? kept : Math.max(row(snap.headId), snap.commits.length > 0 ? 0 : -1));
+      // The commit it belongs to is gone, after a rebase or an amend.
+      if (was && kept < 0) setDiffTarget((t) => (t?.kind === "commit" ? null : t));
+    } catch (e) {
+      logError(`Couldn't re-read ${path}: ${e}`);
+    }
+  }, []);
 
   // Open or clone what the tab was made for. Runs once, even under StrictMode.
   const started = useRef(false);
@@ -324,28 +410,38 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }, []);
 
   // Re-read working tree status. Cheap, so it runs after every staging
-  // action and whenever the window regains focus. If HEAD moved meanwhile
+  // action and whenever something changes the files. If HEAD moved meanwhile
   // (a commit or checkout made outside the app), reload everything so the
-  // branch, graph and amend target are current.
-  const refreshStatus = useCallback(async () => {
-    const path = repoRef.current?.path;
-    if (!path) return;
-    try {
-      const s = await workingStatus(path);
-      const current = repoRef.current;
-      if (current?.path !== path) return;
-      if (s.headId !== current.headId || s.headBranch !== current.headBranch) {
-        await load(path, true);
-      } else {
-        setStatus(s);
+  // branch, graph and amend target are current. `unasked` keeps a failure to
+  // the log.
+  const statusSeq = useRef(0);
+  const refreshStatus = useCallback(
+    async (unasked = false) => {
+      const path = repoRef.current?.path;
+      if (!path) return;
+      const seq = ++statusSeq.current;
+      const loadedAt = loadSeq.current;
+      try {
+        const s = await workingStatus(path);
+        const current = repoRef.current;
+        // Something read it again since, or moved on to another repository.
+        if (current?.path !== path || seq !== statusSeq.current || loadedAt !== loadSeq.current) return;
+        if (s.headId !== current.headId || s.headBranch !== current.headBranch) {
+          await reloadInPlace(path);
+        } else {
+          setStatus((shown) => (same(shown, s) ? shown : s));
+        }
+      } catch (e) {
+        if (unasked) logError(`Couldn't re-read the status of ${path}: ${e}`);
+        else setError(e);
       }
-    } catch (e) {
-      setError(e);
-    }
-  }, [load, setError]);
+    },
+    [reloadInPlace, setError],
+  );
 
-  // Another tab (or a terminal) may have added, removed or switched a
-  // worktree, or moved a submodule, meanwhile; neither moves this one's HEAD.
+  // Another tab (or a terminal, or a fetch) may have moved a branch, stashed
+  // something, added, removed or switched a worktree, or moved a submodule,
+  // meanwhile; none of these moves this one's HEAD.
   const refreshLists = useCallback(async () => {
     const path = repoRef.current?.path;
     if (!path) return;
@@ -358,7 +454,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       }
     };
     const seq = loadSeq.current;
-    const [worktrees, submodules, lfs] = await Promise.all([
+    const [refs, worktrees, submodules, lfs] = await Promise.all([
+      read("branches", () => listRefs(path)),
       read("worktrees", () => listWorktrees(path)),
       read("submodules", () => listSubmodules(path)),
       read("Git LFS state", () => lfsInfo(path)),
@@ -366,15 +463,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     // A load since then read newer lists than these.
     const current = repoRef.current;
     if (seq !== loadSeq.current || current?.path !== path) return;
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     // A commit made in another worktree may be one history doesn't have yet.
     const heads = (list: WorktreeInfo[]) => list.map((w) => w.head);
+    const moved = refs && (!same(refs.refs, current.refs) || !same(refs.stashes, current.stashes));
     if (
-      worktrees &&
-      !same(heads(worktrees), heads(current.worktrees)) &&
-      worktrees.some((w) => w.head && !current.commits.some((c) => c.id === w.head))
+      moved ||
+      (worktrees &&
+        !same(heads(worktrees), heads(current.worktrees)) &&
+        worktrees.some((w) => w.head && !current.commits.some((c) => c.id === w.head)))
     ) {
-      await load(path, true, true);
+      await reloadInPlace(path);
       return;
     }
     setRepo((r) => {
@@ -385,18 +483,56 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       if (lfs && !same(r.lfs, lfs)) next = { ...next, lfs };
       return next;
     });
-  }, [load]);
+  }, [reloadInPlace]);
 
-  /** Catches up with changes made outside this tab. */
-  const catchUp = useCallback(() => {
-    void refreshStatus();
-    void refreshLists();
+  /**
+   * Catches up with changes made outside this tab. Changes that come while
+   * it's at it are picked up by one more round, and those that come during
+   * an operation once that has ended.
+   */
+  const catchingUp = useRef(false);
+  const catchUp = useCallback(async () => {
+    missedChange.current = true;
+    if (catchingUp.current) return;
+    catchingUp.current = true;
+    try {
+      while (missedChange.current && operation.current === null && loading.current === 0) {
+        missedChange.current = false;
+        await refreshStatus(true);
+        await refreshLists();
+        setFilesVersion((n) => n + 1);
+      }
+    } finally {
+      catchingUp.current = false;
+    }
   }, [refreshStatus, refreshLists]);
+  catchUpRef.current = () => void catchUp();
+
+  const autoFetch = useAutoFetch({
+    path: repoPath ?? null,
+    active,
+    isBusy: () => operation.current !== null || loading.current > 0,
+    onFetched: () => void catchUp(),
+  });
+  const autoFetchEvery = useAutoFetchMinutes();
+
+  // Notice what a terminal or an editor changes as it happens, whether or
+  // not the window has focus.
+  useEffect(() => {
+    if (!active || !repoPath) return;
+    return watchRepo(
+      repoPath,
+      () => void catchUp(),
+      // For what changed between reading the repository and watching it.
+      () => void catchUp(),
+    );
+  }, [active, repoPath, catchUp]);
 
   useEffect(() => {
     if (!active) return;
-    window.addEventListener("focus", catchUp);
-    return () => window.removeEventListener("focus", catchUp);
+    const onFocus = () => void catchUp();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [catchUp, active]);
 
   // Back on this tab, catch up with what changed meanwhile; leaving it closes
@@ -405,7 +541,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   useEffect(() => {
     if (active && !wasActive.current) {
       setRecent(recentRepos());
-      catchUp();
+      void catchUp();
     }
     if (!active) setMenu(null);
     wasActive.current = active;
@@ -622,6 +758,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         if (operation.current === token) {
           operation.current = null;
           setBusy(null);
+          catchUpIfMissed();
         }
       }
     }
@@ -643,8 +780,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       if (operation.current === token) {
         operation.current = null;
         setBusy(null);
+        catchUpIfMissed();
       }
     }
+  }
+
+  /** Makes `op`, which talks to a remote, first stop a background fetch that would get in its way. */
+  function online<T>(op: (path: string) => Promise<T>): (path: string) => Promise<T> {
+    return async (path) => {
+      await autoFetch.stop();
+      return op(path);
+    };
   }
 
   function openCloneDialog(prefill: Partial<CloneJob> = {}) {
@@ -663,7 +809,94 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function checkoutRef(ref: RefInfo) {
     const headBranch = status?.headBranch ?? repo?.headBranch;
     if (ref.kind === "local" && ref.short === headBranch) return;
+    setNotice(null);
+    if (ref.kind === "remote") {
+      void runGit(
+        `Checking out ${remoteBranchName(ref)}…`,
+        online(async (path) => reportCheckout(ref, await checkoutRemote(path, ref.short))),
+        { selectHead: true },
+      );
+      return;
+    }
     void runGit(`Checking out ${ref.short}…`, (path) => checkout(path, checkoutTarget(ref)), { selectHead: true });
+  }
+
+  /** The two ways to bring together branches that went separate ways. */
+  function mergeOrRebase(run: (mode: PullMode) => void): Action[] {
+    return [
+      { label: "Merge", run: () => run("merge") },
+      { label: "Rebase", run: () => run("rebase") },
+    ];
+  }
+
+  /** Says why a remote branch that was checked out isn't up to date, if it isn't, and passes on how to undo it. */
+  function reportCheckout(ref: RefInfo, { branch, update, step }: UpdatedBranch): UndoStep | null {
+    switch (update.kind) {
+      case "diverged":
+        setNotice(
+          `${branch} is checked out, but not updated: it has ${commitCount(update.ahead)} that ${update.upstream} ` +
+            `doesn't, and ${update.upstream} has ${commitCount(update.behind)} that it doesn't.`,
+          // Not a pull: the branch may not follow the remote one, and another may be checked out by then.
+          ...mergeOrRebase((mode) =>
+            runRefAction(
+              mode === "rebase"
+                ? { op: "rebase", label: "Rebase", branch, onto: ref.name }
+                : { op: "merge", label: "Merge", source: ref.name, into: branch, noFf: false },
+            ),
+          ),
+        );
+        break;
+      case "blocked":
+        setNotice(`${branch} is checked out, but couldn't be brought up to date.\n${update.message}`, {
+          label: "Stash changes…",
+          run: stashChanges,
+        });
+        break;
+      case "fetch-failed":
+        setNotice(`${branch} is checked out, but ${ref.short} couldn't be fetched.\n${update.message}`);
+        break;
+      case "other-upstream":
+        setNotice(
+          `${branch} is checked out. It follows ${update.upstream}, not ${ref.short}, so it wasn't brought up to date.`,
+        );
+        break;
+      default:
+        autoFetch.markFetched();
+    }
+    return step;
+  }
+
+  /** Brings a local branch up to date with its upstream, staying on the branch checked out. */
+  function pullRef(ref: RefInfo) {
+    const headBranch = status?.headBranch ?? repo?.headBranch;
+    if (ref.short === headBranch) return doPull(pullMode);
+    setNotice(null);
+    void runGit(
+      `Pulling ${ref.short}…`,
+      online(async (path) => {
+        const { update, step } = await pullBranch(path, ref.short);
+        if (update.kind === "diverged")
+          setNotice(
+            `${ref.short} wasn't updated: it has ${commitCount(update.ahead)} that ${update.upstream} doesn't, and ` +
+              `${update.upstream} has ${commitCount(update.behind)} that it doesn't. Combining them checks it out.`,
+            ...mergeOrRebase((mode) => checkoutAndPull(ref, mode)),
+          );
+        else if (update.kind === "up-to-date") setNotice(`${ref.short} is already up to date.`);
+        return step;
+      }),
+    );
+  }
+
+  function checkoutAndPull(ref: RefInfo, mode: PullMode) {
+    void runGit(
+      `Pulling ${ref.short}…`,
+      online(async (path) => {
+        // Two changes, so two steps to undo.
+        record(path, await checkout(path, checkoutTarget(ref)));
+        return pull(path, mode, ref.short);
+      }),
+      { selectHead: true, onSuccess: autoFetch.markFetched },
+    );
   }
 
   function checkoutCommit(c: CommitRow) {
@@ -765,11 +998,29 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   function doFetch() {
-    void runGit("Fetching…", fetchAll, { onSuccess: () => setLastFetch(Date.now()) });
+    void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
   }
 
-  function doPull(mode: PullMode) {
-    void runGit("Pulling…", (path) => pull(path, mode), { onSuccess: () => setLastFetch(Date.now()) });
+  /** Pulls into the branch checked out; given a `branch`, only if that's still the one. */
+  function doPull(mode: PullMode, branch: string | null = null) {
+    const into = branch ?? status?.headBranch ?? repo?.headBranch ?? null;
+    setNotice(null);
+    void runGit(
+      "Pulling…",
+      online(async (path) => {
+        try {
+          return await pull(path, mode, branch);
+        } catch (e) {
+          if (!wantsMergeOrRebase(String(e))) throw e;
+          setNotice(
+            "You and the remote both have new commits. Merge the remote's into yours, or rebase yours onto the remote's?",
+            ...mergeOrRebase((m) => doPull(m, into)),
+          );
+          return null;
+        }
+      }),
+      { onSuccess: autoFetch.markFetched },
+    );
   }
 
   function changePullMode(mode: PullMode) {
@@ -781,30 +1032,36 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     }
   }
 
-  function doPush() {
-    void runGit("Pushing…", (path) => push(path, false, null), {
-      followUp: (message) => (looksRejected(message) ? { label: "Force push…", run: confirmForcePush } : undefined),
-    });
+  /** Pushes a local branch, checked out or not: the current one unless another is given. */
+  function doPush(branch = status?.headBranch ?? repo?.headBranch ?? null) {
+    void runGit(
+      branch ? `Pushing ${branch}…` : "Pushing…",
+      online((path) => push(path, false, branch)),
+      {
+        followUp: (message) =>
+          branch && looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined,
+      },
+    );
   }
 
-  function confirmForcePush() {
-    const branch = status?.headBranch ?? repo?.headBranch;
-    if (!branch) return;
+  function confirmForcePush(branch: string) {
     openDialog({
       title: `Force push ${branch}?`,
       message: (
         <>
           Replaces the branch that <code>{branch}</code> pushes to with your local one, dropping commits there that
-          aren't in yours. It uses <code>--force-with-lease</code>, so it still refuses if the remote has commits you
-          haven't fetched.
+          aren't in yours. With git 2.30 or newer, it still refuses if someone else has pushed commits that were never
+          part of your branch.
         </>
       ),
       confirmLabel: "Force push",
       danger: true,
       onConfirm: () => {
         if (operation.current) return BUSY_MESSAGE;
-        // Pushes only if this is still the checked-out branch.
-        void runGit("Force pushing…", (path) => push(path, true, branch));
+        void runGit(
+          `Force pushing ${branch}…`,
+          online((path) => push(path, true, branch)),
+        );
       },
     });
   }
@@ -892,7 +1149,78 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     startRefDrag(e, ref.name, ref.short, (target, at) => dropRef(ref, target, at));
   }
 
-  /** Continues, skips a commit of, or (after asking) aborts the stopped merge or rebase. */
+  // ---------- Cherry-pick, revert, reset and tags ----------
+
+  /** Copies a commit onto the branch checked out, or commits its opposite there. */
+  function applyCommit(c: CommitRow, how: "cherry-pick" | "revert") {
+    const branch = status?.headBranch ?? repo?.headBranch ?? null;
+    const where = branch ?? "HEAD";
+    setNotice(null);
+    void runGit(
+      how === "revert" ? `Reverting ${shortId(c.id)}…` : `Cherry-picking ${shortId(c.id)}…`,
+      async (path) =>
+        reportOutcome(
+          await (how === "revert" ? revertCommit : cherryPick)(path, c.id, branch),
+          how === "revert"
+            ? `${where} doesn't have the changes in ${shortId(c.id)}, so there was nothing to revert.`
+            : `${where} already has the changes in ${shortId(c.id)}.`,
+        ),
+      {
+        selectHead: true,
+        followUp: (message) =>
+          /uncommitted changes/.test(message) ? { label: "Stash changes…", run: stashChanges } : undefined,
+      },
+    );
+  }
+
+  function resetTo(c: CommitRow, mode: ResetMode) {
+    const branch = status?.headBranch ?? repo?.headBranch ?? null;
+    const where = branch ?? "HEAD";
+    const run = () =>
+      runGit(`Resetting ${where}…`, (path) => resetBranch(path, c.id, mode, branch), { selectHead: true });
+    if (mode !== "hard") return void run();
+    openDialog({
+      title: `Reset ${where} to ${shortId(c.id)} and discard changes?`,
+      message: (
+        <>
+          Makes <code>{where}</code> and your files match <q>{c.summary}</q>. Undo can bring back the commits this
+          leaves behind, but not uncommitted changes to tracked files: those are lost.
+        </>
+      ),
+      confirmLabel: "Reset and discard",
+      danger: true,
+      onConfirm: () => {
+        if (operation.current) return BUSY_MESSAGE;
+        void run();
+      },
+    });
+  }
+
+  function newTag(c: CommitRow) {
+    if (!repo) return;
+    const path = repo.path;
+    openDialog({
+      title: "Create tag",
+      message: (
+        <>
+          At <code>{shortId(c.id)}</code>, in this repository only
+        </>
+      ),
+      input: { value: "", placeholder: "Tag name, such as v1.0" },
+      confirmLabel: "Create",
+      onConfirm: (name) =>
+        withLock("Creating tag…", async () => {
+          try {
+            record(path, await createTag(path, name, c.id));
+          } catch (e) {
+            return String(e);
+          }
+          await load(path, true, true);
+        }),
+    });
+  }
+
+  /** Continues, skips a commit of, or (after asking) aborts the stopped operation. */
   function stepOperation(step: OperationStep) {
     const op = status?.operation;
     if (!op) return;
@@ -908,7 +1236,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       message:
         op.kind === "merge"
           ? "Puts the branch and your files back as they were before the merge. Conflicts you've resolved are lost."
-          : "Puts the branch back where it was before the rebase. Commits already replayed and conflicts you've resolved are lost.",
+          : op.kind === "rebase"
+            ? "Puts the branch back where it was before the rebase. Commits already replayed and conflicts you've resolved are lost."
+            : `Puts the branch and your files back as they were before the ${op.kind}. Conflicts you've resolved are lost.`,
       confirmLabel: `Abort ${op.kind}`,
       danger: true,
       onConfirm: () => {
@@ -1228,10 +1558,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function updateSubs(subs: SubmoduleInfo[]) {
     if (subs.length === 0) return;
     const label = subs.length === 1 ? `Updating ${subs[0].path}…` : "Updating submodules…";
-    void runGit(label, (path) =>
-      updateSubmodules(
-        path,
-        subs.map((s) => s.path),
+    void runGit(
+      label,
+      online((path) =>
+        updateSubmodules(
+          path,
+          subs.map((s) => s.path),
+        ),
       ),
     );
   }
@@ -1293,6 +1626,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!path) return Promise.resolve();
     return withLock("Adding submodule…", async () => {
       try {
+        await autoFetch.stop();
         await addSubmodule(path, url, folder);
       } catch (e) {
         return String(e);
@@ -1438,6 +1772,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           },
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
+    if (ref.kind === "local") items.push("separator", ...syncItems(ref, false));
     const integrate = branchActions(ref, headBranch ?? null);
     if (integrate.length > 0) items.push("separator", ...refActionItems(integrate));
     if (ref.kind === "local") {
@@ -1450,6 +1785,72 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       });
     }
     setMenu({ x: e.clientX, y: e.clientY, items });
+  }
+
+  /** Pulling and pushing a local branch, which needn't be checked out. `named` puts its name in the labels. */
+  function syncItems(ref: RefInfo, named: boolean): MenuItem[] {
+    const name = named ? ` ${ref.short}` : "";
+    const idle = busy === null;
+    const headBranch = status?.headBranch ?? repo?.headBranch;
+    const elsewhere = ref.short === headBranch ? undefined : worktreeWithBranch(repo?.worktrees ?? [], ref.short);
+    const cantPull = !ref.upstream
+      ? "It has no upstream branch to pull from yet"
+      : elsewhere
+        ? `Checked out in ${elsewhere.path}; pull it there`
+        : undefined;
+    return [
+      {
+        label: `Pull${name}`,
+        disabled: !idle || cantPull !== undefined,
+        title: cantPull ?? `From ${ref.upstream}`,
+        onSelect: () => pullRef(ref),
+      },
+      { label: `Push${name}`, disabled: !idle, onSelect: () => doPush(ref.short) },
+      { label: `Force push${name}…`, disabled: !idle, onSelect: () => confirmForcePush(ref.short) },
+    ];
+  }
+
+  /** What a commit's menu offers for a branch on it. */
+  function branchOnCommitItems(ref: RefInfo, named: boolean): MenuItem[] {
+    const headBranch = status?.headBranch ?? repo?.headBranch ?? null;
+    const isHead = ref.kind === "local" && ref.short === headBranch;
+    const elsewhere =
+      ref.kind === "local" && !isHead ? worktreeWithBranch(repo?.worktrees ?? [], ref.short) : undefined;
+    const items: MenuItem[] = [];
+    if (!isHead)
+      items.push({
+        label: named ? `Check out ${ref.short}` : "Check out",
+        disabled: busy !== null || elsewhere !== undefined,
+        title: elsewhere
+          ? `Checked out in ${elsewhere.path}`
+          : ref.kind === "remote"
+            ? `Switches to ${remoteBranchName(ref)} and brings it up to date`
+            : undefined,
+        onSelect: () => checkoutRef(ref),
+      });
+    if (ref.kind === "local") items.push(...syncItems(ref, named));
+    const integrate = branchActions(ref, headBranch);
+    if (integrate.length > 0) items.push("separator", ...refActionItems(integrate));
+    return items;
+  }
+
+  /** Fetching, and how often it happens by itself. */
+  function fetchMenu(e: React.MouseEvent) {
+    const { left, top } = e.currentTarget.getBoundingClientRect();
+    setMenu({
+      x: left,
+      y: top - 4,
+      above: true,
+      items: [
+        { label: "Fetch now", disabled: busy !== null, onSelect: doFetch },
+        "separator",
+        ...AUTO_FETCH_CHOICES.map(({ minutes, label }) => ({
+          label: minutes === 0 ? "Don't fetch in the background" : `Fetch ${label.toLowerCase()}`,
+          checked: minutes === autoFetchEvery,
+          onSelect: () => setAutoFetchMinutes(minutes),
+        })),
+      ],
+    });
   }
 
   /** Why the commits after `id` can't be edited now, or null if they can. */
@@ -1513,28 +1914,66 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     // A remote branch with a local branch of the same name here would just
     // switch to that local branch, so list it once.
     const refs = here.filter((r) => r.kind === "local" || !localNames.has(remoteBranchName(r)));
-    const items: MenuItem[] = [
+    // The branch checked out first, then local ones, then remote ones.
+    const rank = (r: RefInfo) => (r.kind === "remote" ? 2 : r.short === headBranch ? 0 : 1);
+    refs.sort((a, b) => rank(a) - rank(b) || a.short.localeCompare(b.short));
+    const idle = busy === null;
+    const blocked = integrationBlocked();
+    const isHead = c.id === repo.headId;
+    const where = headBranch ?? "HEAD";
+    const items: MenuItem[] = [];
+    // One branch's actions are right here; several get a menu each.
+    if (refs.length === 1) items.push(...branchOnCommitItems(refs[0], true));
+    else items.push(...refs.map((r) => ({ label: r.short, items: branchOnCommitItems(r, false) })));
+    if (items.length > 0) items.push("separator");
+    items.push(
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
+      { label: "Create tag here…", disabled: !idle, onSelect: () => newTag(c) },
       {
         label: "New worktree here…",
         onSelect: () => openWorktreeDialog({ start: { rev: c.id, label: shortId(c.id) } }),
       },
-      ...refs
-        .filter((r) => !(r.kind === "local" && r.short === headBranch))
-        .map((r) => ({ label: `Check out ${r.short}`, onSelect: () => checkoutRef(r) })),
       {
         label: "Check out this commit (detached HEAD)",
-        disabled: c.id === repo.headId && !headBranch,
+        disabled: !idle || (isHead && !headBranch),
         onSelect: () => checkoutCommit(c),
       },
       "separator",
+      {
+        label: `Cherry-pick onto ${where}`,
+        title: blocked ?? (isHead ? `${where} is on this commit` : `Copies this commit's changes onto ${where}`),
+        disabled: blocked !== null || isHead,
+        onSelect: () => applyCommit(c, "cherry-pick"),
+      },
+      {
+        label: "Revert this commit",
+        title: blocked ?? `Adds a commit to ${where} that undoes this one`,
+        disabled: blocked !== null,
+        onSelect: () => applyCommit(c, "revert"),
+      },
+      {
+        label: `Reset ${where} to here`,
+        title: blocked ?? (isHead ? `${where} is here already` : undefined),
+        disabled: blocked !== null || isHead,
+        items: [
+          { label: "Soft: keep the changes, staged", onSelect: () => resetTo(c, "soft") },
+          { label: "Mixed: keep the changes, unstaged", onSelect: () => resetTo(c, "mixed") },
+          { label: "Hard: discard the changes…", danger: true, onSelect: () => resetTo(c, "hard") },
+        ],
+      },
       {
         label: "Edit commits after this one…",
         title: editCommitsBlocked(c.id) ?? "Reorder, reword, squash or drop the commits after this one",
         disabled: editCommitsBlocked(c.id) !== null,
         onSelect: () => void editCommitsAfter(c.id),
       },
-    ];
+      "separator",
+      {
+        label: "Copy commit SHA",
+        onSelect: () =>
+          void navigator.clipboard.writeText(c.id).catch((err) => setError(`Couldn't copy the SHA: ${err}`)),
+      },
+    );
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
 
@@ -1589,13 +2028,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           changePullMode(mode);
           doPull(mode);
         },
-        push: doPush,
+        push: () => doPush(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
-        pullLfs: () => void runGit("Downloading Git LFS files…", lfsPull),
+        pullLfs: () => void runGit("Downloading Git LFS files…", online(lfsPull)),
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),
@@ -1611,6 +2050,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
         checkout: checkoutRef,
+        autoFetch: autoFetchEvery,
+        setAutoFetch: setAutoFetchMinutes,
         theme: themeState.choice,
         setTheme: themeState.setChoice,
       }
@@ -1648,7 +2089,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onPull={doPull}
           onPullModeChange={changePullMode}
           onFetch={doFetch}
-          onPush={doPush}
+          onPush={() => doPush()}
           onBranch={() => newBranch()}
           onStash={stashChanges}
           onApplyStash={applyStash}
@@ -1678,8 +2119,21 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             )}
           {notice && (
             <div className="notice-banner" role="status">
-              <span>{notice}</span>
+              <span>{notice.message}</span>
               <div className="banner-actions">
+                {notice.actions.map((action) => (
+                  <button
+                    key={action.label}
+                    className="link"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setNotice(null);
+                      action.run();
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                ))}
                 <button className="link" onClick={() => setNotice(null)}>
                   Dismiss
                 </button>
@@ -1755,6 +2209,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   withLock={withLock}
                   onConfirm={openDialog}
                   onFileView={showFileView}
+                  filesVersion={filesVersion}
                   onOpenSubmodule={
                     // Only one that's set up has a folder to open.
                     repo.submodules.some((s) => s.path === diffTarget.file && s.checkedOut)
@@ -1841,7 +2296,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               />
             )}
             <PanelResizer />
-            <StatusBar repo={repo} status={status} lastFetch={lastFetch} onShowChanges={showChanges} />
+            <StatusBar
+              repo={repo}
+              status={status}
+              lastFetch={autoFetch.lastFetch}
+              fetchProblem={autoFetch.problem}
+              onShowChanges={showChanges}
+              onFetchMenu={fetchMenu}
+            />
           </>
         ) : (
           <main className="welcome">

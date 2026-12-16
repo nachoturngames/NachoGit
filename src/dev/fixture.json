@@ -531,7 +531,8 @@
         "kind": "local",
         "name": "refs/heads/feature/signup",
         "short": "feature/signup",
-        "target": "647150e6ddef169a64785d3389d450f5929085a2"
+        "target": "647150e6ddef169a64785d3389d450f5929085a2",
+        "upstream": "origin/feature/signup"
       },
       {
         "kind": "local",
@@ -543,7 +544,8 @@
         "kind": "local",
         "name": "refs/heads/main",
         "short": "main",
-        "target": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64"
+        "target": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+        "upstream": "origin/main"
       },
       {
         "kind": "local",
@@ -621,7 +623,8 @@
         "kind": "local",
         "name": "refs/heads/release/0.2",
         "short": "release/0.2",
-        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208"
+        "target": "1778027fdba21d07a31c634ec78949ed9bd9d208",
+        "upstream": "origin/release/0.2"
       },
       {
         "kind": "remote",

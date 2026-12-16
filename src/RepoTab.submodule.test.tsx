@@ -45,7 +45,8 @@ const updateSubmodules = vi.fn<(...args: unknown[]) => Promise<void>>(() => Prom
 const syncSubmodules = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const addSubmodule = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const listSubmodules = vi.fn(() => Promise.resolve(snapshot.submodules));
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo: () => Promise.resolve(snapshot),
   repoRoot: (path: string) => Promise.resolve(path),

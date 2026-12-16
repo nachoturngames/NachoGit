@@ -7,6 +7,8 @@ export interface RefInfo {
   short: string;
   kind: RefKind;
   target: string;
+  /** For a local branch, the branch it pulls from, such as `origin/main`; null without one. */
+  upstream?: string | null;
   /** For a remote branch, the branch it follows on its remote, as its fetch refspec maps it. */
   branch?: string | null;
 }
@@ -83,6 +85,20 @@ export interface LfsObject {
   oid: string;
   /** Size in bytes. */
   size: number;
+}
+
+/** The refs and stashes alone, as the snapshot has them. */
+export interface RefList {
+  refs: RefInfo[];
+  stashes: StashInfo[];
+}
+
+/** What changed in a repository being watched. Mirrors `Change` in src-tauri/src/git/watch.rs. */
+export interface RepoChange {
+  /** Refs, stashes, worktrees, submodules or settings. */
+  git: boolean;
+  /** The index, files, or a merge or rebase in progress. */
+  files: boolean;
 }
 
 export interface CommitRow {
@@ -168,20 +184,20 @@ export interface WorkingStatus {
   ahead: number;
   /** Upstream commits the branch doesn't have, as of the last fetch. */
   behind: number;
-  /** A merge or rebase stopped halfway, usually on conflicts; null when there's none. */
+  /** A merge, rebase, cherry-pick or revert stopped halfway, usually on conflicts; null when there's none. */
   operation: RepoOperation | null;
 }
 
 // Mirrors src-tauri/src/git/merge.rs.
 
-export type OperationKind = "merge" | "rebase";
+export type OperationKind = "merge" | "rebase" | "cherry-pick" | "revert";
 
-/** A merge or rebase git stopped in the middle of, whoever started it. */
+/** An operation git stopped in the middle of, whoever started it. */
 export interface RepoOperation {
   kind: OperationKind;
-  /** A rebase's branch; null for a merge or a rebase of a detached HEAD. */
+  /** A rebase's branch; null for the others, or a rebase of a detached HEAD. */
   branch: string | null;
-  /** A merge's commit message so far (first line), such as "Merge branch 'feature'". */
+  /** The commit message so far (first line), such as "Merge branch 'feature'"; null for a rebase. */
   message: string | null;
   /** A rebase's position: the commit it stopped on (from 1) and how many it replays. */
   step: number | null;
@@ -190,7 +206,8 @@ export interface RepoOperation {
 
 /** How a merge or rebase, or a step of one, ended. */
 export type MergeOutcome =
-  { kind: "up-to-date" | "fast-forward" | "merged" | "rebased" | "aborted" } | { kind: "conflicts"; files: string[] };
+  | { kind: "up-to-date" | "fast-forward" | "merged" | "rebased" | "picked" | "reverted" | "aborted" }
+  | { kind: "conflicts"; files: string[] };
 
 /** What a merge or rebase, or a step of one, did, and how to undo it if it moved a branch. */
 export interface Integration {
@@ -232,7 +249,7 @@ export interface TodoItem {
   message: string | null;
 }
 
-/** What to do with a stopped merge or rebase. Only a rebase can skip. */
+/** What to do with a stopped operation. A merge can't skip. */
 export type OperationStep = "continue" | "skip" | "abort";
 
 // Mirrors src-tauri/src/git/conflict.rs.
@@ -276,6 +293,29 @@ export type ConflictSide = "ours" | "theirs";
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
 export type CheckoutTarget =
   { kind: "local"; name: string } | { kind: "remote"; name: string } | { kind: "detached"; target: string };
+
+// Mirrors src-tauri/src/git/update.rs.
+
+/** How bringing a branch up to date with a remote one went. It only ever moves forward. */
+export type BranchUpdate =
+  | { kind: "updated" | "up-to-date" }
+  /** Both sides have commits the other lacks, so it was left alone. */
+  | { kind: "diverged"; upstream: string; ahead: number; behind: number }
+  /** Git wouldn't move it, usually because of uncommitted changes. */
+  | { kind: "blocked"; message: string }
+  | { kind: "fetch-failed"; message: string }
+  /** The local branch follows another remote branch than the one asked for. */
+  | { kind: "other-upstream"; upstream: string };
+
+export interface UpdatedBranch {
+  /** The local branch's short name. */
+  branch: string;
+  update: BranchUpdate;
+  step: UndoStep | null;
+}
+
+/** What a reset does with the changes: keep them staged, keep them unstaged, or drop them. */
+export type ResetMode = "soft" | "mixed" | "hard";
 
 /** How a pull combines fetched commits with local ones. "default" follows the user's git config. */
 export type PullMode = "default" | "ff-only" | "merge" | "rebase";
@@ -448,11 +488,23 @@ export type UndoStep =
   | { kind: "renameBranch"; old: string; new: string; id: string }
   | {
       kind: "moveHead";
-      /** What moved the branch: "pull", "merge", "rebase". */
+      /** What moved the branch: "pull", "merge", "rebase", "cherry-pick", "revert". */
       operation: string;
       branch: string | null;
       before: string;
       after: string;
       /** Where HEAD was, if a merge or rebase checked `branch` out first. Undo switches back. */
       switchedFrom?: HeadState | null;
-    };
+    }
+  /** A branch that wasn't checked out moved. */
+  | { kind: "moveBranch"; operation: string; name: string; before: string; after: string }
+  | {
+      kind: "reset";
+      mode: ResetMode;
+      branch: string | null;
+      before: string;
+      after: string;
+      /** The tree that was staged, if a mixed reset unstaged changes. */
+      index?: string | null;
+    }
+  | { kind: "createTag"; name: string; id: string };

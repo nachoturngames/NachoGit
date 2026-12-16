@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use super::branch;
 use super::cli::{self, Access};
 use super::refspec;
 
@@ -30,6 +31,21 @@ pub enum PullMode {
 /// Fetches every remote, pruning remote branches that were deleted there.
 pub fn fetch(dir: &Path) -> Result<()> {
     cli::network(dir, Access::Write, &["fetch", "--all", "--prune"])?;
+    Ok(())
+}
+
+/// Fetches like [`fetch`], for a timer rather than a click: it never asks for
+/// credentials, and stops once `keep_going` says so.
+pub fn fetch_unattended(dir: &Path, mut keep_going: impl FnMut() -> bool) -> Result<()> {
+    if !keep_going() {
+        return Err(cli::Cancelled.into());
+    }
+    let mut args = vec!["fetch", "--all", "--prune"];
+    // Someone may be about to use the FETCH_HEAD of a fetch of their own.
+    if cli::git_at_least(2, 29) {
+        args.push("--no-write-fetch-head");
+    }
+    cli::network_unattended(dir, Access::Write, &args, &mut |_| keep_going())?;
     Ok(())
 }
 
@@ -55,27 +71,28 @@ pub fn pull(dir: &Path, mode: PullMode) -> Result<()> {
     Ok(())
 }
 
-/// Pushes the current branch, and only it, where git would send it: the
+/// Pushes one local branch, `branch` or else the current one, whether or not
+/// it's checked out, where git would send it if it were: the
 /// remote is `branch.<name>.pushRemote`, then `remote.pushDefault`, then the
 /// upstream's remote (or, without an upstream, the only remote or
 /// `origin`; see [`push_remote`]); the destination comes from that remote's
 /// `remote.<name>.push` mappings, else `push.default` (see
 /// [`push_destination`]). A branch without an upstream that's pushed to a
 /// branch starts tracking it. With `force`, pushes with `--force-with-lease`,
-/// which still refuses to overwrite commits on the remote that this
-/// repository hasn't fetched.
-///
-/// `expected_branch`, when given, is the branch the user confirmed; if
-/// another branch is checked out by now, nothing is pushed.
+/// which refuses to overwrite commits on the remote that this repository
+/// hasn't fetched, and `--force-if-includes`, which refuses to overwrite ones
+/// it has fetched but that were never part of the branch. Without the second,
+/// a background fetch would quietly turn off the protection of the first.
 ///
 /// Each refspec names the branch (`refs/heads/<branch>:<dest>`), never HEAD,
 /// so a branch switch while git runs can't change what's pushed, and
 /// `push.default=matching` can't push other branches along with it.
-pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()> {
-    let branch = current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?;
-    if let Some(expected) = expected_branch.filter(|e| *e != branch) {
-        bail!("'{branch}' is checked out now, not '{expected}'. Nothing was pushed.");
-    }
+pub fn push(dir: &Path, force: bool, branch: Option<&str>) -> Result<()> {
+    let branch = match branch {
+        Some(name) if branch::local_exists(dir, name)? => name.to_owned(),
+        Some(name) => bail!("there's no local branch named '{name}'. Nothing was pushed."),
+        None => current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?,
+    };
     let upstream = upstream_remote(dir, &branch)?;
     let remote = match &upstream {
         Some(upstream) => match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
@@ -88,6 +105,9 @@ pub fn push(dir: &Path, force: bool, expected_branch: Option<&str>) -> Result<()
     let mut args = vec!["push".to_owned()];
     if force {
         args.push("--force-with-lease".to_owned());
+        if cli::git_at_least(2, 30) {
+            args.push("--force-if-includes".to_owned());
+        }
     }
     // A first push through push mappings tracks where it went. With one
     // destination, git's --set-upstream decides, as it would for a plain
@@ -245,14 +265,14 @@ fn config_get_all(dir: &Path, key: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
+pub(super) fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
     let out = cli::run(dir, Access::Read, &["config", "--get", key], None, &[1])?;
     let value = String::from_utf8_lossy(&out).trim().to_owned();
     Ok((!value.is_empty()).then_some(value))
 }
 
 /// The remote `branch` tracks, if it has an upstream.
-fn upstream_remote(dir: &Path, branch: &str) -> Result<Option<String>> {
+pub(super) fn upstream_remote(dir: &Path, branch: &str) -> Result<Option<String>> {
     if config_get(dir, &format!("branch.{branch}.merge"))?.is_none() {
         return Ok(None);
     }
@@ -465,13 +485,50 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_push_refuses_another_branch() {
-        let s = Setup::new("confirmed");
+    fn pushes_a_named_branch_whatever_is_checked_out() {
+        let s = Setup::new("named");
+        commit(&s.ana, "a.txt", "2\n", "second", 2_000);
         git(&s.ana, &["switch", "-q", "-c", "other"]);
-        let err = push(&s.ana, true, Some("main")).unwrap_err().to_string();
-        assert!(err.contains("Nothing was pushed"), "{err}");
+        push(&s.ana, false, Some("main")).unwrap();
+        assert_eq!(head(&s.server, "main"), head(&s.ana, "main"));
         assert!(git(&s.server, &["branch", "--list", "other"]).is_empty());
-        push(&s.ana, false, Some("other")).unwrap();
+
+        // A first push sets that branch's upstream, not the current one's.
+        git(&s.ana, &["branch", "third"]);
+        push(&s.ana, false, Some("third")).unwrap();
+        assert_eq!(
+            git(&s.ana, &["rev-parse", "--abbrev-ref", "third@{upstream}"]),
+            "origin/third"
+        );
+        assert_eq!(status::read(&s.ana).unwrap().upstream, None);
+
+        let err = push(&s.ana, true, Some("gone")).unwrap_err().to_string();
+        assert!(err.contains("Nothing was pushed"), "{err}");
+    }
+
+    #[test]
+    fn a_background_fetch_doesnt_let_a_force_push_drop_remote_work() {
+        if !cli::git_at_least(2, 30) {
+            return;
+        }
+        let s = Setup::new("if-includes");
+        commit(&s.bo, "b.txt", "bo\n", "bo's work", 2_000);
+        push(&s.bo, false, None).unwrap();
+        let bo_head = head(&s.bo, "HEAD");
+        git(&s.ana, &["commit", "-q", "--amend", "-m", "base, reworded"]);
+        // The lease alone is satisfied once this has seen Bo's commit.
+        fetch_unattended(&s.ana, || true).unwrap();
+        assert!(!s.ana.join(".git/FETCH_HEAD").exists());
+
+        assert!(push(&s.ana, true, None).is_err());
+        assert_eq!(head(&s.server, "main"), bo_head);
+    }
+
+    #[test]
+    fn an_unattended_fetch_can_be_stopped() {
+        let s = Setup::new("stop-fetch");
+        let err = fetch_unattended(&s.ana, || false).unwrap_err();
+        assert!(err.is::<cli::Cancelled>(), "{err}");
     }
 
     #[test]

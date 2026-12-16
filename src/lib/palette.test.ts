@@ -62,6 +62,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     openPath: vi.fn(),
     clone: vi.fn(),
     checkout: vi.fn(),
+    autoFetch: 2,
+    setAutoFetch: vi.fn(),
     theme: "ember",
     setTheme: vi.fn(),
     ...over,
@@ -105,12 +107,17 @@ describe("buildCommands", () => {
     expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
   });
 
-  it("offers only opening, cloning and themes without a repository", () => {
+  it("offers only opening, cloning and settings without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
     expect(buildCommands(ctx).map((c) => c.label)).toEqual([
       "Open other",
       "Open a repository…",
       "Clone a repository…",
+      "Fetch in the background: Every minute",
+      "Fetch in the background: Every 2 minutes",
+      "Fetch in the background: Every 5 minutes",
+      "Fetch in the background: Every 15 minutes",
+      "Fetch in the background: Never",
       "Theme: Ember (dark)",
       "Theme: Daylight (light)",
       "Theme: Follow the system",

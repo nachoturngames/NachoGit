@@ -38,6 +38,9 @@ interface Props {
   onOpenChanges?: () => void;
 }
 
+/** How many rows from the top of the screen to look for one that's still there after a reload. */
+const ANCHOR_ROWS = 30;
+
 const KIND_ORDER: Record<RefInfo["kind"], number> = { local: 0, remote: 1, tag: 2 };
 
 export function CommitGraph(props: Props) {
@@ -76,10 +79,41 @@ export function CommitGraph(props: Props) {
     return map;
   }, [repo.refs, repo.headBranch]);
 
-  // Reset the graph column when a different repository is opened.
+  // Fit the graph column to the repository, until it's been resized by hand.
+  const resizedIn = useRef<string | null>(null);
   useEffect(() => {
-    setGraphW(defaultGraphWidth(repo.graph.width));
+    if (resizedIn.current !== repo.path) setGraphW(defaultGraphWidth(repo.graph.width));
   }, [repo.path, repo.graph.width]);
+
+  // New commits come in above the ones being read. Scrolled down, keep those
+  // where they are on screen; at the top, let the new ones show.
+  const shown = useRef({ path: repo.path, commits, offset });
+  const scrolledTo = useRef(scrollTop);
+  scrolledTo.current = scrollTop;
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { path: repo.path, commits, offset };
+    const el = scrollRef.current;
+    if (!el || before.path !== repo.path || (before.commits === commits && before.offset === offset)) return;
+    // With fewer rows than before, the browser may have scrolled up already to
+    // stay within them. Go by where it was.
+    const clamped = el.scrollTop >= el.scrollHeight - el.clientHeight;
+    const from = clamped ? Math.max(el.scrollTop, scrolledTo.current) : el.scrollTop;
+    const top = Math.floor(from / ROW_H);
+    if (top === 0) return;
+    // The first row on screen may be a commit that's gone, after a rebase say.
+    const first = Math.max(0, top - before.offset);
+    const visible = before.commits.slice(first, top - before.offset + ANCHOR_ROWS);
+    const ids = new Set(visible.map((c) => c.id));
+    const rows = new Map<string, number>();
+    commits.forEach((c, i) => ids.has(c.id) && rows.set(c.id, i + offset));
+    const anchor = visible.findIndex((c) => rows.has(c.id));
+    if (anchor < 0) return;
+    const moved = rows.get(visible[anchor].id)! - (first + before.offset + anchor);
+    if (moved === 0) return;
+    el.scrollTop = from + moved * ROW_H;
+    setScrollTop(el.scrollTop);
+  }, [repo.path, commits, offset]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -169,6 +203,7 @@ export function CommitGraph(props: Props) {
 
   function startResize(e: React.PointerEvent) {
     e.preventDefault();
+    resizedIn.current = repo.path;
     const startX = e.clientX;
     const startW = graphW;
     const maxW = Math.max(MIN_GRAPH_W, GRAPH_PAD * 2 + Math.max(repo.graph.width, 1) * LANE_W);

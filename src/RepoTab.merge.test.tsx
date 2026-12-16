@@ -60,7 +60,8 @@ const conflictFile = vi.fn((_path: string, file: string): Promise<ConflictFile> 
   }),
 );
 const resolveConflict = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   conflictFile,
   resolveConflict,
   INTERNAL_ERROR: "NachoGit hit an internal error",

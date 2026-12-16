@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
@@ -89,5 +89,53 @@ describe("ContextMenu", () => {
     expect(menu.style.left).toBe(`${window.innerWidth - 200 - 4}px`);
     expect(menu.style.top).toBe(`${window.innerHeight - 300 - 4}px`);
     vi.restoreAllMocks();
+  });
+});
+
+function openNested() {
+  const onClose = vi.fn();
+  const pull = vi.fn();
+  const items: MenuItem[] = [
+    { label: "First", onSelect: vi.fn() },
+    {
+      label: "dev",
+      items: [
+        { label: "Pull", onSelect: pull },
+        { label: "Push", onSelect: vi.fn() },
+      ],
+    },
+    { label: "Last", onSelect: vi.fn() },
+  ];
+  render(<ContextMenu spec={{ x: 10, y: 10, items }} onClose={onClose} />);
+  return { onClose, pull };
+}
+
+describe("ContextMenu submenus", () => {
+  it("opens one with the pointer, and closes it over another item", async () => {
+    const user = userEvent.setup();
+    const { pull, onClose } = openNested();
+    await user.hover(screen.getByRole("menuitem", { name: "dev" }));
+    expect(await screen.findByRole("menu", { name: "dev" })).toBeInTheDocument();
+    await user.hover(screen.getByRole("menuitem", { name: "Last" }));
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "dev" })).toBeNull());
+
+    await user.click(screen.getByRole("menuitem", { name: "dev" }));
+    await user.click(within(screen.getByRole("menu", { name: "dev" })).getByRole("menuitem", { name: "Pull" }));
+    expect(pull).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("works from the keyboard", async () => {
+    const user = userEvent.setup();
+    const { onClose } = openNested();
+    await user.keyboard("{ArrowDown}{ArrowRight}");
+    expect(screen.getByRole("menuitem", { name: "Pull" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Push" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.queryByRole("menu", { name: "dev" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "dev" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

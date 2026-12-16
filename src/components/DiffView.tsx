@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   applyHunks,
   commitFileDiff,
@@ -32,6 +32,8 @@ interface Props {
   onFileView?: (view: FileView) => void;
   /** Shown inside another view: no header, and Esc is left to that view. */
   embedded?: boolean;
+  /** Changes when the files may have, so a diff of them is read again. */
+  filesVersion?: number;
   /** Opens the submodule at this path in a tab; offered for a submodule's diff when given. */
   onOpenSubmodule?: (path: string) => void;
 }
@@ -49,6 +51,7 @@ export function DiffView({
   onConfirm,
   onFileView,
   embedded = false,
+  filesVersion = 0,
   onOpenSubmodule,
 }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
@@ -66,30 +69,78 @@ export function DiffView({
     [repoPath, target],
   );
 
+  // The version of the files that's on screen, and the one there is now.
+  const readVersion = useRef(filesVersion);
+  const latestVersion = useRef(filesVersion);
+  latestVersion.current = filesVersion;
+
+  // Reads can finish out of order. One counts unless a later one was shown
+  // already, or it was for another file.
+  const reads = useRef({ started: 0, shown: 0 });
+  const startRead = useCallback(() => {
+    const read = ++reads.current.started;
+    const version = latestVersion.current;
+    /** Whether to show what was read; call it once, when it's there. */
+    return () => {
+      if (read <= reads.current.shown) return false;
+      reads.current.shown = read;
+      readVersion.current = version;
+      return true;
+    };
+  }, []);
+
   const reload = useCallback(async () => {
+    const accept = startRead();
     try {
-      setDiff(await fetchDiff());
+      const next = await fetchDiff();
+      if (!accept()) return;
+      setDiff(next);
       setError(null);
     } catch (e) {
+      if (!accept()) return;
       setError(String(e));
     }
     setSelection(new Map());
     setAnchor(null);
-  }, [fetchDiff]);
+  }, [fetchDiff, startRead]);
 
   useEffect(() => {
-    let current = true;
+    const accept = startRead();
+    const { current: all } = reads;
     setDiff(null);
     setError(null);
     setSelection(new Map());
     setAnchor(null);
     fetchDiff()
-      .then((d) => current && setDiff(d))
-      .catch((e) => current && setError(String(e)));
+      .then((d) => accept() && setDiff(d))
+      .catch((e) => accept() && setError(String(e)));
     return () => {
-      current = false;
+      all.shown = all.started;
     };
-  }, [fetchDiff]);
+  }, [fetchDiff, startRead]);
+
+  // Something else may have changed the file. Read it again without blanking
+  // the view, and keep the picked lines of every hunk that's still the same.
+  const kind = target.kind;
+  useEffect(() => {
+    // Read once `busy` clears, if staging didn't read it by then.
+    if (readVersion.current === filesVersion || kind !== "working" || busy) return;
+    const accept = startRead();
+    fetchDiff()
+      .then((next) => {
+        if (!accept()) return;
+        setError(null);
+        setDiff((shown) => (JSON.stringify(shown) === JSON.stringify(next) ? shown : next));
+        const hunks = new Set(next.hunks.map((h) => h.id));
+        setSelection((picked) =>
+          [...picked.keys()].every((id) => hunks.has(id))
+            ? picked
+            : new Map([...picked].filter(([id]) => hunks.has(id))),
+        );
+        setAnchor((a) => (a && !hunks.has(a.hunk) ? null : a));
+      })
+      .catch((e) => accept() && setError(String(e)));
+  }, [filesVersion, kind, busy, fetchDiff, startRead]);
 
   const active = useContext(TabActive);
   useEffect(() => {

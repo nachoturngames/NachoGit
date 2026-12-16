@@ -12,10 +12,11 @@ use git::history::{Blame, FileHistory, TrackedFiles};
 use git::merge::{OperationKind, Step as OperationStep};
 use git::rebase::{RebasePlan, TodoItem};
 use git::remote::PullMode;
-use git::repo::{CommitDetails, RepoSnapshot};
+use git::repo::{CommitDetails, RefList, RepoSnapshot};
 use git::status::WorkingStatus;
-use git::undo::Integration;
-use git::undo::Step;
+use git::undo::{Integration, ResetMode, Step};
+use git::update::Updated;
+use git::watch::{Change, Watch};
 
 /// Runs blocking git work off the async runtime and turns errors into
 /// messages the frontend can show. A panic in the work becomes an error too,
@@ -50,6 +51,12 @@ async fn open_repo(path: PathBuf) -> Result<RepoSnapshot, String> {
 #[tauri::command]
 async fn repo_root(path: PathBuf) -> Result<String, String> {
     blocking(move || git::repo::root(&path).map(|p| p.to_string_lossy().into_owned())).await
+}
+
+/// The refs and stashes alone, to see whether anything moved.
+#[tauri::command]
+async fn list_refs(path: PathBuf) -> Result<RefList, String> {
+    blocking(move || git::repo::list_refs(&path)).await
 }
 
 #[tauri::command]
@@ -178,6 +185,56 @@ async fn checkout(path: PathBuf, target: CheckoutTarget) -> Result<Option<Step>,
     blocking(move || git::undo::checkout(&path, &target)).await
 }
 
+/// Checks out the local branch for a remote branch (`origin/dev`) and brings
+/// it up to date with the remote.
+#[tauri::command]
+async fn checkout_remote(path: PathBuf, name: String) -> Result<Updated, String> {
+    blocking(move || git::update::checkout_remote(&path, &name)).await
+}
+
+/// Brings a local branch that isn't checked out up to date with its upstream.
+#[tauri::command]
+async fn pull_branch(path: PathBuf, name: String) -> Result<Updated, String> {
+    blocking(move || git::update::pull_branch(&path, &name)).await
+}
+
+/// Tags the commit `id`.
+#[tauri::command]
+async fn create_tag(path: PathBuf, name: String, id: String) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::create_tag(&path, &name, &id)).await
+}
+
+/// Copies the commit `id` onto `branch`, the one checked out (None: detached).
+#[tauri::command]
+async fn cherry_pick(
+    path: PathBuf,
+    id: String,
+    branch: Option<String>,
+) -> Result<Integration, String> {
+    blocking(move || git::undo::cherry_pick(&path, &id, branch.as_deref())).await
+}
+
+/// Commits the opposite of the commit `id` to `branch`, the one checked out.
+#[tauri::command]
+async fn revert_commit(
+    path: PathBuf,
+    id: String,
+    branch: Option<String>,
+) -> Result<Integration, String> {
+    blocking(move || git::undo::revert(&path, &id, branch.as_deref())).await
+}
+
+/// Moves `branch`, the one checked out, to the commit `id`.
+#[tauri::command]
+async fn reset_branch(
+    path: PathBuf,
+    id: String,
+    mode: ResetMode,
+    branch: Option<String>,
+) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::reset(&path, &id, mode, branch.as_deref())).await
+}
+
 /// Reverses a step an earlier command returned, if the repository is still as
 /// that left it. `force` lets a pull be undone over uncommitted changes.
 #[tauri::command]
@@ -226,7 +283,8 @@ async fn rebase_interactive(
     blocking(move || git::undo::interactive_rebase(&path, &branch, &base, &todo)).await
 }
 
-/// Continues, skips a commit of, or aborts a stopped merge or rebase.
+/// Continues, skips a commit of, or aborts a stopped merge, rebase,
+/// cherry-pick or revert.
 #[tauri::command]
 async fn resolve_operation(
     path: PathBuf,
@@ -388,9 +446,84 @@ async fn fetch(path: PathBuf) -> Result<(), String> {
     blocking(move || git::remote::fetch(&path)).await
 }
 
+/// Background fetches in progress, by the id the frontend gave each, with the
+/// flag that stops it.
+#[derive(Default)]
+struct Fetches(Mutex<HashMap<u64, Arc<AtomicBool>>>);
+
+impl Fetches {
+    /// The flag for `id`, made by whichever of the fetch and its cancel gets
+    /// here first.
+    fn flag(&self, id: u64) -> Arc<AtomicBool> {
+        let mut flags = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(flags.entry(id).or_default())
+    }
+}
+
+/// Fetches like `fetch`, but for a timer: it never asks for credentials, and
+/// `cancel_fetch` stops it.
 #[tauri::command]
-async fn pull(path: PathBuf, mode: PullMode) -> Result<Option<Step>, String> {
-    blocking(move || git::undo::pull(&path, mode)).await
+async fn fetch_in_background(
+    fetches: tauri::State<'_, Fetches>,
+    id: u64,
+    path: PathBuf,
+) -> Result<(), String> {
+    let stop = fetches.flag(id);
+    let result =
+        blocking(move || git::remote::fetch_unattended(&path, || !stop.load(Ordering::Relaxed)))
+            .await;
+    fetches
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    result
+}
+
+#[tauri::command]
+fn cancel_fetch(fetches: tauri::State<'_, Fetches>, id: u64) {
+    fetches.flag(id).store(true, Ordering::Relaxed);
+}
+
+/// Repositories being watched for changes, by the id the frontend gave each.
+#[derive(Default)]
+struct Watches(Mutex<HashMap<u64, Watch>>);
+
+/// Reports changes made to the repository at `path` by anything, NachoGit
+/// included, until `unwatch_repo`.
+#[tauri::command]
+async fn watch_repo(
+    watches: tauri::State<'_, Watches>,
+    id: u64,
+    path: PathBuf,
+    on_change: tauri::ipc::Channel<Change>,
+) -> Result<(), String> {
+    let watch =
+        blocking(move || git::watch::start(&path, move |c| on_change.send(c).is_ok())).await?;
+    watches
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, watch);
+    Ok(())
+}
+
+#[tauri::command]
+fn unwatch_repo(watches: tauri::State<'_, Watches>, id: u64) {
+    watches
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+}
+
+#[tauri::command]
+async fn pull(
+    path: PathBuf,
+    mode: PullMode,
+    branch: Option<String>,
+) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::pull(&path, mode, branch.as_deref())).await
 }
 
 #[tauri::command]
@@ -568,6 +701,8 @@ pub fn run() {
                 .build(),
         )
         .manage(Clones::default())
+        .manage(Fetches::default())
+        .manage(Watches::default())
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
@@ -606,6 +741,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_repo,
             repo_root,
+            list_refs,
             commit_details,
             launch_path,
             open_log_folder,
@@ -630,6 +766,12 @@ pub fn run() {
             rename_branch,
             delete_branch,
             checkout,
+            checkout_remote,
+            pull_branch,
+            create_tag,
+            cherry_pick,
+            revert_commit,
+            reset_branch,
             merge_branch,
             rebase_branch,
             rebase_plan,
@@ -655,6 +797,10 @@ pub fn run() {
             undo,
             redo,
             fetch,
+            fetch_in_background,
+            cancel_fetch,
+            watch_repo,
+            unwatch_repo,
             pull,
             push,
             clone_repo,

@@ -13,8 +13,8 @@ interface Props {
 }
 
 /**
- * Shown while a merge or rebase is stopped halfway: what's in conflict, and
- * buttons to continue, skip the commit (rebase only) or abort.
+ * Shown while a merge, rebase, cherry-pick or revert is stopped halfway: what's
+ * in conflict, and buttons to continue, skip the commit (not for a merge) or abort.
  */
 export function OperationBanner({ operation, conflicted, busy, onStep, onShowFile }: Props) {
   const n = conflicted.length;
@@ -41,7 +41,7 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onShowFil
           </>
         ) : (
           <span>
-            No conflicts left. Continue to {noun === "merge" ? "commit the merge" : "carry on with the rebase"}.
+            No conflicts left. Continue to {noun === "rebase" ? "carry on with the rebase" : `commit the ${noun}`}.
           </span>
         )}
       </div>
@@ -49,12 +49,12 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onShowFil
         <button className="primary" disabled={busy} onClick={() => onStep("continue")}>
           Continue
         </button>
-        {noun === "rebase" && (
+        {noun !== "merge" && (
           <button
             className="secondary"
             disabled={busy}
             onClick={() => onStep("skip")}
-            title="Leave out the commit the rebase stopped on"
+            title={`Leave out the commit the ${noun} stopped on`}
           >
             Skip commit
           </button>

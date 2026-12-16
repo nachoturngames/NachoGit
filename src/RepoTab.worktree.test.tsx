@@ -46,7 +46,8 @@ const openRepo = vi.fn(() => Promise.resolve(snapshot));
 const addWorktree = vi.fn<(...args: unknown[]) => Promise<string>>(() => Promise.resolve("/code/repo-new"));
 const removeWorktree = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const listWorktrees = vi.fn(() => Promise.resolve(snapshot.worktrees));
-vi.mock("./api", () => ({
+vi.mock("./api", async () => ({
+  ...(await import("./test/liveApi")).liveApi,
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo,
   repoRoot: (path: string) => Promise.resolve(path),
