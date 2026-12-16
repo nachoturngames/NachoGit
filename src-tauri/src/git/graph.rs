@@ -124,6 +124,46 @@ pub fn layout(parents: &[Vec<usize>]) -> Layout {
     }
 }
 
+/// Adds a row for each of `before`, which must be sorted: just above the row
+/// with that index, or at the end. They're in a lane of their own beside what
+/// passes there, which stays as it was, and no line is drawn to them.
+pub fn insert_beside(layout: &mut Layout, before: &[usize]) {
+    let rows = std::mem::take(&mut layout.rows);
+    let mut out: Vec<RowLayout> = Vec::with_capacity(rows.len() + before.len());
+    let mut before = before.iter().peekable();
+    let mut rows = rows.into_iter().peekable();
+    let mut i = 0;
+    loop {
+        let added = std::iter::from_fn(|| before.next_if(|&&at| at == i)).count();
+        if added > 0 {
+            // The lanes as they arrive at the next row, carried past these.
+            let mut passing: Vec<u16> = out
+                .last()
+                .map(|row| row.edges.iter().map(|e| e.1).collect())
+                .unwrap_or_default();
+            passing.sort_unstable();
+            passing.dedup();
+            let first = rows.peek().map_or(0, |next| next.col + 1);
+            let col = (first..)
+                .find(|col| passing.binary_search(col).is_err())
+                .unwrap_or(first);
+            let row = RowLayout {
+                col,
+                color: col,
+                edges: passing.iter().map(|&c| Edge(c, c, c)).collect(),
+            };
+            layout.width = layout.width.max(col + 1);
+            out.extend(std::iter::repeat_n(row, added));
+        }
+        match rows.next() {
+            Some(row) => out.push(row),
+            None => break,
+        }
+        i += 1;
+    }
+    layout.rows = out;
+}
+
 /// Graph lines in compact form, ready to send to the UI.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +295,28 @@ mod tests {
             [Edge(0, 0, 0), Edge(1, 0, 0), Edge(1, 1, 1)]
         );
         assert_eq!(l.rows[2].edges, [Edge(0, 0, 0), Edge(1, 0, 1)]);
+    }
+
+    #[test]
+    fn rows_go_in_beside_the_lanes_that_pass() {
+        // 0: merge of 1 and 2, whose lanes join again at 3.
+        let parents = [vec![1, 2], vec![3], vec![3], vec![]];
+        let plain = layout(&parents);
+        let mut l = plain.clone();
+        insert_beside(&mut l, &[0, 2, 2, 3, 4]);
+        assert_eq!(cols(&l), [1, 0, 0, 2, 2, 1, 1, 0, 0]);
+        assert_eq!(l.width, 3);
+        assert!(l.rows[0].edges.is_empty());
+        for i in [3, 4] {
+            assert_eq!(l.rows[i].edges, [Edge(0, 0, 0), Edge(1, 1, 1)]);
+        }
+        // The lanes have joined above this one, and go on as one.
+        assert_eq!(l.rows[5].edges, [Edge(0, 0, 0), Edge(1, 0, 1)]);
+        assert_eq!(l.rows[6].edges, [Edge(0, 0, 0)]);
+        assert!(l.rows[8].edges.is_empty());
+        // The others are as they were.
+        let kept: Vec<_> = [1, 2, 5, 7].iter().map(|&i| l.rows[i].clone()).collect();
+        assert_eq!(kept, plain.rows);
     }
 
     /// Expands compressed data back into per-row edges.

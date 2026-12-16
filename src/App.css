@@ -943,6 +943,7 @@ body.ref-dragging * {
   text-overflow: ellipsis;
 }
 
+.commit-row.stash .summary,
 .commit-row.merge .summary {
   color: var(--muted);
 }
@@ -979,6 +980,11 @@ body.ref-dragging * {
 
 .ref-badge.remote {
   font-style: italic;
+}
+
+.ref-badge.stash {
+  background: var(--chip);
+  color: var(--muted);
 }
 
 .ref-name {

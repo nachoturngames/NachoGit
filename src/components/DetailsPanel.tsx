@@ -1,10 +1,12 @@
-import type { AccountPage, CommitDetails, FileChange, FileStatus } from "../types";
+import type { AccountPage, CommitDetails, FileChange, FileStatus, StashInfo } from "../types";
 import type { CiFeed } from "../lib/ci";
 import { fullDate, shortId } from "../lib/format";
 import { CiJobs } from "./CiJobs";
 
 interface Props {
   details: CommitDetails | null;
+  /** The stash it is, if it's one. */
+  stash?: StashInfo;
   loading: boolean;
   error: string | null;
   onJump: (commitId: string) => void;
@@ -29,6 +31,7 @@ const STATUS_LETTER: Record<FileStatus, string> = {
 
 export function DetailsPanel({
   details,
+  stash,
   loading,
   error,
   onJump,
@@ -56,13 +59,16 @@ export function DetailsPanel({
   const [summary, ...bodyLines] = details.message.split("\n");
   const body = bodyLines.join("\n").trim();
   const { author, committer } = details;
+  // Git makes a stash with other parents and a committer, which say nothing.
+  const parents = stash ? details.parents.slice(0, 1) : details.parents;
   const sameCommitter =
-    author.name === committer.name && author.email === committer.email && author.time === committer.time;
+    stash !== undefined ||
+    (author.name === committer.name && author.email === committer.email && author.time === committer.time);
 
   return (
     <aside className={`details${loading ? " stale" : ""}`}>
       <div className="details-id">
-        <span className="muted">commit</span>
+        <span className="muted">{stash ? stash.name : "commit"}</span>
         <code title={details.id}>{shortId(details.id)}</code>
         <button className="link" onClick={() => navigator.clipboard.writeText(details.id)} title="Copy full SHA">
           Copy
@@ -84,10 +90,10 @@ export function DetailsPanel({
             </dd>
           </>
         )}
-        <dt>{details.parents.length === 1 ? "Parent" : "Parents"}</dt>
+        <dt>{stash ? "Made on" : parents.length === 1 ? "Parent" : "Parents"}</dt>
         <dd>
-          {details.parents.length === 0 && <span className="muted">none (root commit)</span>}
-          {details.parents.map((p) => (
+          {parents.length === 0 && <span className="muted">none (root commit)</span>}
+          {parents.map((p) => (
             <button key={p} className="link mono" onClick={() => onJump(p)} title={p}>
               {shortId(p)}
             </button>
@@ -95,7 +101,7 @@ export function DetailsPanel({
         </dd>
       </dl>
 
-      {ci && <CiJobs key={details.id} ci={ci} id={details.id} onSignIn={onSignIn} />}
+      {ci && !stash && <CiJobs key={details.id} ci={ci} id={details.id} onSignIn={onSignIn} />}
 
       {details.files === null ? (
         <p className="muted">Changed files aren't available: this commit's parent isn't in this shallow clone.</p>
@@ -103,7 +109,7 @@ export function DetailsPanel({
         <>
           <h2>
             {details.files.length} changed file{details.files.length === 1 ? "" : "s"}
-            {details.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+            {parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
           </h2>
           <ul className="file-list">
             {details.files.map((f) => (

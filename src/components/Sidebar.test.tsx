@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PullRequest, PullRequests, RefInfo, RepoSnapshot, SubmoduleInfo, WorktreeInfo } from "../types";
 import { Sidebar } from "./Sidebar";
 
-const stash = { name: "stash@{0}", id: "s1", message: "On main: half-done notes" };
+const stash = { name: "stash@{0}", id: "s1", base: "abc", message: "On main: half-done notes" };
 const repo: RepoSnapshot = {
   path: "/repo",
   name: "repo",

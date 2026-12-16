@@ -626,6 +626,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Fetch details for the selected commit, ignoring responses that arrive
   // after the selection has moved on.
   const selectedId = repo && !wipSelected && selected >= 0 ? repo.commits[selected]?.id : undefined;
+  const stashSelected = repo?.stashes.some((s) => s.id === selectedId) ?? false;
   useEffect(() => {
     if (!repo || !selectedId) {
       setDetails(null);
@@ -1002,7 +1003,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const at =
       start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected]
+      (!wipSelected && selected >= 0 && repo.commits[selected] && !stashSelected
         ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
         : repo.headId
           ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
@@ -1572,13 +1573,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
-  function stashMenu(e: React.MouseEvent, stash: StashInfo) {
+  /** Opens a stash's menu. The sidebar's also offers to go to it in the graph. */
+  function stashMenu(e: React.MouseEvent, stash: StashInfo, inGraph = false) {
     e.preventDefault();
     const idle = busy === null;
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
+        ...(inGraph || !rowById.has(stash.id)
+          ? []
+          : [{ label: "Show in the graph", onSelect: () => jumpTo(stash.id) }, "separator" as const]),
         { label: "Apply", disabled: !idle, onSelect: () => applyStash(stash, false) },
         { label: "Pop (apply, then drop)", disabled: !idle, onSelect: () => applyStash(stash, true) },
         "separator",
@@ -2578,6 +2583,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onCheckoutRef={checkoutRef}
                   onRefMenu={refMenu}
                   onCommitMenu={commitMenu}
+                  onStashMenu={(e, stash) => stashMenu(e, stash, true)}
                   onRefDragStart={startDrag}
                   onOpenChanges={showChanges}
                   ci={ci}
@@ -2619,6 +2625,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             ) : (
               <DetailsPanel
                 details={details}
+                stash={details ? repo.stashes.find((s) => s.id === details.id) : undefined}
                 loading={detailsLoading}
                 error={detailsError}
                 onJump={jumpTo}
@@ -2626,10 +2633,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 ci={ci}
                 onSignIn={openSettings}
                 onOpenFile={(f) =>
-                  details && openDiff({ kind: "commit", id: details.id, file: f.path, oldFile: f.oldPath })
+                  details && openDiff({ kind: "commit", id: f.commit ?? details.id, file: f.path, oldFile: f.oldPath })
                 }
                 // The commit whose files are listed, which may not be the one just selected.
-                onFileMenu={(e, f) => details && fileMenu(e, { file: f.path }, details.id, f.status !== "deleted")}
+                onFileMenu={(e, f) =>
+                  details &&
+                  // A stash's new files aren't part of any history.
+                  fileMenu(e, { file: f.path }, details.id, f.status !== "deleted" && !f.commit, !f.commit)
+                }
               />
             )}
             <PanelResizer />

@@ -1,6 +1,6 @@
 //! Reading repositories: refs, history and commit details.
 
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -74,10 +74,12 @@ pub struct StashInfo {
     /// `stash@{n}`.
     pub name: String,
     pub id: String,
+    /// The commit it was made on.
+    pub base: String,
     pub message: String,
 }
 
-/// One row of the commit list. Kept small: a big repository sends one of
+/// One row of the commit list: a commit, or a stash. Kept small: a big repository sends one of
 /// these per commit.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +126,10 @@ pub struct FileChange {
     pub status: FileStatus,
     /// Previous path, for renames and copies.
     pub old_path: Option<String>,
+    /// The commit that has the change, when it's not the one asked about: a
+    /// stash keeps new files in a commit apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -209,11 +215,14 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
     );
 
     let history = read_history(&repo, tips)?;
-    let layout = graph::layout(&history.parents);
+    let mut layout = graph::layout(&history.parents);
+    let stashes = read_stashes(&root);
+    let beside = place_stashes(&repo, &stashes, &history.commits);
+    let rows: Vec<usize> = beside.iter().map(|(row, _)| *row).collect();
+    graph::insert_beside(&mut layout, &rows);
     let graph_data = graph::compress(&layout);
 
-    let commits = history
-        .commits
+    let commits = insert_at(history.commits, beside)
         .into_iter()
         .zip(layout.rows)
         .map(|(c, row)| CommitRow {
@@ -238,7 +247,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         head_branch,
         head_id: head_id.map(|id| id.to_string()),
         refs,
-        stashes: read_stashes(&root),
+        stashes,
         remotes: remotes::list(&repo),
         worktrees,
         // Like stashes, a failure here shouldn't stop the repository from opening.
@@ -435,18 +444,85 @@ fn read_history(repo: &gix::Repository, tips: Vec<ObjectId>) -> Result<History> 
     Ok(History { commits, parents })
 }
 
+/// The stashes as rows for the commit list, each with the index of the commit
+/// to go above, in that order. That's the one it was made on, or if that isn't
+/// there, the first one older than it. Git keeps a stash as a merge with
+/// commits for the index and new files, which are left out.
+fn place_stashes(
+    repo: &gix::Repository,
+    stashes: &[StashInfo],
+    commits: &[RawCommit],
+) -> Vec<(usize, RawCommit)> {
+    if stashes.is_empty() {
+        return Vec::new();
+    }
+    let rows: HashMap<ObjectId, usize> =
+        commits.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let mut seen = HashSet::new();
+    // Whether it's above its own commit, which those that aren't go before.
+    let mut placed: Vec<(usize, bool, RawCommit)> = stashes
+        .iter()
+        .filter_map(|stash| {
+            let id = ObjectId::from_hex(stash.id.as_bytes()).ok()?;
+            // A ref to it makes it a commit like any other.
+            if rows.contains_key(&id) || !seen.insert(id) {
+                return None;
+            }
+            let commit = find_commit_if_present(repo, id).ok()??;
+            let decoded = commit.decode().ok()?;
+            let author = decoded.author().ok()?;
+            let time = author.seconds();
+            let base = ObjectId::from_hex(stash.base.as_bytes()).ok();
+            let base = base.and_then(|base| rows.get(&base).copied());
+            let row = base
+                .or_else(|| commits.iter().position(|c| c.commit_time <= time))
+                .unwrap_or(commits.len());
+            let commit = RawCommit {
+                id,
+                summary: stash.message.clone(),
+                author: author.name.trim().to_str_lossy().into_owned(),
+                author_time: time,
+                commit_time: time,
+                parent_count: 1,
+            };
+            Some((row, base.is_some(), commit))
+        })
+        .collect();
+    // It's stable, so those on one commit stay newest first.
+    placed.sort_by_key(|(row, attached, _)| (*row, *attached));
+    placed
+        .into_iter()
+        .map(|(row, _, commit)| (row, commit))
+        .collect()
+}
+
+/// Puts each of `extra`, sorted by index, before the item with that index.
+fn insert_at<T>(items: Vec<T>, extra: Vec<(usize, T)>) -> Vec<T> {
+    let mut out = Vec::with_capacity(items.len() + extra.len());
+    let mut extra = extra.into_iter().peekable();
+    for (i, item) in items.into_iter().enumerate() {
+        while let Some((_, e)) = extra.next_if(|(at, _)| *at <= i) {
+            out.push(e);
+        }
+        out.push(item);
+    }
+    out.extend(extra.map(|(_, e)| e));
+    out
+}
+
 fn read_stashes(root: &Path) -> Vec<StashInfo> {
     // A failure here (say, git missing) shouldn't stop the repository from opening.
-    let Ok(out) = cli::read(root, &["stash", "list", "--format=%gd%x1f%H%x1f%gs"]) else {
+    let Ok(out) = cli::read(root, &["stash", "list", "--format=%gd%x1f%H%x1f%P%x1f%gs"]) else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out)
         .lines()
         .filter_map(|line| {
-            let mut parts = line.splitn(3, '\x1f');
+            let mut parts = line.splitn(4, '\x1f');
             Some(StashInfo {
                 name: parts.next()?.to_owned(),
                 id: parts.next()?.to_owned(),
+                base: parts.next()?.split(' ').next()?.to_owned(),
                 message: parts.next().unwrap_or_default().to_owned(),
             })
         })
@@ -486,7 +562,7 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     let message = decoded.message.to_str_lossy().trim_end().to_owned();
 
     let new_tree = commit.tree()?;
-    let files = match parents.first() {
+    let mut files = match parents.first() {
         None => Some(changed_files(&repo, None, &new_tree)?),
         // At a shallow boundary the parent is recorded but its objects aren't here.
         Some(&p) => match find_commit_if_present(&repo, p)? {
@@ -494,6 +570,17 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
             None => None,
         },
     };
+    // New files are in a stash's third parent, which has nothing else.
+    if let (Some(files), [_, _, new]) = (&mut files, parents.as_slice())
+        && read_stashes(path).iter().any(|s| id == *s.id)
+    {
+        let tree = repo.find_commit(*new)?.tree()?;
+        files.extend(changed_files(&repo, None, &tree)?.into_iter().map(|file| {
+            let commit = Some(new.to_string());
+            FileChange { commit, ..file }
+        }));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
 
     Ok(CommitDetails {
         id: id.to_string(),
@@ -535,6 +622,7 @@ fn changed_files(
                     path: path(&location),
                     status: FileStatus::Added,
                     old_path: None,
+                    commit: None,
                 }),
                 Change::Deletion {
                     entry_mode,
@@ -544,6 +632,7 @@ fn changed_files(
                     path: path(&location),
                     status: FileStatus::Deleted,
                     old_path: None,
+                    commit: None,
                 }),
                 Change::Modification {
                     entry_mode,
@@ -553,6 +642,7 @@ fn changed_files(
                     path: path(&location),
                     status: FileStatus::Modified,
                     old_path: None,
+                    commit: None,
                 }),
                 Change::Rewrite {
                     entry_mode,
@@ -568,6 +658,7 @@ fn changed_files(
                         FileStatus::Renamed
                     },
                     old_path: Some(path(&source_location)),
+                    commit: None,
                 }),
                 _ => None,
             }
@@ -605,6 +696,67 @@ mod tests {
         assert_eq!(summaries, ["only in the other worktree", "base"]);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn shows_stashes_above_the_commits_they_were_made_on() {
+        let dir = temp_repo("load-stashes");
+        commit(&dir, "a.txt", "1", "base", 1_000);
+        let stash = |message: &str, when| {
+            git_at(
+                &dir,
+                &["stash", "push", "-q", "-u", "-m", message],
+                Some(when),
+            );
+        };
+        fs::write(dir.join("a.txt"), "2").unwrap();
+        fs::write(dir.join("new.txt"), "n").unwrap();
+        stash("first", 5_000);
+        fs::write(dir.join("a.txt"), "3").unwrap();
+        stash("second", 6_000);
+        commit(&dir, "a.txt", "4", "later", 2_000);
+        // Made on a commit that's amended away after.
+        commit(&dir, "a.txt", "5", "gone", 3_000);
+        fs::write(dir.join("a.txt"), "6").unwrap();
+        stash("orphan", 3_500);
+        git(&dir, &["reset", "-q", "--hard", "HEAD~"]);
+
+        let snap = load(&dir).unwrap();
+        let rows: Vec<_> = snap
+            .commits
+            .iter()
+            .map(|c| (c.summary.as_str(), c.col, c.merge))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("On main: orphan", 1, false),
+                ("later", 0, false),
+                ("On main: second", 1, false),
+                ("On main: first", 1, false),
+                ("base", 0, false),
+            ]
+        );
+        assert_eq!(snap.stashes[2].base, snap.commits[4].id);
+        assert_eq!(snap.graph.runs, [0, 1, 4, 0]);
+
+        let details = commit_details(&dir, &snap.commits[3].id).unwrap();
+        let new = format!("{}^3", snap.commits[3].id);
+        let new = git(&dir, &["rev-parse", &new]);
+        let files: Vec<_> = details
+            .files
+            .iter()
+            .flatten()
+            .map(|f| (f.path.as_str(), f.status, f.commit.as_deref()))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("a.txt", FileStatus::Modified, None),
+                ("new.txt", FileStatus::Added, Some(&*new)),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -717,12 +869,14 @@ mod tests {
                 FileChange {
                     path: "gone.txt".into(),
                     status: FileStatus::Deleted,
-                    old_path: None
+                    old_path: None,
+                    commit: None,
                 },
                 FileChange {
                     path: "keep.txt".into(),
                     status: FileStatus::Modified,
-                    old_path: None
+                    old_path: None,
+                    commit: None,
                 },
             ]
         );
