@@ -197,8 +197,12 @@ export interface RepoOperation {
   kind: OperationKind;
   /** A rebase's branch; null for the others, or a rebase of a detached HEAD. */
   branch: string | null;
-  /** The commit message so far (first line), such as "Merge branch 'feature'"; null for a rebase. */
+  /** The commit message so far (first line), such as "Merge branch 'feature'"; for a rebase, of the commit it stopped on. */
   message: string | null;
+  /** The commit being merged, replayed, copied or reverted; null for a rebase that stopped between commits. */
+  commit?: string | null;
+  /** The commit a rebase replays onto; null for the others. */
+  onto?: string | null;
   /** A rebase's position: the commit it stopped on (from 1) and how many it replays. */
   step: number | null;
   total: number | null;
@@ -254,9 +258,11 @@ export type OperationStep = "continue" | "skip" | "abort";
 
 // Mirrors src-tauri/src/git/conflict.rs.
 
-/** A run of lines both sides agree on, or a conflict between them. */
+/** A run of lines both sides agree on, one settled though they differ, or a conflict. */
 export type ConflictRegion =
   | { kind: "common"; lines: string[] }
+  /** `lines` is the result: a side's own when git merged it from there, or neither's when edited by hand. */
+  | { kind: "merged"; lines: string[]; ours: string[]; theirs: string[] }
   | {
       kind: "conflict";
       ours: string[];
@@ -274,12 +280,16 @@ export interface ConflictFile {
   /** Whether each side has the file; false for a side that deleted it. */
   inOurs: boolean;
   inTheirs: boolean;
+  /** Whether the common ancestor has it; if so, a side without it deleted it. */
+  inBase: boolean;
   /** The path is a submodule, which can't be resolved in the app. */
   submodule: boolean;
   /** The working file split at its conflict markers; null when it can't be edited in the app. */
   regions: ConflictRegion[] | null;
   /** Why `regions` is null. */
   reason: string | null;
+  /** What to say about each side when one has to be taken whole. */
+  versions: { ours: ConflictVersion; theirs: ConflictVersion } | null;
   crlf: boolean;
   /** The file ends with a line break. */
   finalNewline: boolean;
@@ -287,7 +297,15 @@ export interface ConflictFile {
   fingerprint: string;
 }
 
-/** Which side of a conflict to take for a whole file. */
+/** One side's version of a file that can't be mixed line by line. */
+export interface ConflictVersion {
+  /** In bytes; null when this side doesn't have the file. */
+  size: number | null;
+  /** The last commit on this side that changed or deleted it. */
+  changed: { summary: string; time: number } | null;
+}
+
+/** One side of a conflict. */
 export type ConflictSide = "ours" | "theirs";
 
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */

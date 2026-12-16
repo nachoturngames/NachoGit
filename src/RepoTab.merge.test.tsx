@@ -51,15 +51,17 @@ const conflictFile = vi.fn((_path: string, file: string): Promise<ConflictFile> 
     path: file,
     inOurs: true,
     inTheirs: true,
+    inBase: true,
     submodule: false,
     regions: [{ kind: "conflict", ours: ["x"], base: null, theirs: ["y"], oursLabel: "HEAD", theirsLabel: "feature" }],
     reason: null,
+    versions: null,
     crlf: false,
     finalNewline: true,
     fingerprint: file,
   }),
 );
-const resolveConflict = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const resolveConflict = vi.fn<(...args: unknown[]) => Promise<string>>(() => Promise.resolve("saved"));
 vi.mock("./api", async () => ({
   ...(await import("./test/liveApi")).liveApi,
   conflictFile,
@@ -232,47 +234,55 @@ describe("a stopped merge", () => {
     expect(resolveOperation).toHaveBeenCalledWith("/repo", "merge", "continue");
   });
 
-  it("resolves each file in the conflict editor, one after another", async () => {
+  it("resolves each file in turn, then commits the merge", async () => {
     const user = userEvent.setup();
-    const twoFiles: WorkingStatus = {
+    const left = (...paths: string[]): WorkingStatus => ({
       ...merging,
-      conflicted: ["a.txt", "b.txt"].map((path) => ({ path, oldPath: null, status: "conflicted" as const })),
-    };
-    workingStatus.mockResolvedValue(twoFiles);
+      conflicted: paths.map((path) => ({ path, oldPath: null, status: "conflicted" as const })),
+    });
+    workingStatus.mockResolvedValue(left("a.txt", "b.txt"));
     await openTab();
     const banner = await screen.findByRole("status", { name: "merge in progress" });
-    expect(banner).toHaveTextContent("Resolve them here or in your editor");
-    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+    await user.click(within(banner).getByRole("button", { name: "Resolve conflicts" }));
 
-    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
-    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
-    workingStatus.mockResolvedValue({ ...twoFiles, conflicted: twoFiles.conflicted.slice(1) });
-    await user.click(screen.getByRole("button", { name: "Save and mark resolved" }));
+    const resolver = await screen.findByRole("region", { name: "Conflict resolver" });
+    expect(resolver).toHaveTextContent("Merging feature into main");
+    // It has its own buttons for the merge.
+    expect(screen.queryByRole("status", { name: "merge in progress" })).toBeNull();
+    await user.click(await screen.findByRole("checkbox", { name: "Take feature in every conflict" }));
+    workingStatus.mockResolvedValue(left("b.txt"));
+    await user.click(screen.getByRole("button", { name: "Save and open next" }));
     expect(resolveConflict).toHaveBeenCalledWith("/repo", "a.txt", "y\n", "a.txt");
 
     // On to the next file still in conflict.
-    await waitFor(() => expect(conflictFile).toHaveBeenLastCalledWith("/repo", "b.txt"));
-    await waitFor(() => expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("b.txt"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^b\.txt/ })).toHaveAttribute("aria-current", "true"),
+    );
+    await user.click(await screen.findByRole("checkbox", { name: "Take main in every conflict" }));
+    workingStatus.mockResolvedValue(left());
+    await user.click(screen.getByRole("button", { name: "Save and finish" }));
+    await screen.findByRole("heading", { name: "Every conflict is settled" });
+
+    workingStatus.mockResolvedValue(clean);
+    await user.click(screen.getByRole("button", { name: "Commit merge" }));
+    expect(resolveOperation).toHaveBeenCalledWith("/repo", "merge", "continue");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Conflict resolver" })).toBeNull());
   });
 
-  it("asks before switching files with unsaved choices", async () => {
+  it("keeps what was chosen when going back to the graph", async () => {
     const user = userEvent.setup();
-    workingStatus.mockResolvedValue({
-      ...merging,
-      conflicted: ["a.txt", "b.txt"].map((path) => ({ path, oldPath: null, status: "conflicted" as const })),
-    });
+    workingStatus.mockResolvedValue(merging);
     await openTab();
-    const banner = await screen.findByRole("status", { name: "merge in progress" });
-    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
-    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
-    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
-
-    await user.click(within(banner).getByRole("button", { name: "b.txt" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("Leave without saving?");
-    expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("a.txt");
-    await user.click(within(dialog).getByRole("button", { name: "Leave" }));
-    await waitFor(() => expect(document.querySelector(".conflict-view .diff-path")).toHaveTextContent("b.txt"));
+    const open = async () => {
+      const banner = await screen.findByRole("status", { name: "merge in progress" });
+      await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+      return screen.findByRole("checkbox", { name: "Take feature in every conflict" });
+    };
+    await user.click(await open());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: "Conflict resolver" })).toBeNull();
+    expect(await open()).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Result" })).toHaveValue("y");
   });
 
   it("asks before aborting", async () => {

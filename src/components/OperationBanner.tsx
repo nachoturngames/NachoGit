@@ -8,15 +8,15 @@ interface Props {
   /** A git operation is running; the buttons wait for it. */
   busy: boolean;
   onStep: (step: OperationStep) => void;
-  /** Opens a conflicted file in the conflict editor. */
-  onShowFile: (file: string) => void;
+  /** Opens the conflict resolver, on `file` if given. */
+  onResolve: (file: string | null) => void;
 }
 
 /**
  * Shown while a merge, rebase, cherry-pick or revert is stopped halfway: what's
  * in conflict, and buttons to continue, skip the commit (not for a merge) or abort.
  */
-export function OperationBanner({ operation, conflicted, busy, onStep, onShowFile }: Props) {
+export function OperationBanner({ operation, conflicted, busy, onStep, onResolve }: Props) {
   const n = conflicted.length;
   const noun = operation.kind;
   return (
@@ -32,7 +32,7 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onShowFil
             <ul className="operation-files">
               {conflicted.map((f) => (
                 <li key={f}>
-                  <button className="link" onClick={() => onShowFile(f)} title="Resolve the conflict">
+                  <button className="link" onClick={() => onResolve(f)} title="Resolve the conflict">
                     {f}
                   </button>
                 </li>
@@ -46,7 +46,12 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onShowFil
         )}
       </div>
       <div className="banner-actions">
-        <button className="primary" disabled={busy} onClick={() => onStep("continue")}>
+        {n > 0 && (
+          <button className="primary" onClick={() => onResolve(null)}>
+            Resolve conflicts
+          </button>
+        )}
+        <button className={n > 0 ? "secondary" : "primary"} disabled={busy} onClick={() => onStep("continue")}>
           Continue
         </button>
         {noun !== "merge" && (
