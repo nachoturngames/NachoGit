@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cli;
 use super::merge::{self, OperationKind, Outcome};
+use super::status;
 
 /// The most commits the editor lists.
 const MAX_COMMITS: usize = 500;
@@ -257,6 +258,18 @@ pub(super) fn clean_up(dir: &Path) {
 /// says, oldest first. `todo` must name every commit [`plan`] lists, each
 /// once.
 pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Outcome> {
+    run_with(dir, branch, base, todo, false)
+}
+
+/// [`run`]. With `set_aside`, uncommitted changes don't stand in the way:
+/// git puts them back once the rebase is over.
+fn run_with(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    todo: &[TodoItem],
+    set_aside: bool,
+) -> Result<Outcome> {
     let plan = plan(dir, base)?;
     if plan.branch != branch {
         bail!(
@@ -264,7 +277,9 @@ pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Ou
             plan.branch
         );
     }
-    merge::ready(dir)?;
+    if !set_aside {
+        merge::ready(dir)?;
+    }
     let ids: Vec<String> = plan.commits.iter().map(|c| c.id.clone()).collect();
     let text = todo_text(&ids, todo)?;
 
@@ -287,7 +302,7 @@ pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Ou
     let editor = format!("sh {}", sh_quote(&slashed(&work.join("editor.sh"))));
     // The list is exactly what was chosen: none of the user's settings that
     // add to it or shorten it.
-    let args = [
+    let mut args = vec![
         "-c",
         "rebase.autoSquash=false",
         "-c",
@@ -298,8 +313,11 @@ pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Ou
         "rebase.abbreviateCommands=false",
         "rebase",
         "-i",
-        &plan.base,
     ];
+    if set_aside {
+        args.push("--autostash");
+    }
+    args.push(&plan.base);
     let result = cli::write_rebase(dir, &args, &editor, Some(&sequence_editor));
     clean_up(dir);
     if let Err(e) = result {
@@ -309,6 +327,84 @@ pub fn run(dir: &Path, branch: &str, base: &str, todo: &[TodoItem]) -> Result<Ou
         };
     }
     Ok(Outcome::Rebased)
+}
+
+/// Melds what's staged into commit `id`, an earlier one on `branch`, which
+/// must be checked out. Changes that aren't staged stay as they are. If a
+/// later commit is in the way, everything is put back and that's the error,
+/// rather than stopping halfway.
+pub fn fixup(dir: &Path, id: &str, branch: &str) -> Result<()> {
+    let id = merge::commit_of(dir, id)?;
+    let st = status::read(dir)?;
+    if let Some(op) = &st.operation {
+        bail!("Finish or abort the {} in progress first.", op.kind.noun());
+    }
+    if !st.conflicted.is_empty() {
+        bail!("Resolve the conflicts first.");
+    }
+    if st.staged.is_empty() {
+        bail!("Nothing is staged. Stage the changes that belong in that commit first.");
+    }
+    let before = merge::commit_of(dir, "HEAD")?;
+    let parent = cli::run(
+        dir,
+        cli::Access::Read,
+        &["rev-parse", "-q", "--verify", &format!("{id}^")],
+        None,
+        &[1],
+    )?;
+    let parent = String::from_utf8_lossy(&parent).trim().to_owned();
+    if parent.is_empty() {
+        bail!("That's the first commit of the repository, which can't be fixed up this way.");
+    }
+    // Says what's wrong before anything is changed.
+    let todo = plan(dir, &parent)?;
+    if todo.branch != branch {
+        bail!("{branch} is no longer checked out: {} is.", todo.branch);
+    }
+    // The commit before it can be on the branch when it isn't.
+    if !todo.commits.iter().any(|c| c.id == id) {
+        bail!("That commit isn't on {branch}.");
+    }
+
+    cli::write_no_editor(dir, &["commit", "-q", &format!("--fixup={id}")])?;
+    let staged = merge::commit_of(dir, "HEAD")?;
+    let item = |id: &str, action| TodoItem {
+        id: id.to_owned(),
+        action,
+        message: None,
+    };
+    let mut items = Vec::new();
+    for commit in &todo.commits {
+        items.push(item(&commit.id, Action::Pick));
+        if commit.id == id {
+            items.push(item(&staged, Action::Fixup));
+        }
+    }
+    let files = |rev: &str| cli::read(dir, &["rev-parse", &format!("{rev}^{{tree}}")]);
+    let problem = match run_with(dir, branch, &parent, &items, true) {
+        // Only the order of the changes differs, so the files must not.
+        Ok(Outcome::Rebased) if files("HEAD")? == files(&staged)? => return Ok(()),
+        Ok(Outcome::Rebased) => {
+            cli::write(dir, &["reset", "-q", "--keep", &staged], None)?;
+            None
+        }
+        Ok(_) => {
+            cli::write(dir, &["rebase", "--abort"], None)?;
+            clean_up(dir);
+            None
+        }
+        Err(e) => Some(e),
+    };
+    // Back to the changes being staged.
+    cli::write(dir, &["reset", "-q", "--soft", &before], None)?;
+    match problem {
+        Some(e) => Err(e),
+        None => bail!(
+            "A later commit changes the same lines, so the staged changes can't go into that \
+             commit by themselves. Nothing was changed."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -594,5 +690,84 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("main is no longer checked out"), "{e}");
+    }
+
+    /// Three commits to `a.txt` and `b.txt`, and the id of the second.
+    fn to_fix(name: &str) -> (PathBuf, String) {
+        let dir = temp_repo(name);
+        commit(&dir, "a.txt", "one\n", "first", 1);
+        commit(&dir, "a.txt", "one\ntwo\n", "second", 2);
+        let second = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "b.txt", "b\n", "third", 3);
+        (dir, second)
+    }
+
+    #[test]
+    fn fixes_up_an_earlier_commit_with_what_is_staged() {
+        let (dir, second) = to_fix("fixup");
+        fs::write(dir.join("a.txt"), "one\ntwo fixed\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        // Not staged, so it stays as it is.
+        fs::write(dir.join("b.txt"), "b edited\n").unwrap();
+        let step = undo::fixup(&dir, &second, "main").unwrap().unwrap();
+        assert_eq!(git(&dir, &["log", "--format=%s"]), "third\nsecond\nfirst");
+        assert_eq!(git(&dir, &["show", "HEAD~1:a.txt"]), "one\ntwo fixed");
+        assert_eq!(git(&dir, &["status", "--short"]), "M b.txt");
+        assert_eq!(git(&dir, &["stash", "list"]), "");
+
+        undo::undo(&dir, &step, false).unwrap();
+        assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]), second);
+        assert_eq!(git(&dir, &["status", "--short"]), "M  a.txt\n M b.txt");
+        undo::redo(&dir, &step, false).unwrap();
+        assert_eq!(git(&dir, &["show", "HEAD~1:a.txt"]), "one\ntwo fixed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fixes_up_the_last_commit_by_amending_it() {
+        let (dir, _) = to_fix("fixup-head");
+        fs::write(dir.join("b.txt"), "b2\n").unwrap();
+        git(&dir, &["add", "b.txt"]);
+        undo::fixup(&dir, "HEAD", "main").unwrap().unwrap();
+        assert_eq!(git(&dir, &["log", "--format=%s"]), "third\nsecond\nfirst");
+        assert_eq!(git(&dir, &["show", "HEAD:b.txt"]), "b2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn puts_everything_back_when_a_fixup_conflicts() {
+        let (dir, second) = to_fix("fixup-conflict");
+        commit(&dir, "a.txt", "one\ntwo\nthree\n", "fourth", 4);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        fs::write(dir.join("a.txt"), "one\ntwo\nthree!\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        fs::write(dir.join("b.txt"), "b edited\n").unwrap();
+        let err = undo::fixup(&dir, &second, "main").unwrap_err().to_string();
+        assert!(err.contains("Nothing was changed"), "{err}");
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&dir, &["status", "--short"]), "M  a.txt\n M b.txt");
+        assert_eq!(git(&dir, &["stash", "list"]), "");
+        assert!(!dir.join(".git/nachogit-rebase").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_a_fixup_it_cannot_do() {
+        let (dir, second) = to_fix("fixup-refuse");
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        let err = |id: &str| undo::fixup(&dir, id, "main").unwrap_err().to_string();
+        assert!(err(&second).contains("Nothing is staged"));
+        fs::write(dir.join("a.txt"), "x\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        assert!(err("HEAD~2").contains("first commit"));
+        git(&dir, &["branch", "side", "HEAD~1"]);
+        git(&dir, &["stash", "-q"]);
+        git(&dir, &["switch", "-q", "side"]);
+        commit(&dir, "c.txt", "c\n", "elsewhere", 5);
+        git(&dir, &["switch", "-q", "main"]);
+        git(&dir, &["stash", "pop", "-q", "--index"]);
+        assert!(err("side").contains("isn't on main"));
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

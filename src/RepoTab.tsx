@@ -16,6 +16,7 @@ import {
   cloneRepo,
   commitDetails,
   compare,
+  fixupCommit,
   createBranch,
   createPull,
   createRepo,
@@ -2289,6 +2290,24 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     return null;
   }
 
+  /** Why what's staged can't be added to an earlier commit now, or null if it can. */
+  function fixupBlocked(): string | null {
+    const blocked = integrationBlocked();
+    if (blocked) return blocked;
+    if (!(status?.headBranch ?? repo?.headBranch)) return "Check out a branch first";
+    if (!status?.staged.length) return "Stage the changes that belong in this commit first";
+    return null;
+  }
+
+  function fixup(c: CommitRow) {
+    const branch = status?.headBranch ?? repo?.headBranch;
+    if (!branch) return;
+    setNotice(null);
+    void runGit("Rewriting the commit…", (path) => fixupCommit(path, c.id, branch), {
+      onSuccess: () => setNotice(`The staged changes are now part of “${c.summary}”.`),
+    });
+  }
+
   /** Opens the rebase editor for the commits after `id` on the branch checked out. */
   async function editCommitsAfter(id: string) {
     const path = repo?.path;
@@ -2390,6 +2409,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           { label: "Mixed: keep the changes, unstaged", onSelect: () => resetTo(c, "mixed") },
           { label: "Hard: discard the changes…", danger: true, onSelect: () => resetTo(c, "hard") },
         ],
+      },
+      {
+        label: "Add staged changes to this commit",
+        title: fixupBlocked() ?? "Rewrites this commit with them, and the commits after it",
+        disabled: fixupBlocked() !== null,
+        onSelect: () => fixup(c),
       },
       {
         label: "Edit commits after this one…",

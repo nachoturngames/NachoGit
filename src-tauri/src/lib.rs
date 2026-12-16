@@ -260,6 +260,12 @@ async fn commit(
     blocking(move || git::undo::commit(&path, &message, amend, expected_head.as_deref())).await
 }
 
+/// Melds what's staged into an earlier commit on `branch`, the one checked out.
+#[tauri::command]
+async fn fixup_commit(path: PathBuf, id: String, branch: String) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::fixup(&path, &id, &branch)).await
+}
+
 #[tauri::command]
 async fn create_branch(
     path: PathBuf,
@@ -1165,6 +1171,7 @@ pub fn run() {
             stash_apply,
             stash_drop,
             commit,
+            fixup_commit,
             create_branch,
             rename_branch,
             delete_branch,

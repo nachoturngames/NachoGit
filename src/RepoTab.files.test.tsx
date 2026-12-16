@@ -34,6 +34,7 @@ const api = {
   openInEditor: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   revealFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   ignoreFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
+  fixupCommit: vi.fn<(...args: unknown[]) => Promise<null>>(() => Promise.resolve(null)),
   stashFiles: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
 };
 vi.mock("./api", async () => ({
@@ -114,5 +115,18 @@ describe("a changed file's menu", () => {
     await user.type(within(dialog).getByRole("textbox"), "later");
     await user.click(within(dialog).getByRole("button", { name: "Stash" }));
     await waitFor(() => expect(api.stashFiles).toHaveBeenCalledWith("/code/app", ["old.txt", "new.txt"], "later"));
+  });
+});
+
+describe("a commit's menu", () => {
+  it("adds what's staged to the commit", async () => {
+    const user = userEvent.setup();
+    await openTab();
+    const row = screen.getAllByText("first").find((el) => el.closest(".graph"));
+    if (!row) throw new Error("no row for the commit");
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    await user.click(screen.getByRole("menuitem", { name: "Add staged changes to this commit" }));
+    await waitFor(() => expect(api.fixupCommit).toHaveBeenCalledWith("/code/app", "c1", "main"));
+    expect(await screen.findByText(/are now part of “first”/)).toBeVisible();
   });
 });

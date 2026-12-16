@@ -526,6 +526,38 @@ pub fn commit(
     }))
 }
 
+/// Melds what's staged into commit `id` on `branch` (see [`rebase::fixup`]),
+/// or amends it if it's the last one, and returns how to undo it. Either way
+/// the branch ends up with the files it would have if they'd been committed
+/// on top, so undoing it stages them again, as for an amend.
+pub fn fixup(dir: &Path, id: &str, branch: &str) -> Result<Option<Step>> {
+    let before = head(dir)?;
+    if before.branch.as_deref() != Some(branch) {
+        bail!("{branch} is no longer checked out; refresh and try again");
+    }
+    let id = merge::commit_of(dir, id)?;
+    if before.id.as_deref() == Some(id.as_str()) {
+        ensure_no_operation_in_progress(dir)?;
+        cli::write_no_editor(dir, &["commit", "-q", "--amend", "--no-edit"])?;
+    } else {
+        rebase::fixup(dir, &id, branch)?;
+    }
+    let Some(after) = head(dir)?.id else {
+        return Ok(None);
+    };
+    let subject = cli::read(
+        dir,
+        &["log", "-1", "--no-show-signature", "--format=%s", &id],
+    )?;
+    Ok(Some(Step::Commit {
+        branch: before.branch,
+        before: before.id,
+        after,
+        amend: true,
+        summary: String::from_utf8_lossy(&subject).trim().to_owned(),
+    }))
+}
+
 /// Checks out `target` (see [`branch::checkout`]) and returns how to undo it.
 pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<Option<Step>> {
     let before = head(dir)?;
