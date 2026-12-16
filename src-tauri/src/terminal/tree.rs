@@ -6,6 +6,9 @@
 
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use portable_pty::CommandBuilder;
 use portable_pty::{Child, MasterPty};
 
 /// How long to wait for programs to end by themselves.
@@ -13,7 +16,8 @@ use portable_pty::{Child, MasterPty};
 pub struct Patience {
     /// After an interrupt, as Ctrl+C sends, which lets a server clean up.
     interrupt: Duration,
-    /// After being told to end, before being made to.
+    /// After being told to end, before being made to. Windows only does the latter.
+    #[cfg_attr(windows, allow(dead_code))]
     terminate: Duration,
 }
 
@@ -37,7 +41,7 @@ impl Patience {
 const CHECK_EVERY: Duration = Duration::from_millis(20);
 
 /// Waits until `done`, for `patience` at most. Returns whether it is.
-fn wait_until(patience: Duration, done: impl Fn() -> bool) -> bool {
+fn wait_until(patience: Duration, mut done: impl FnMut() -> bool) -> bool {
     let started = Instant::now();
     loop {
         if done() {
@@ -58,10 +62,10 @@ pub use windows::{Tree, foreground};
 #[cfg(unix)]
 mod unix {
     use std::collections::{HashMap, HashSet};
+    use std::path::PathBuf;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use anyhow::{Context, Result};
     use libc::{c_int, pid_t};
 
     use super::*;
@@ -72,9 +76,25 @@ mod unix {
     const LEFTOVERS: Duration = Duration::from_secs(2);
     const SETTLING: Duration = Duration::from_millis(500);
 
+    /// Programs that wait for input when nothing else runs, besides the
+    /// user's own shell.
+    const SHELLS: &[&str] = &[
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "busybox", "nu", "elvish",
+        "xonsh", "pwsh",
+    ];
+
     /// The process group that gets what's typed, such as Ctrl+C.
     pub fn foreground(pty: &dyn MasterPty) -> Option<pid_t> {
         pty.process_group_leader()
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Phase {
+        Running,
+        /// The user is ending it, rather than the shell having been left.
+        Ending,
+        /// Everything is over. The session's ID may be another's by now.
+        Over,
     }
 
     /// The terminal's shell or command leads a session of its own, which
@@ -87,11 +107,11 @@ mod unix {
         session: pid_t,
         runs_command: bool,
         main_ended: AtomicBool,
-        /// The user is ending it, rather than the shell having been left.
-        ending: AtomicBool,
-        /// Everything is over. The session's id may be another's by now, so
-        /// signals are only sent while holding this.
-        over: Mutex<bool>,
+        /// The shell or command is about to be collected, after which its ID
+        /// can be another's.
+        collected: AtomicBool,
+        /// Signals are only sent while holding this, so never once it's over.
+        phase: Mutex<Phase>,
         /// Processes seen in the tree, by when they started: one whose parent
         /// ends first can't be found again otherwise.
         seen: Mutex<HashMap<pid_t, u64>>,
@@ -104,8 +124,8 @@ mod unix {
                 session: pid_t::try_from(session)?,
                 runs_command,
                 main_ended: AtomicBool::new(false),
-                ending: AtomicBool::new(false),
-                over: Mutex::new(false),
+                collected: AtomicBool::new(false),
+                phase: Mutex::new(Phase::Running),
                 seen: Mutex::default(),
             })
         }
@@ -115,7 +135,17 @@ mod unix {
         }
 
         pub fn shell_is_busy(&self, pty: &dyn MasterPty) -> bool {
-            foreground(pty).is_some_and(|group| group != self.session)
+            foreground(pty).is_some_and(|group| group != self.session || self.replaced())
+        }
+
+        /// Whether the user had another program take the shell's place, with
+        /// `exec`. Another shell waits for input just the same.
+        fn replaced(&self) -> bool {
+            let own = PathBuf::from(CommandBuilder::new_default_prog().get_shell());
+            program(self.session).is_some_and(|name| {
+                own.file_name().is_none_or(|own| own != name.as_str())
+                    && !SHELLS.contains(&name.as_str())
+            })
         }
 
         /// Waits for the shell or command to end, without collecting it: until
@@ -147,19 +177,37 @@ mod unix {
         pub fn main_ended(&self) {
             if self.runs_command {
                 self.signal(libc::SIGTERM);
-                self.finish(LEFTOVERS);
             } else {
                 self.signal(libc::SIGHUP);
-                // Otherwise `end` would take it for done once the shell is.
-                if self.ending.load(Ordering::Acquire) {
-                    self.finish(LEFTOVERS);
+                // In one step with looking whether it's being ended: from
+                // here on `end` finds it over, or else all of it ends.
+                let mut phase = lock(&self.phase);
+                if *phase == Phase::Running {
+                    *phase = Phase::Over;
+                    return;
                 }
             }
-            *lock(&self.over) = true;
+            match self.finish(LEFTOVERS) {
+                Ok(()) => *lock(&self.phase) = Phase::Over,
+                Err(e) => log::warn!("after a terminal's program ended: {e}"),
+            }
+            self.collected.store(true, Ordering::Release);
         }
 
-        pub fn end(&self, patience: Patience, foreground: Option<pid_t>, _interrupt: impl Fn()) {
-            self.ending.store(true, Ordering::Release);
+        /// Ends everything, returning once it's gone. Fails if something
+        /// won't end, which can be tried again.
+        pub fn end(
+            &self,
+            patience: Patience,
+            foreground: Option<pid_t>,
+            _interrupt: impl Fn(),
+        ) -> Result<()> {
+            {
+                let mut phase = lock(&self.phase);
+                if *phase == Phase::Running {
+                    *phase = Phase::Ending;
+                }
+            }
             if self.runs_command {
                 if !patience.interrupt.is_zero() {
                     // Remember them all first: once their parents end, those
@@ -181,14 +229,14 @@ mod unix {
                 // A shell ignores the others while it waits for input.
                 self.signal(libc::SIGHUP);
             }
-            self.finish(patience.terminate);
+            self.finish(patience.terminate)
         }
 
         /// Waits for everything to end for `patience`, then kills what's left.
-        fn finish(&self, patience: Duration) {
+        fn finish(&self, patience: Duration) -> Result<()> {
             if wait_until(patience, || self.is_empty()) {
                 self.settle();
-                return;
+                return Ok(());
             }
             // Again and again: something may just have been started.
             let gone = wait_until(LEFTOVERS, || {
@@ -196,13 +244,14 @@ mod unix {
                 self.is_empty()
             });
             if !gone {
-                log::warn!(
-                    "couldn't end all of terminal {}: {:?} are left",
-                    self.session,
-                    self.processes()
-                );
+                // Started with sudo, for one, it's not ours to end.
+                let left = self.processes();
+                if !left.is_empty() {
+                    bail!("These processes won't end: {left:?}");
+                }
             }
             self.settle();
+            Ok(())
         }
 
         /// Waits for what has ended to be gone for good. The system stops
@@ -221,12 +270,12 @@ mod unix {
         }
 
         fn is_empty(&self) -> bool {
-            *lock(&self.over) || self.processes().is_empty()
+            *lock(&self.phase) == Phase::Over || self.processes().is_empty()
         }
 
         fn signal(&self, signal: c_int) {
-            let over = lock(&self.over);
-            if *over {
+            let phase = lock(&self.phase);
+            if *phase == Phase::Over {
                 return;
             }
             for pid in self.processes() {
@@ -242,8 +291,8 @@ mod unix {
         }
 
         fn signal_group(&self, group: pid_t, signal: c_int) {
-            let over = lock(&self.over);
-            if !*over && group > 1 {
+            let phase = lock(&self.phase);
+            if *phase != Phase::Over && group > 1 {
                 // SAFETY: kill(2) takes no pointers; a negative ID names the group.
                 unsafe {
                     libc::kill(-group, signal);
@@ -254,12 +303,14 @@ mod unix {
         /// Every process in the tree still running.
         fn processes(&self) -> Vec<pid_t> {
             let all = running();
+            // The ID can't be used again while anything is left in the session.
+            let reused =
+                self.collected.load(Ordering::Acquire) && all.iter().any(|p| p.pid == self.session);
             let mut seen = lock(&self.seen);
             let mut found: HashSet<pid_t> = all
                 .iter()
                 .filter(|p| {
-                    p.session == self.session
-                        || p.pid == self.session
+                    (!reused && (p.session == self.session || p.pid == self.session))
                         || seen.get(&p.pid) == Some(&p.started)
                 })
                 .map(|p| p.pid)
@@ -347,23 +398,47 @@ mod unix {
         }
     }
 
+    /// The name of the program a process runs.
+    #[cfg(target_os = "macos")]
+    fn program(pid: pid_t) -> Option<String> {
+        let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer is as long as it's said to be.
+        let length =
+            unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        path.truncate(usize::try_from(length).ok().filter(|l| *l > 0)?);
+        let path = String::from_utf8_lossy(&path);
+        Some(path.rsplit('/').next()?.to_owned())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn program(pid: pid_t) -> Option<String> {
+        let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        let name = path.file_name()?.to_string_lossy();
+        // It's marked so once an update has replaced the file.
+        Some(name.trim_end_matches(" (deleted)").to_owned())
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn running() -> Vec<Process> {
         let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
         entries
             .filter_map(|entry| {
                 let pid = entry.file_name().to_str()?.parse().ok()?;
-                let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+                let stat = std::fs::read(entry.path().join("stat")).ok()?;
                 parse_stat(pid, &stat)
             })
             .collect()
     }
 
     /// Reads `/proc/<pid>/stat`. The program's name comes second, in
-    /// brackets, and may contain spaces and brackets itself.
+    /// brackets, and may contain spaces, brackets and bytes that aren't text.
     #[cfg(any(test, not(target_os = "macos")))]
-    fn parse_stat(pid: pid_t, stat: &str) -> Option<Process> {
-        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    fn parse_stat(pid: pid_t, stat: &[u8]) -> Option<Process> {
+        let after_name = stat.iter().rposition(|b| *b == b')')? + 1;
+        let fields: Vec<&str> = std::str::from_utf8(&stat[after_name..])
+            .ok()?
+            .split_whitespace()
+            .collect();
         if matches!(*fields.first()?, "Z" | "X") {
             return None;
         }
@@ -381,9 +456,18 @@ mod unix {
 
         #[test]
         fn reads_linux_process_details() {
-            let stat = "42 (a) b (c)) S 7 42 5 34816 42 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1 2";
+            let after = "7 42 5 34816 42 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1 2";
+            let stat = |state: &str| {
+                [
+                    b"42 (a) \xff (c)) ",
+                    state.as_bytes(),
+                    b" ",
+                    after.as_bytes(),
+                ]
+                .concat()
+            };
             assert_eq!(
-                parse_stat(42, stat),
+                parse_stat(42, &stat("S")),
                 Some(Process {
                     pid: 42,
                     parent: 7,
@@ -391,7 +475,7 @@ mod unix {
                     started: 98765
                 })
             );
-            assert_eq!(parse_stat(42, &stat.replace(" S ", " Z ")), None);
+            assert_eq!(parse_stat(42, &stat("Z")), None);
         }
 
         #[test]
@@ -400,24 +484,27 @@ mod unix {
             let found = running().into_iter().find(|p| p.pid == me).unwrap();
             assert_eq!(found.parent, std::os::unix::process::parent_id() as pid_t);
             assert!(found.started > 0);
+            let name = std::env::current_exe().unwrap();
+            assert_eq!(program(me).as_deref(), name.file_name().unwrap().to_str());
         }
     }
 }
 
 #[cfg(windows)]
 mod windows {
+    use std::collections::HashMap;
     use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use anyhow::{Context, Result};
-    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
-        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-        TerminateJobObject,
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -425,6 +512,7 @@ mod windows {
     };
 
     use super::*;
+    use crate::terminal::lock;
 
     /// After Ctrl+C. Shorter than elsewhere: what's left by then is usually
     /// cmd asking whether to "Terminate batch job (Y/N)?".
@@ -432,6 +520,8 @@ mod windows {
     /// For a console's programs to end once it's closed, and for what was made
     /// to end to be gone.
     const CLOSING: Duration = Duration::from_secs(5);
+    /// For a closed console's programs to be gone for good.
+    const SETTLING: Duration = Duration::from_millis(500);
 
     /// Windows has no foreground process group; what's typed is all there is.
     pub fn foreground(_pty: &dyn MasterPty) -> Option<()> {
@@ -447,46 +537,70 @@ mod windows {
         main: OwnedHandle,
         runs_command: bool,
         main_ended: AtomicBool,
+        /// Processes seen in the job that may not be gone yet, by ID, which
+        /// isn't used again while there's a handle. The job itself forgets a
+        /// process as soon as it's told to end, before it lets go of its port.
+        seen: Mutex<HashMap<u32, OwnedHandle>>,
     }
 
     impl Tree {
+        /// What the shell started before it's in the job would be missed, but
+        /// there's no such moment: a program can't run before its console
+        /// answers it, and the console first waits to be told where the
+        /// cursor is, which takes a terminal that has been set up.
         pub fn of(child: &dyn Child, runs_command: bool) -> Result<Self> {
             let process = child.as_raw_handle().context("the shell has no handle")?;
-            // SAFETY: the handles and the limits are valid for each call, and
-            // the new job's handle isn't owned by anything else.
-            unsafe {
+            // SAFETY: the handles are valid for each call, and the new job's
+            // handle isn't owned by anything else.
+            let (job, main) = unsafe {
                 let main = BorrowedHandle::borrow_raw(process).try_clone_to_owned()?;
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if job.is_null() {
                     return Err(std::io::Error::last_os_error()).context("couldn't create a job");
                 }
-                let job = OwnedHandle::from_raw_handle(job);
-                if runs_command {
-                    // Also if NachoGit crashes: Windows closes its handles.
-                    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                    if SetInformationJobObject(
-                        job.as_raw_handle(),
-                        JobObjectExtendedLimitInformation,
-                        (&raw const limits).cast(),
-                        std::mem::size_of_val(&limits) as u32,
-                    ) == 0
-                    {
-                        return Err(std::io::Error::last_os_error())
-                            .context("couldn't set up a job");
-                    }
-                }
-                if AssignProcessToJobObject(job.as_raw_handle(), process) == 0 {
-                    return Err(std::io::Error::last_os_error())
-                        .context("couldn't put the shell in a job");
-                }
-                Ok(Self {
-                    job,
-                    main,
-                    runs_command,
-                    main_ended: AtomicBool::new(false),
-                })
+                (OwnedHandle::from_raw_handle(job), main)
+            };
+            let tree = Self {
+                job,
+                main,
+                runs_command,
+                main_ended: AtomicBool::new(false),
+                seen: Mutex::default(),
+            };
+            tree.limit(None).context("couldn't set up a job")?;
+            // SAFETY: both handles are open.
+            if unsafe { AssignProcessToJobObject(tree.job.as_raw_handle(), process) } == 0 {
+                return Err(std::io::Error::last_os_error())
+                    .context("couldn't put the shell in a job");
             }
+            Ok(tree)
+        }
+
+        /// Sets how many processes the job may have for another to join it.
+        fn limit(&self, most: Option<u32>) -> std::io::Result<()> {
+            // SAFETY: the limits are plain data of the size given.
+            unsafe {
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                let basic = &mut limits.BasicLimitInformation;
+                if self.runs_command {
+                    // Also if NachoGit crashes: Windows closes its handles.
+                    basic.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                }
+                if let Some(most) = most {
+                    basic.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+                    basic.ActiveProcessLimit = most;
+                }
+                if SetInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                ) == 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
         }
 
         pub fn ended(&self) -> bool {
@@ -507,41 +621,67 @@ mod windows {
 
         /// Ends what a command left behind.
         pub fn main_ended(&self) {
-            if self.runs_command {
-                self.terminate_all(self.processes());
+            if self.runs_command
+                && let Err(e) = self.terminate_all()
+            {
+                log::warn!("after a terminal's program ended: {e}");
             }
         }
 
-        pub fn end(&self, patience: Patience, _foreground: Option<()>, interrupt: impl Fn()) {
+        /// Ends everything a command started, returning once it's gone. Fails
+        /// if something won't end, which can be tried again. A shell is ended
+        /// with [`Self::close_console`].
+        pub fn end(
+            &self,
+            patience: Patience,
+            _foreground: Option<()>,
+            interrupt: impl Fn(),
+        ) -> Result<()> {
             if !self.runs_command {
-                // The console is closed next.
-                return;
+                return Ok(());
             }
-            let processes = self.processes();
             if !patience.interrupt.is_zero() {
                 interrupt();
-                let patience = patience.interrupt.min(MAX_INTERRUPT);
-                wait_until(patience, || self.ended() || self.running() == 0);
+                wait_until(patience.interrupt.min(MAX_INTERRUPT), || {
+                    self.look();
+                    self.ended() || self.running() == 0
+                });
             }
-            self.terminate_all(processes);
+            self.terminate_all()
         }
 
-        /// Ends what's left in the job, then waits for that and `processes` to
-        /// be gone. The job stops counting a process as soon as it's told to
-        /// end, which is before it lets go of its port.
-        fn terminate_all(&self, mut processes: Vec<OwnedHandle>) {
-            processes.extend(self.processes());
-            self.terminate();
-            wait_until(CLOSING, || {
-                processes.iter().all(|process| {
-                    // SAFETY: the handle is open. No time to wait only checks.
-                    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_TIMEOUT }
-                })
+        /// Ends what's left in the job and waits for it to be gone.
+        fn terminate_all(&self) -> Result<()> {
+            // Nothing can join from here on, so what `look` finds is all.
+            if let Err(e) = self.limit(Some(1)) {
+                log::warn!("couldn't close a job: {e}");
+            }
+            self.look();
+            // SAFETY: the handle is open as long as `self` is.
+            let told = unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } != 0;
+            let error = std::io::Error::last_os_error();
+            if wait_until(CLOSING, || self.running() == 0 && self.gone()) {
+                return Ok(());
+            }
+            if !told {
+                return Err(error).context("couldn't end a job");
+            }
+            let left: Vec<u32> = lock(&self.seen).keys().copied().collect();
+            bail!("These processes won't end: {left:?}");
+        }
+
+        /// Whether every process seen is gone.
+        fn gone(&self) -> bool {
+            let mut seen = lock(&self.seen);
+            // SAFETY: the handles are open. No time to wait only checks.
+            seen.retain(|_, process| unsafe {
+                WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_OBJECT_0
             });
+            seen.is_empty()
         }
 
-        /// The processes in the job, up to more than any command starts.
-        fn processes(&self) -> Vec<OwnedHandle> {
+        /// Notes the processes in the job, up to more than any command starts.
+        fn look(&self) {
             const MOST: usize = 1024;
             // A list's first ID comes with it; u64 for its alignment.
             let mut buffer =
@@ -563,41 +703,49 @@ mod windows {
                 let first = (&raw const (*list).ProcessIdList).cast::<usize>();
                 (0..count.min(MOST)).map(|i| *first.add(i)).collect()
             };
-            ids.into_iter()
-                .filter_map(|id| {
-                    let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
-                    // SAFETY: the handle is new and nothing else owns it.
-                    unsafe {
-                        let process = OpenProcess(access, 0, u32::try_from(id).ok()?);
-                        if process.is_null() {
-                            return None;
-                        }
-                        let process = OwnedHandle::from_raw_handle(process);
-                        // The ID may be another process's by now.
-                        let mut inside = 0;
-                        IsProcessInJob(
-                            process.as_raw_handle(),
-                            self.job.as_raw_handle(),
-                            &mut inside,
-                        );
-                        (inside != 0).then_some(process)
+            let mut seen = lock(&self.seen);
+            for id in ids.into_iter().filter_map(|id| u32::try_from(id).ok()) {
+                if seen.contains_key(&id) {
+                    continue;
+                }
+                let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+                // SAFETY: the handle is new and nothing else owns it.
+                unsafe {
+                    let process = OpenProcess(access, 0, id);
+                    if process.is_null() {
+                        continue;
                     }
-                })
-                .collect()
-        }
-
-        /// Waits for the shell to end after its console was closed.
-        pub fn console_closed(&self) {
-            if !wait_until(CLOSING, || self.ended()) {
-                self.terminate();
+                    let process = OwnedHandle::from_raw_handle(process);
+                    // The ID may be another process's by now.
+                    let mut inside = 0;
+                    IsProcessInJob(
+                        process.as_raw_handle(),
+                        self.job.as_raw_handle(),
+                        &mut inside,
+                    );
+                    if inside != 0 {
+                        seen.insert(id, process);
+                    }
+                }
             }
         }
 
-        fn terminate(&self) {
-            // SAFETY: the handle is open as long as `self` is.
-            unsafe {
-                TerminateJobObject(self.job.as_raw_handle(), 1);
+        /// Ends a shell: `close` closes its console, and with it every program
+        /// using it. `closed` says whether the console is gone, which it is
+        /// once those are. Windows opened from the shell stay.
+        pub fn close_console(&self, close: impl FnOnce(), closed: impl Fn() -> bool) -> Result<()> {
+            self.look();
+            close();
+            let done = wait_until(CLOSING, || self.ended() && closed());
+            if !self.ended() {
+                return self.terminate_all();
             }
+            if !done {
+                bail!("A program in the terminal is still closing");
+            }
+            // They have left the console, but may hold a port a moment longer.
+            wait_until(SETTLING, || self.gone());
+            Ok(())
         }
 
         fn running(&self) -> u32 {

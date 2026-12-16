@@ -22,6 +22,17 @@ const REMOVED: &[&str] = &[
 ];
 
 pub fn set_up(command: &mut CommandBuilder) {
+    // First, as it may set a variable again that's removed below.
+    if cfg!(target_os = "linux")
+        && let Some(bundle) = std::env::var_os("APPDIR").map(PathBuf::from)
+    {
+        for (name, value) in without_bundle(std::env::vars_os(), &bundle) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            }
+        }
+    }
     for name in REMOVED {
         command.env_remove(name);
     }
@@ -33,16 +44,6 @@ pub fn set_up(command: &mut CommandBuilder) {
     let has = |name: &str| command.get_env(name).is_some_and(|v| !v.is_empty());
     if cfg!(target_os = "macos") && !has("LANG") && !has("LC_ALL") && !has("LC_CTYPE") {
         command.env("LANG", "en_US.UTF-8");
-    }
-    if cfg!(target_os = "linux")
-        && let Some(bundle) = std::env::var_os("APPDIR").map(PathBuf::from)
-    {
-        for (name, value) in without_bundle(std::env::vars_os(), &bundle) {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            }
-        }
     }
 }
 

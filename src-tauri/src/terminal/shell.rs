@@ -68,6 +68,8 @@ const LINE: &str = "NACHOGIT_RUN";
 #[cfg(windows)]
 fn running(line: &str) -> Result<CommandBuilder> {
     let mut command = CommandBuilder::new("cmd.exe");
+    // The line is to see the variables as the terminal has them.
+    environment::set_up(&mut command);
     // cmd doesn't fill in variables inside the one it just filled in.
     let line = expand(line, |name| {
         command

@@ -113,7 +113,7 @@ if (Number(depth) > 0) {
     stdio: "inherit",
     detached: last && options.includes("detached"),
   });
-  if (last && options.includes("orphan")) setTimeout(() => process.exit(0), 300);
+  if (last && options.includes("orphan")) process.stdin.once("data", () => process.exit(0));
   else child.on("exit", (code) => process.exit(code ?? 1));
 } else {
   require("node:http").createServer().listen(Number(port), "127.0.0.1");
@@ -153,7 +153,7 @@ fn a_shell_takes_what_is_typed_and_is_busy_only_while_it_runs_something() {
     wait_for(port, &mut shell);
     assert!(shell.terminal.busy());
 
-    shell.terminal.stop(Patience::QUIT);
+    shell.terminal.stop(Patience::QUIT).unwrap();
     assert!(!listening(port));
     shell.exit();
 }
@@ -167,7 +167,7 @@ fn closing_a_shell_ends_even_what_ignores_it() {
     let server = nested_server(port, "stubborn");
     shell.terminal.write(format!("{server}\r"));
     wait_for(port, &mut shell);
-    shell.terminal.stop(Patience::QUIT);
+    shell.terminal.stop(Patience::QUIT).unwrap();
     assert!(!listening(port));
     shell.exit();
 }
@@ -181,7 +181,7 @@ fn stopping_ends_the_whole_tree() {
         assert!(running.terminal.busy());
         // Not QUIT's full patience, which the stubborn ones would use up.
         let started = Instant::now();
-        running.terminal.stop(Patience::QUIT);
+        running.terminal.stop(Patience::QUIT).unwrap();
         assert!(!listening(port), "{options} is still listening");
         assert!(started.elapsed() < Duration::from_secs(15), "{options}");
         running.exit();
@@ -193,6 +193,9 @@ fn stopping_ends_the_whole_tree() {
 fn a_command_that_ends_leaves_nothing_behind() {
     let port = free_port();
     let mut running = start(Some(&nested_server(port, "orphan")));
+    wait_for(port, &mut running);
+    // Has the server's parent end, and with it the command.
+    running.terminal.write("\r".to_owned());
     running.exit();
     assert!(!listening(port));
 }
@@ -203,7 +206,7 @@ fn stops_at_once_when_told_to() {
     let mut running = start(Some(&nested_server(port, "stubborn")));
     wait_for(port, &mut running);
     let started = Instant::now();
-    running.terminal.stop(Patience::NONE);
+    running.terminal.stop(Patience::NONE).unwrap();
     assert!(!listening(port));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
@@ -217,7 +220,7 @@ fn the_port_is_free_for_a_restart() {
         for _ in 0..3 {
             let mut running = start(Some(&nested_server(port, options)));
             wait_for(port, &mut running);
-            running.terminal.stop(Patience::NONE);
+            running.terminal.stop(Patience::NONE).unwrap();
             TcpListener::bind(("127.0.0.1", port)).unwrap();
         }
     }
@@ -235,7 +238,21 @@ fn stops_all_terminals_together() {
         ports.push(port);
     }
     assert_eq!(terminals.busy().len(), 3);
-    terminals.stop_all(Patience::QUIT);
+    // Both wait for the end, whichever of them brings it about.
+    let first = terminals.get(0).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                terminals.stop_all(Patience::QUIT);
+                assert!(ports.iter().all(|port| !listening(*port)));
+            });
+        }
+        scope.spawn(|| {
+            first.stop(Patience::QUIT).unwrap();
+            assert!(!listening(ports[0]));
+        });
+    });
+    assert!(terminals.all().is_empty());
     assert!(ports.iter().all(|port| !listening(*port)));
     assert!(terminals.busy().is_empty());
 }
@@ -253,8 +270,84 @@ fn endless_output_waits_for_the_screen() {
         assert!(more < 4 * MAX_UNREAD, "it kept coming");
     }
     // And is stopped all the same.
-    running.terminal.stop(Patience::QUIT);
+    running.terminal.stop(Patience::QUIT).unwrap();
     running.exit();
+}
+
+/// `exec` leaves the shell's process and gives it another program.
+#[cfg(unix)]
+#[test]
+fn a_program_in_the_shells_place_counts_as_busy() {
+    let mut shell = start(None);
+    let port = free_port();
+    let server = nested_server(port, "plain");
+    shell.terminal.write(format!("exec {server}\r"));
+    wait_for(port, &mut shell);
+    assert!(shell.terminal.busy());
+    shell.terminal.stop(Patience::QUIT).unwrap();
+    assert!(!listening(port));
+}
+
+/// The shell has to be in its job before it can start anything. What makes
+/// sure of that is the console, which waits for an answer first.
+#[cfg(windows)]
+#[test]
+fn nothing_runs_before_the_console_is_answered() {
+    let file = std::env::temp_dir().join(format!("nachogit-ran-{}", std::process::id()));
+    let mut running = start(Some(&format!("echo ran> \"{}\"", file.display())));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!file.exists(), "it ran before it was answered");
+    running.exit();
+    assert!(file.exists());
+    let _ = std::fs::remove_file(file);
+}
+
+/// Saved commands see the variables a terminal sets, not the app's.
+#[cfg(windows)]
+#[test]
+fn fills_in_the_terminals_own_variables() {
+    let mut running = start(Some("echo [%TERM%]"));
+    running.exit();
+    assert!(
+        running.seen.contains("[xterm-256color]"),
+        "{:?}",
+        running.seen
+    );
+}
+
+#[test]
+fn typing_is_bounded_and_an_interrupt_goes_first() {
+    /// Takes nothing until it's told to.
+    struct Stuck(mpsc::Receiver<()>, mpsc::Sender<Vec<u8>>);
+    impl Write for Stuck {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            let _ = self.1.send(data.to_vec());
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (go, going) = mpsc::channel();
+    let (written, writes) = mpsc::channel();
+    let input = Arc::new(Input::default());
+    let typing = Arc::clone(&input);
+    let thread = std::thread::spawn(move || typing.pass_on(Stuck(going, written)));
+
+    for _ in 0..100 {
+        input.add(&[b'x'; 100_000]);
+    }
+    assert!(lock(&input.state).waiting.len() <= MAX_TYPED + 100_000);
+
+    input.interrupt();
+    drop(go);
+    let mut last = Vec::new();
+    while last != [3] {
+        last = writes.recv_timeout(SOON).unwrap();
+    }
+    input.end();
+    thread.join().unwrap();
 }
 
 #[test]

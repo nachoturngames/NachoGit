@@ -13,10 +13,10 @@ mod shell;
 mod suggest;
 mod tree;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,9 @@ use tree::Tree;
 
 /// Output the screen may be behind by before the program has to wait.
 const MAX_UNREAD: usize = 512 * 1024;
+/// What's typed may be ahead of a program that doesn't read it by this much.
+/// One paste can be larger, if nothing else is waiting.
+const MAX_TYPED: usize = 1024 * 1024;
 /// How long output is gathered before it's sent on again.
 const BATCH: Duration = Duration::from_millis(8);
 /// How long to wait for the last output once the program has ended.
@@ -97,8 +100,11 @@ struct OutputState {
     unread: usize,
     /// The program is gone or being stopped. It needn't wait for the screen.
     finishing: bool,
-    /// There's no more to come.
+    /// There's no more to come, or it isn't waited for.
     ended: bool,
+    /// The terminal itself is closed, at the program's end.
+    #[cfg_attr(unix, allow(dead_code))]
+    closed: bool,
 }
 
 impl Output {
@@ -127,6 +133,12 @@ impl Output {
             let mut state = self.wait(lock(&self.state), |s| {
                 s.finishing || s.ended || behind(s) < MAX_UNREAD
             });
+            // The shell is gone, and what's left in the background finds its
+            // terminal closed, as with any other. On Windows the console
+            // couldn't close while nobody reads.
+            if state.ended && cfg!(unix) {
+                break;
+            }
             // Nobody is listening any more, or it's being stopped and still
             // prints without end. Keep reading, or it would get stuck.
             if state.ended || behind(&state) > 2 * MAX_UNREAD {
@@ -168,8 +180,15 @@ impl Output {
     }
 
     fn end(&self) {
-        lock(&self.state).ended = true;
+        let mut state = lock(&self.state);
+        state.ended = true;
+        state.closed = true;
         self.changed.notify_all();
+    }
+
+    #[cfg(windows)]
+    fn closed(&self) -> bool {
+        lock(&self.state).closed
     }
 
     /// Waits until there's no more output, but not for long: a process left
@@ -184,13 +203,83 @@ impl Output {
     }
 }
 
+/// What's typed, on its way to the program.
+#[derive(Default)]
+struct Input {
+    state: Mutex<InputState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct InputState {
+    waiting: VecDeque<u8>,
+    /// Some was dropped, as too much is waiting.
+    full: bool,
+    ended: bool,
+}
+
+impl Input {
+    /// Adds to what's waiting. Dropped if the program is far behind, as a
+    /// terminal does when its own buffer is full.
+    fn add(&self, data: &[u8]) {
+        let mut state = lock(&self.state);
+        if state.ended {
+            return;
+        }
+        if state.waiting.len() > MAX_TYPED {
+            if !std::mem::replace(&mut state.full, true) {
+                log::warn!("a terminal's program doesn't read what's typed; dropping more");
+            }
+            return;
+        }
+        state.full = false;
+        state.waiting.extend(data);
+        self.changed.notify_all();
+    }
+
+    /// Types Ctrl+C ahead of everything that's waiting, which is dropped.
+    fn interrupt(&self) {
+        let mut state = lock(&self.state);
+        state.waiting.clear();
+        state.waiting.push_back(3);
+        self.changed.notify_all();
+    }
+
+    /// Passes what's typed on to `writer`, which waits while the program
+    /// doesn't read.
+    fn pass_on(&self, mut writer: impl Write) {
+        loop {
+            let mut state = self
+                .changed
+                .wait_while(lock(&self.state), |s| !s.ended && s.waiting.is_empty())
+                .unwrap_or_else(|e| e.into_inner());
+            if state.ended {
+                return;
+            }
+            let some = state.waiting.len().min(4096);
+            let data: Vec<u8> = state.waiting.drain(..some).collect();
+            drop(state);
+            if writer.write_all(&data).is_err() {
+                self.end();
+            }
+        }
+    }
+
+    fn end(&self) {
+        let mut state = lock(&self.state);
+        state.ended = true;
+        state.waiting = VecDeque::new();
+        self.changed.notify_all();
+    }
+}
+
 /// A running terminal.
 pub struct Terminal {
     name: String,
     /// Whether it runs a command, rather than being a shell to type in.
     runs_command: bool,
     output: Arc<Output>,
-    input: Sender<Vec<u8>>,
+    input: Arc<Input>,
     /// None once the program has ended.
     pty: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     tree: Arc<Tree>,
@@ -211,7 +300,7 @@ impl Terminal {
             .openpty(size(options.cols, options.rows))
             .context("couldn't open a terminal")?;
         let reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
+        let writer = pair.master.take_writer()?;
         let mut child = pair
             .slave
             .spawn_command(shell::command(&options)?)
@@ -233,14 +322,9 @@ impl Terminal {
 
         // A thread of its own: a program that doesn't read what's typed
         // makes writing wait.
-        let (input, typed) = mpsc::channel::<Vec<u8>>();
-        std::thread::spawn(move || {
-            for data in typed {
-                if writer.write_all(&data).is_err() {
-                    break;
-                }
-            }
-        });
+        let input = Arc::new(Input::default());
+        let typing = Arc::clone(&input);
+        std::thread::spawn(move || typing.pass_on(writer));
         let gathering = Arc::clone(&output);
         std::thread::spawn(move || gathering.gather(reader));
         let (exited, exit) = mpsc::channel();
@@ -253,6 +337,7 @@ impl Terminal {
         });
         let (ending, ending_tree, ending_pty) =
             (Arc::clone(&output), Arc::clone(&tree), Arc::clone(&pty));
+        let ending_input = Arc::clone(&input);
         std::thread::spawn(move || {
             ending_tree.wait_for_main();
             ending.finish();
@@ -266,6 +351,7 @@ impl Terminal {
             }
             drop(lock(&ending_pty).take());
             ending.end_soon();
+            ending_input.end();
             let _ = exited.send(match status {
                 Ok(status) => status.into(),
                 Err(e) => {
@@ -289,8 +375,7 @@ impl Terminal {
     }
 
     pub fn write(&self, data: String) {
-        // Fails once it has ended, when there's nothing to type to.
-        let _ = self.input.send(data.into_bytes());
+        self.input.add(data.as_bytes());
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
@@ -319,8 +404,9 @@ impl Terminal {
         }
     }
 
-    /// Ends everything started in it, returning once it's gone.
-    pub fn stop(&self, patience: Patience) {
+    /// Ends everything started in it, returning once it's gone, also if it's
+    /// being stopped already. Fails if something won't end.
+    pub fn stop(&self, patience: Patience) -> Result<()> {
         // The program may be waiting for the screen to catch up.
         self.output.finish();
         let foreground = {
@@ -328,15 +414,18 @@ impl Terminal {
             pty.as_ref().and_then(|pty| tree::foreground(pty.as_ref()))
         };
         // What Ctrl+C types. Windows has no other way to send it.
-        let interrupt = || self.write("\u{3}".to_owned());
-        self.tree.end(patience, foreground, interrupt);
+        self.tree
+            .end(patience, foreground, || self.input.interrupt())?;
         #[cfg(windows)]
         if !self.runs_command {
-            // Closes the console, and with it every program using it.
-            let pty = lock(&self.pty).take();
-            drop(pty);
-            self.tree.console_closed();
+            let close = || {
+                // Not while holding the lock, as it can take a while.
+                let pty = lock(&self.pty).take();
+                drop(pty);
+            };
+            self.tree.close_console(close, || self.output.closed())?;
         }
+        Ok(())
     }
 }
 
@@ -360,8 +449,14 @@ impl Terminals {
         lock(&self.0).get(&id).cloned()
     }
 
-    pub fn remove(&self, id: u64) -> Option<Arc<Terminal>> {
-        lock(&self.0).remove(&id)
+    /// Forgets a terminal that's gone. Until then it stays, so that whoever
+    /// else stops it waits for that too.
+    pub fn forget(&self, id: u64, terminal: &Arc<Terminal>) {
+        let mut all = lock(&self.0);
+        // A page that was loaded again counts from the start.
+        if all.get(&id).is_some_and(|t| Arc::ptr_eq(t, terminal)) {
+            all.remove(&id);
+        }
     }
 
     fn all(&self) -> Vec<(u64, Arc<Terminal>)> {
@@ -386,14 +481,17 @@ impl Terminals {
 
     /// Ends every terminal at once, returning when all are gone.
     pub fn stop_all(&self, patience: Patience) {
-        let all = std::mem::take(&mut *lock(&self.0));
+        let all = self.all();
         if all.is_empty() {
             return;
         }
         let started = Instant::now();
         std::thread::scope(|scope| {
-            for terminal in all.values() {
-                scope.spawn(|| terminal.stop(patience));
+            for (id, terminal) in &all {
+                scope.spawn(move || match terminal.stop(patience) {
+                    Ok(()) => self.forget(*id, terminal),
+                    Err(e) => log::warn!("couldn't stop {}: {e:#}", terminal.name),
+                });
             }
         });
         log::info!(

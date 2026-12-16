@@ -737,7 +737,7 @@ pub fn run() {
             use tauri::Manager;
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
-                if terminal::quit::must_ask(app) {
+                if terminal::quit::must_wait(app) {
                     api.prevent_close();
                     terminal::quit::quit(app);
                 }

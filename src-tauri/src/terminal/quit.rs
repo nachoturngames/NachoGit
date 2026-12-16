@@ -7,18 +7,19 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use super::{Busy, Patience, Terminals};
 
-/// Whether the question is on screen, or was answered and the app is quitting.
+/// Whether the question is on screen, or the app is quitting, which takes as
+/// long as it takes to stop everything.
 static ASKED: AtomicBool = AtomicBool::new(false);
 
 /// Quits, first asking about anything running in terminals. The dialog is the
 /// system's own, so it works even if the page has crashed.
 pub fn quit(app: &AppHandle) {
+    if ASKED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let busy = app.state::<Terminals>().busy();
     if busy.is_empty() {
         app.exit(0);
-        return;
-    }
-    if ASKED.swap(true, Ordering::AcqRel) {
         return;
     }
     let app = app.clone();
@@ -50,9 +51,10 @@ pub fn quit(app: &AppHandle) {
     });
 }
 
-/// Whether closing the window has to wait for an answer.
-pub fn must_ask(app: &AppHandle) -> bool {
-    !app.state::<Terminals>().busy().is_empty()
+/// Whether closing the window has to wait, for an answer or for everything
+/// to stop.
+pub fn must_wait(app: &AppHandle) -> bool {
+    ASKED.load(Ordering::Acquire) || !app.state::<Terminals>().busy().is_empty()
 }
 
 fn question(busy: &[Busy]) -> String {

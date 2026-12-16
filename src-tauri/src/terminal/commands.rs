@@ -1,6 +1,7 @@
 //! What the frontend can ask of terminals.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -64,7 +65,8 @@ pub fn terminal_taken_in(terminals: State<'_, Terminals>, id: u64, bytes: usize)
 }
 
 /// Ends everything started in a terminal, returning once it's gone. With
-/// `now`, without giving it time to clean up.
+/// `now`, without giving it time to clean up. Fails if something won't end;
+/// stopping it can then be tried again.
 #[tauri::command]
 pub async fn stop_terminal(
     terminals: State<'_, Terminals>,
@@ -74,12 +76,9 @@ pub async fn stop_terminal(
     let Some(terminal) = terminals.get(id) else {
         return Ok(());
     };
-    blocking(move || {
-        terminal.stop(if now { Patience::NONE } else { Patience::STOP });
-        Ok(())
-    })
-    .await?;
-    terminals.remove(id);
+    let stopping = Arc::clone(&terminal);
+    blocking(move || stopping.stop(if now { Patience::NONE } else { Patience::STOP })).await?;
+    terminals.forget(id, &terminal);
     Ok(())
 }
 
