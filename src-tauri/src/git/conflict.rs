@@ -13,7 +13,7 @@ use std::time::UNIX_EPOCH;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::align::align;
+use super::align::{align, bare};
 use super::cli;
 use super::diff;
 use super::index::refuse_lossy_name;
@@ -47,14 +47,24 @@ pub struct ConflictFile {
     pub reason: Option<String>,
     /// Each side's version, when one of them has to be taken whole.
     pub versions: Option<Versions>,
-    /// The file's lines end in CRLF; writing it back keeps them so.
+    /// Every line ends in CRLF. Where only some do, those keep their `\r`.
     pub crlf: bool,
     /// The file ends with a line break.
     pub final_newline: bool,
+    /// When the file ends in a conflict: whether each side ends with a line
+    /// break, which the markers don't tell.
+    pub side_newlines: Option<Newlines>,
     /// What the working path held when read; empty if nothing. Saving and
     /// taking a side check it, so edits made elsewhere meanwhile aren't
     /// overwritten.
     pub fingerprint: String,
+}
+
+/// Whether each side's version ends with a line break.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Newlines {
+    pub ours: bool,
+    pub theirs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -120,6 +130,8 @@ pub enum Side {
 const SUBMODULE: &str = "It's a submodule. Check out the commit you want inside it, \
                          then stage it from the command line.";
 
+const UNMERGED: &str = "Git didn't mix the two versions, and what's in your folder is one side's.";
+
 const IN_LFS: &str = "It's stored with Git LFS, so its lines can't be mixed here.";
 
 /// Reads the file `path` for the conflict editor: one in conflict, or one
@@ -139,6 +151,7 @@ pub fn read(dir: &Path, path: &str) -> Result<ConflictFile> {
         versions: None,
         crlf: false,
         final_newline: false,
+        side_newlines: None,
         fingerprint: snap.fingerprint.clone(),
     };
     if file.submodule {
@@ -150,6 +163,7 @@ pub fn read(dir: &Path, path: &str) -> Result<ConflictFile> {
         Ok(text) => {
             file.crlf = text.crlf;
             file.final_newline = text.final_newline;
+            file.side_newlines = text.side_newlines;
             file.regions = Some(text.regions);
         }
         Err(reason) => file.reason = Some(reason),
@@ -165,6 +179,7 @@ struct Text {
     regions: Vec<Region>,
     crlf: bool,
     final_newline: bool,
+    side_newlines: Option<Newlines>,
 }
 
 /// The working file split up for editing, or why it can't be.
@@ -217,15 +232,38 @@ fn regions(
         there => there.lines(),
     };
     let regions = match (shown(&sides.ours), shown(&sides.theirs)) {
-        (Some(ours), Some(theirs)) => align(regions, &ours, &theirs),
+        (Some(ours), Some(theirs)) => {
+            // Without markers, as when an attribute tells git not to merge
+            // the file, saving it would drop the other side unseen.
+            let same =
+                |a: &[&str], b: &[&str]| a.iter().map(|l| bare(l)).eq(b.iter().map(|l| bare(l)));
+            let unmerged = !stages.resolved
+                && stages.ours.is_some()
+                && stages.theirs.is_some()
+                && !same(&ours, &theirs)
+                && (same(&lines, &ours) || same(&lines, &theirs));
+            if unmerged {
+                return Err(UNMERGED.into());
+            }
+            align(regions, &ours, &theirs)
+        }
         // A side that isn't text, or a file without a common ancestor that
         // only one side has: nothing to line up.
         _ => regions,
+    };
+    // Git ends its markers with a line break whether or not the sides do.
+    let side_newlines = match (regions.last(), &sides.ours, &sides.theirs) {
+        (Some(Region::Conflict { .. }), Blob::Text(ours), Blob::Text(theirs)) => Some(Newlines {
+            ours: ours.ends_with('\n'),
+            theirs: theirs.ends_with('\n'),
+        }),
+        _ => None,
     };
     Ok(Text {
         regions,
         crlf,
         final_newline,
+        side_newlines,
     })
 }
 
@@ -334,10 +372,9 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(8000)].contains(&0)
 }
 
-/// Writes `text` as the resolved content of `path` and stages it, if the
-/// file is still as it was read (`fingerprint`). Returns its new fingerprint,
-/// for saving it again. Line breaks in `text` are `\n`; they become CRLF if
-/// the file used CRLF.
+/// Writes `text` as the resolved content of `path`, line breaks and all, and
+/// stages it, if the file is still as it was read (`fingerprint`). Returns
+/// its new fingerprint, for saving it again.
 pub fn resolve(dir: &Path, path: &str, text: &str, fingerprint: &str) -> Result<String> {
     refuse_lossy_name(path)?;
     if stages(dir, path)?.submodule() {
@@ -364,19 +401,12 @@ pub fn resolve(dir: &Path, path: &str, text: &str, fingerprint: &str) -> Result<
              Look over the conflict again, then save."
         );
     }
-    let current = snap.bytes.as_deref().map(String::from_utf8_lossy);
-    // Saved as it is: stage the bytes it has, mixed line breaks and all.
-    let as_is = current
-        .as_deref()
-        .is_some_and(|c| c.replace("\r\n", "\n") == text.replace("\r\n", "\n"));
-    if !as_is {
-        let crlf = current.as_deref().is_some_and(|c| split_lines(c).crlf);
-        let out = if crlf {
-            text.replace("\r\n", "\n").replace('\n', "\r\n")
-        } else {
-            text.to_owned()
-        };
-        std::fs::write(&full, out)?;
+    // Writing it anew would lose its permissions; taking a side brings it back.
+    if snap.meta.is_none() {
+        bail!("{path} isn't in the folder anymore. Take one side's version instead.");
+    }
+    if snap.bytes.as_deref() != Some(text.as_bytes()) {
+        std::fs::write(&full, text)?;
     }
     cli::write(dir, &["add", "--", path], None)?;
     Ok(snapshot(&full)?.fingerprint)
@@ -599,8 +629,8 @@ struct Lines<'a> {
     final_newline: bool,
 }
 
-/// Splits text into lines without their line breaks. CRLF counts when most
-/// lines end with it; otherwise lines that end with it keep their `\r`.
+/// Splits text into lines without their line breaks. CRLF counts when every
+/// line ends with it; otherwise lines that end with it keep their `\r`.
 fn split_lines(text: &str) -> Lines<'_> {
     let final_newline = text.ends_with('\n');
     let body = text.strip_suffix('\n').unwrap_or(text);
@@ -611,11 +641,11 @@ fn split_lines(text: &str) -> Lines<'_> {
     };
     let breaks = lines.len().saturating_sub(usize::from(!final_newline));
     let crlf_breaks = lines[..breaks].iter().filter(|l| l.ends_with('\r')).count();
-    let crlf = breaks > 0 && crlf_breaks * 2 > breaks;
+    let crlf = breaks > 0 && crlf_breaks == breaks;
     if crlf {
         for (i, line) in lines.iter_mut().enumerate() {
             if i < breaks {
-                *line = line.strip_suffix('\r').unwrap_or(line);
+                *line = bare(line);
             }
         }
     }
@@ -1000,6 +1030,72 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// main and feature each change `f.txt` from a base of `base`; main is
+    /// merging feature.
+    fn merging_with(name: &str, base: &str, ours: &str, theirs: &str, attributes: &str) -> PathBuf {
+        let dir = temp_repo(name);
+        fs::write(dir.join(".git/info/attributes"), attributes).unwrap();
+        commit(&dir, "f.txt", base, "base", 1_000);
+        git(&dir, &["switch", "-q", "-c", "feature"]);
+        commit(&dir, "f.txt", theirs, "feature", 2_000);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "f.txt", ours, "main", 3_000);
+        let _ = crate::git::merge::merge(&dir, "refs/heads/feature", "main", false).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_git_left_unmerged_is_taken_whole() {
+        let dir = merging_with("conflict-unmerged", "a\n", "b\n", "c\n", "f.txt -merge\n");
+        let file = read(&dir, "f.txt").unwrap();
+        assert_eq!(file.regions, None);
+        assert_eq!(file.reason.as_deref(), Some(UNMERGED));
+        let fp = take_side(&dir, "f.txt", Side::Theirs, &file.fingerprint).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), "c\n");
+        assert_eq!(read(&dir, "f.txt").unwrap().fingerprint, fp);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mixed_line_endings_stay_with_their_lines() {
+        let (ours, theirs) = ("a\nours\n", "a\r\ntheirs\r\nmore\r\n");
+        let dir = merging_with("conflict-mixed", "a\n", ours, theirs, "");
+        let file = read(&dir, "f.txt").unwrap();
+        assert!(!file.crlf);
+        let Some([Region::Conflict { theirs: t, .. }]) = file.regions.as_deref() else {
+            panic!("one conflict: {:?}", file.regions);
+        };
+        assert_eq!(t.last().map(String::as_str), Some("more\r"));
+        // One side, then the other after all.
+        let fp = resolve(&dir, "f.txt", theirs, &file.fingerprint).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), theirs);
+        resolve(&dir, "f.txt", ours, &fp).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), ours);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn says_how_each_side_ends_when_the_file_ends_in_a_conflict() {
+        let dir = merging_with("conflict-ends", "a", "b", "c\n", "");
+        let file = read(&dir, "f.txt").unwrap();
+        let newlines = file.side_newlines.unwrap();
+        assert!(!newlines.ours && newlines.theirs);
+        let _ = fs::remove_dir_all(&dir);
+        let dir = merging("conflict-ends-agreed");
+        assert_eq!(read(&dir, "f.txt").unwrap().side_newlines, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_gone_from_the_folder_isnt_written_anew() {
+        let dir = merging("conflict-gone");
+        fs::remove_file(dir.join("f.txt")).unwrap();
+        let fp = read(&dir, "f.txt").unwrap().fingerprint;
+        assert!(resolve(&dir, "f.txt", "x\n", &fp).is_err());
+        assert!(!dir.join("f.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_deleted_file_can_be_brought_back() {
         let dir = temp_repo("conflict-undelete");
@@ -1242,8 +1338,8 @@ mod tests {
         let mixed = "one\r\ntwo\r\nthree\n";
         fs::write(dir.join("f.txt"), mixed).unwrap();
         let file = read(&dir, "f.txt").unwrap();
-        assert!(file.crlf);
-        resolve(&dir, "f.txt", "one\ntwo\nthree\n", &file.fingerprint).unwrap();
+        assert!(!file.crlf);
+        resolve(&dir, "f.txt", mixed, &file.fingerprint).unwrap();
         assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), mixed);
         assert!(status::read(&dir).unwrap().conflicted.is_empty());
         let _ = fs::remove_dir_all(&dir);

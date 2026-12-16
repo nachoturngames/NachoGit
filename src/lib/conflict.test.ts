@@ -55,6 +55,7 @@ const file: ConflictFile = {
   versions: null,
   crlf: false,
   finalNewline: true,
+  sideNewlines: null,
   fingerprint: "f",
 };
 /** `r` with one region's result replaced. */
@@ -132,6 +133,18 @@ describe("the saved text", () => {
     expect(compose(one, [LEFT_OUT])).toBe("");
   });
 
+  it("ends as the side taken last does when the file ends in a conflict", () => {
+    const one = { ...file, regions: [conflict], sideNewlines: { ours: false, theirs: true } };
+    const ours = setSide(conflict, CLEARED, "ours", true);
+    expect(compose(one, [ours])).toBe("a1\na2\na3");
+    expect(compose(one, [setSide(conflict, ours, "theirs", true)])).toBe("a1\na2\na3\nb1\nb2\n");
+  });
+
+  it("keeps CRLF", () => {
+    const one = { ...file, crlf: true, regions: [conflict] };
+    expect(compose(one, [setSide(conflict, CLEARED, "theirs", true)])).toBe("b1\r\nb2\r\n");
+  });
+
   it("copes with very long files", () => {
     const lines = Array.from({ length: 300_000 }, () => "");
     const big = { ...file, regions: [{ kind: "common" as const, lines }] };
@@ -174,6 +187,15 @@ describe("typing in the result", () => {
     expect(shownText(shownRows(regions, resolution))).toBe(start);
   });
 
+  it("goes on in the same conflict after Enter on its blank line", () => {
+    const entered = type(chosen, "top\na1\na2\na3\nnew\n\n\nend", 6).resolution;
+    // As many lines as the box has, so the caret stays where it was.
+    expect(shownText(shownRows(regions, entered))).toBe("top\na1\na2\na3\nnew\n\n\nend");
+    const { resolution } = type(entered, "top\na1\na2\na3\nnew\n\nfoo\nend", 6);
+    expect(texts(resolution[3])).toEqual(["", "foo"]);
+    expect(resolution[4]).toBe(chosen[4]);
+  });
+
   it("takes deleting all of a conflict's lines as leaving them out", () => {
     const { resolution } = type(chosen, "top\nnew\n\nend", 1);
     expect(resolution[1]).toEqual(LEFT_OUT);
@@ -205,6 +227,8 @@ describe("typing in the result", () => {
     expect(text).not.toContain("\r");
     const { resolution } = typedInto(mixed, was, text.replace("two", "2"), 1);
     expect(texts(resolution[0])).toEqual(["one\r", "2", "th\rree"]);
+    // A new line ends as the one above it does.
+    expect(texts(typedInto(mixed, was, `one\nadded\n${text.slice(4)}`, 1).resolution[0])[1]).toBe("added\r");
   });
 });
 

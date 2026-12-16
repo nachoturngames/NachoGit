@@ -294,9 +294,12 @@ export interface ConflictFile {
   reason: string | null;
   /** What to say about each side when one has to be taken whole. */
   versions: { ours: ConflictVersion; theirs: ConflictVersion } | null;
+  /** Every line ends in CRLF. Where only some do, those lines keep their "\r". */
   crlf: boolean;
   /** The file ends with a line break. */
   finalNewline: boolean;
+  /** When the file ends in a conflict: whether each side ends with a line break. */
+  sideNewlines: { ours: boolean; theirs: boolean } | null;
   /** Identifies what the working path held as read; saving and taking a side check it hasn't changed since. */
   fingerprint: string;
 }

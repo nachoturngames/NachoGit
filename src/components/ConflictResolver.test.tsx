@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConflictFile, ConflictRegion, ImageVersions, RefInfo, RepoOperation, WorkingStatus } from "../types";
@@ -42,6 +42,7 @@ const file = (over: Partial<ConflictFile> = {}): ConflictFile => ({
   versions: null,
   crlf: false,
   finalNewline: true,
+  sideNewlines: null,
   fingerprint: "1",
   ...over,
 });
@@ -184,6 +185,23 @@ describe("moving through files", () => {
     expect(resolveConflict).toHaveBeenLastCalledWith("/repo", "a.txt", "top\na1\na2\nb1\nb2\nnew\nx\ny\n", "2");
   });
 
+  it("asks before leaving changes to a resolved file behind", async () => {
+    const user = userEvent.setup();
+    const { redraw } = show();
+    await user.click(await screen.findByRole("checkbox", { name: "Take main in every conflict" }));
+    await user.click(screen.getByRole("button", { name: "Save and finish" }));
+    read.mockResolvedValue(file({ fingerprint: "2" }));
+    redraw([]);
+    await user.click(await screen.findByRole("button", { name: "a.txt, resolved" }));
+    await user.click(screen.getByRole("checkbox", { name: "Take feature in every conflict" }));
+    await user.click(screen.getByRole("button", { name: /^Graph/ }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onConfirm.mock.lastCall?.[0].message).toContain("a.txt");
+    act(() => onConfirm.mock.lastCall?.[0].onConfirm());
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "a.txt, resolved" })).toBeInTheDocument();
+  });
+
   it("ends by offering to finish, saying how each file was settled", async () => {
     const user = userEvent.setup();
     const { redraw } = show();
@@ -250,6 +268,23 @@ describe("files taken whole", () => {
     await user.click(screen.getByRole("radio", { name: /Keep the file/ }));
     await user.click(screen.getByRole("button", { name: "Save and finish" }));
     expect(resolveConflict).toHaveBeenCalledWith("/repo", "a.txt", "edited\n", "1");
+  });
+
+  it("brings a deleted file back from its side", async () => {
+    const user = userEvent.setup();
+    const regions: ConflictRegion[] = [{ kind: "merged", lines: ["b"], ours: ["base"], theirs: ["b"] }];
+    read.mockResolvedValue(file({ inOurs: false, regions, versions }));
+    takeConflictSide.mockResolvedValue("");
+    const { redraw } = show();
+    await user.click(await screen.findByRole("radio", { name: /Delete the file/ }));
+    await user.click(screen.getByRole("button", { name: "Save and finish" }));
+    read.mockResolvedValue(file({ inOurs: false, regions: null, versions, fingerprint: "" }));
+    redraw([]);
+    await user.click(await screen.findByRole("button", { name: "a.txt, resolved" }));
+    await user.click(screen.getByRole("radio", { name: /Keep the file/ }));
+    await user.click(screen.getByRole("button", { name: "Save and finish" }));
+    expect(takeConflictSide).toHaveBeenLastCalledWith("/repo", "a.txt", "theirs", "");
+    expect(resolveConflict).not.toHaveBeenCalled();
   });
 
   it("deletes the file if that's the choice", async () => {

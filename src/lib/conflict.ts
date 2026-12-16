@@ -97,8 +97,19 @@ export function setSide(conflict: Conflict, part: Part, side: ConflictSide, on: 
   }
   const without = part.rows.filter((r) => r.from !== side);
   if (!on) return { rows: without, empty: null };
-  if (!part.rows.some((r) => r.from === side)) return { rows: [...without, ...asRows(lines, side)], empty: null };
-  return lines.reduce((p, _, at) => setLine(conflict, p, side, at, true), part);
+  if (without.length === part.rows.length) return { rows: [...without, ...asRows(lines, side)], empty: null };
+  // Some are in already: each of the others goes in before the next of its side.
+  const all = asRows(lines, side);
+  const rows: Row[] = [];
+  let next = 0;
+  for (const row of part.rows) {
+    if (row.from === side) {
+      while (next < row.at) rows.push(all[next++]);
+      next = row.at + 1;
+    }
+    rows.push(row);
+  }
+  return { rows: rows.concat(all.slice(next)), empty: null };
 }
 
 /** Takes or leaves a side in every conflict of the file. */
@@ -210,11 +221,19 @@ export function typedInto(
     // As many lines as before: each stays in its own region.
     const was = gone.length === added.length ? gone[i] : undefined;
     if (was && textOf(was) === line) return was;
-    return { region: was?.region ?? region, row: { from: "typed", at: 0, text: unboxed(line) } };
+    // In a file that mixes line breaks, a typed line ends as the one it replaces or follows.
+    const like = was ?? old[head - 1] ?? old[old.length - tail];
+    const cr = like?.row?.text.endsWith("\r") ? "\r" : "";
+    return { region: was?.region ?? region, row: { from: "typed", at: 0, text: unboxed(line) + cr } };
   });
+  // Beside typed lines, a conflict's blank line is one of them.
+  const filled = new Set(typed.map((shown) => shown.region));
 
   const rows: Row[][] = resolution.map(() => []);
-  const put = (shown: Shown) => shown.row && rows[shown.region]?.push(shown.row);
+  const put = ({ region, row }: Shown) => {
+    if (row) rows[region]?.push(row);
+    else if (filled.has(region)) rows[region]?.push({ from: "typed", at: 0, text: "" });
+  };
   for (let i = 0; i < head; i++) put(old[i]);
   typed.forEach(put);
   for (let i = old.length - tail; i < old.length; i++) put(old[i]);
@@ -230,12 +249,21 @@ export function typedInto(
 
 const sameRows = (a: Row[], b: Row[]) => a.length === b.length && a.every((row, i) => row === b[i]);
 
-/** The whole file as it would be saved; null while any conflict is open. */
+/** The whole file as it would be saved, line breaks and all; null while any conflict is open. */
 export function compose(file: ConflictFile, resolution: Resolution): string | null {
   if (!file.regions || openCount(file.regions, resolution) > 0) return null;
   const lines: string[] = [];
   for (const part of resolution) for (const row of part.rows) lines.push(row.text);
-  return lines.join("\n") + (file.finalNewline && lines.length > 0 ? "\n" : "");
+  const eol = file.crlf ? "\r\n" : "\n";
+  return lines.join(eol) + (lines.length > 0 && endsWithNewline(file, resolution) ? eol : "");
+}
+
+/** Whether the result ends with a line break. One that ends in a conflict ends as the side it took last does. */
+function endsWithNewline({ sideNewlines, finalNewline }: ConflictFile, resolution: Resolution): boolean {
+  if (!sideNewlines) return finalNewline;
+  const { rows, empty } = resolution[resolution.length - 1];
+  const from = rows.length > 0 ? rows[rows.length - 1].from : empty;
+  return from === "ours" || from === "theirs" ? sideNewlines[from] : sideNewlines.ours || sideNewlines.theirs;
 }
 
 /** A stretch of a line, and whether it differs from the other side's line. */

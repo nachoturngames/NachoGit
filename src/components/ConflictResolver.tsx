@@ -250,6 +250,25 @@ export function ConflictResolver({
     );
   };
 
+  /** Files resolved once and changed again since. Git knows only the version saved. */
+  const reopened = files.filter((f) => !conflicted.has(f) && unsaved(states[f]));
+
+  /** Goes back to the graph. Choices for files still in conflict wait there; changes to resolved ones wouldn't. */
+  const close = () => {
+    if (reopened.length === 0) return onClose();
+    const [it, stays] = reopened.length === 1 ? [reopened[0], "It stays"] : [`${reopened.length} files`, "They stay"];
+    onConfirm({
+      title: "Leave without saving?",
+      message: `Your latest changes to ${it} aren't saved. ${stays} as in your folder now.`,
+      confirmLabel: "Leave",
+      danger: true,
+      onConfirm: () => {
+        for (const path of reopened) update(path, (s) => ({ ...s, choice: s.saved, future: [], newer: null }));
+        onClose();
+      },
+    });
+  };
+
   const startOver = (path: string) =>
     update(path, (s) => (s.newer ? fresh(s.newer, s.version + 1) : { ...s, choice: s.saved, past: [], future: [] }));
 
@@ -309,7 +328,9 @@ export function ConflictResolver({
     if (!side) return;
     const has = side === "ours" ? data.inOurs : data.inTheirs;
     // Keeping a file the other side deleted keeps it as it is now, with any edits made in an editor.
-    const asIs = has && data.regions && !mixable(data) ? compose(data, initial(data.regions)) : null;
+    // One deleted by an earlier save has to come from its side again.
+    const asIs =
+      has && data.fingerprint !== "" && data.regions && !mixable(data) ? compose(data, initial(data.regions)) : null;
     void settle(at, "Saving resolution…", () =>
       asIs !== null
         ? resolveConflict(repoPath, at, asIs, data.fingerprint)
@@ -334,15 +355,15 @@ export function ConflictResolver({
 
   // ---------- Keys ----------
 
-  const keys = useRef({ save, undo, redo, onClose });
-  keys.current = { save, undo, redo, onClose };
+  const keys = useRef({ save, undo, redo, close });
+  keys.current = { save, undo, redo, close };
   useEffect(() => {
     if (!active || !open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || document.querySelector('[aria-modal="true"]')) return;
-      const { save, undo, redo, onClose } = keys.current;
+      const { save, undo, redo, close } = keys.current;
       const key = e.key.toLowerCase();
-      if (key === "escape") return onClose();
+      if (key === "escape") return close();
       if (!(IS_MAC ? e.metaKey : e.ctrlKey) || e.altKey) return;
       if (key === "s" && !e.shiftKey) save();
       else if (key === "z") (e.shiftKey ? redo : undo)();
@@ -392,7 +413,7 @@ export function ConflictResolver({
   return (
     <section className="resolver" aria-label="Conflict resolver">
       <header className="resolve-top">
-        <button className="diff-back" onClick={onClose} title="Back to the commit graph. Your choices are kept.">
+        <button className="diff-back" onClick={close} title="Back to the commit graph. Your choices are kept.">
           <Icon name="back" size={14} strokeWidth={2.2} />
           Graph
           <kbd>Esc</kbd>

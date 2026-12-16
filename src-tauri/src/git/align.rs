@@ -165,7 +165,8 @@ fn matches(a: &[&str], b: &[&str]) -> Vec<Option<usize>> {
 
 /// A line without the `\r` it keeps in a file that mixes line breaks, which
 /// doesn't make it another line.
-fn bare(line: &str) -> &str {
+/// A line without the `\r` of a CRLF line break.
+pub(super) fn bare(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 

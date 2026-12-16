@@ -423,7 +423,7 @@ export function conflictFile(path: string, file: string): Promise<ConflictFile> 
 }
 
 /**
- * Saves a conflicted file's resolved text (lines joined with "\n") and stages
+ * Saves a conflicted file's resolved text, line breaks and all, and stages
  * it. Fails if the file changed since it was read with `fingerprint`. Gives
  * the new fingerprint, for saving it again.
  */

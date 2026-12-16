@@ -58,6 +58,7 @@ const conflictFile = vi.fn((_path: string, file: string): Promise<ConflictFile> 
     versions: null,
     crlf: false,
     finalNewline: true,
+    sideNewlines: null,
     fingerprint: file,
   }),
 );

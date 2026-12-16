@@ -424,9 +424,10 @@ fn resolved(
             Region::Conflict { ours, theirs, .. } => lines.extend(pick(ours, theirs)),
         }
     }
-    let mut text = lines.join("\n");
+    let eol = if file.crlf { "\r\n" } else { "\n" };
+    let mut text = lines.join(eol);
     if file.final_newline {
-        text.push('\n');
+        text.push_str(eol);
     }
     text
 }
@@ -493,7 +494,6 @@ fn a_diff3_conflict_in_a_crlf_file_with_an_odd_name() {
     );
 
     let text = resolved(&file, |_, t| t.to_vec());
-    assert!(!text.contains('\r'));
     conflict::resolve(&dir, name, &text, &file.fingerprint).unwrap();
     // Written back with the file's own CRLF endings.
     assert_eq!(
