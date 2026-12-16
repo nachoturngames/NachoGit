@@ -6,6 +6,7 @@ import type {
   Account,
   Blame,
   BusyTerminal,
+  CheckedOutPull,
   CheckoutTarget,
   CiJobs,
   CiStates,
@@ -659,8 +660,13 @@ export function createPull(path: string, branch: string, pull: NewPull): Promise
   return invoke("create_pull", { path, branch, pull });
 }
 
-/** Checks out a pull request's branch, fetched first. */
-export function checkoutPull(path: string, pull: PullRequest): Promise<UpdatedBranch> {
+/** Pushes `branch` if it has to be, and gives the page to make a pull request from it on. */
+export function pullPage(path: string, branch: string, target: string, base: string): Promise<string> {
+  return invoke("pull_page", { path, branch, target, base });
+}
+
+/** Checks out a pull request's branch, fetched first. One from a fork gets a remote for that. */
+export function checkoutPull(path: string, pull: PullRequest): Promise<CheckedOutPull> {
   return invoke("checkout_pull", { path, pull });
 }
 

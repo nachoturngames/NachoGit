@@ -148,62 +148,67 @@ pub fn checkout(dir: &Path, target: &CheckoutTarget) -> Result<()> {
             }
             cli::write(dir, &["switch", "--no-guess", name], None)?;
         }
-        CheckoutTarget::Remote { name } => {
-            let Some((remote, branch)) = remote_branch_source(dir, name)? else {
-                bail!("'{name}' isn't a remote branch");
-            };
-            let branch = branch.as_str();
-            if branch == "HEAD" {
-                bail!("'{name}' isn't a branch");
-            }
-            if local_exists(dir, branch)? {
-                // A local branch of that name already exists: use it rather
-                // than failing or creating a second one.
-                cli::write(dir, &["switch", "--no-guess", branch], None)?;
-            } else {
-                // Track the remote and branch found above. --track would make
-                // git work them out again from the tracking ref, and with
-                // overlapping fetch mappings it can pick a different one.
-                let full = format!("refs/remotes/{name}");
-                cli::write(
-                    dir,
-                    &["switch", "--no-guess", "--no-track", "-c", branch, &full],
-                    None,
-                )?;
-                cli::write(
-                    dir,
-                    &["config", &format!("branch.{branch}.remote"), &remote],
-                    None,
-                )?;
-                let merge = format!("refs/heads/{branch}");
-                cli::write(
-                    dir,
-                    &["config", &format!("branch.{branch}.merge"), &merge],
-                    None,
-                )?;
-                // --no-track skips branch.autoSetupRebase too; apply it as
-                // --track would for a remote branch.
-                let out = cli::run(
-                    dir,
-                    Access::Read,
-                    &["config", "--get", "branch.autoSetupRebase"],
-                    None,
-                    &[1],
-                )?;
-                if matches!(String::from_utf8_lossy(&out).trim(), "always" | "remote") {
-                    cli::write(
-                        dir,
-                        &["config", &format!("branch.{branch}.rebase"), "true"],
-                        None,
-                    )?;
-                }
-            }
-        }
+        CheckoutTarget::Remote { name } => checkout_remote(dir, name, None)?,
         CheckoutTarget::Detached { target } => {
             if target.starts_with('-') {
                 bail!("'{target}' isn't a commit");
             }
             cli::write(dir, &["switch", "--detach", target], None)?;
+        }
+    }
+    Ok(())
+}
+
+/// Switches to the local branch for the remote branch `name`, made to follow it
+/// if there's none. It's called `local`, or else what the remote calls it.
+pub(super) fn checkout_remote(dir: &Path, name: &str, local: Option<&str>) -> Result<()> {
+    let Some((remote, branch)) = remote_branch_source(dir, name)? else {
+        bail!("'{name}' isn't a remote branch");
+    };
+    if branch == "HEAD" {
+        bail!("'{name}' isn't a branch");
+    }
+    let local = local.unwrap_or(&branch);
+    if local_exists(dir, local)? {
+        // A local branch of that name already exists: use it rather
+        // than failing or creating a second one.
+        cli::write(dir, &["switch", "--no-guess", local], None)?;
+    } else {
+        // Track the remote and branch found above. --track would make
+        // git work them out again from the tracking ref, and with
+        // overlapping fetch mappings it can pick a different one.
+        let full = format!("refs/remotes/{name}");
+        cli::write(
+            dir,
+            &["switch", "--no-guess", "--no-track", "-c", local, &full],
+            None,
+        )?;
+        cli::write(
+            dir,
+            &["config", &format!("branch.{local}.remote"), &remote],
+            None,
+        )?;
+        let merge = format!("refs/heads/{branch}");
+        cli::write(
+            dir,
+            &["config", &format!("branch.{local}.merge"), &merge],
+            None,
+        )?;
+        // --no-track skips branch.autoSetupRebase too; apply it as
+        // --track would for a remote branch.
+        let out = cli::run(
+            dir,
+            Access::Read,
+            &["config", "--get", "branch.autoSetupRebase"],
+            None,
+            &[1],
+        )?;
+        if matches!(String::from_utf8_lossy(&out).trim(), "always" | "remote") {
+            cli::write(
+                dir,
+                &["config", &format!("branch.{local}.rebase"), "true"],
+                None,
+            )?;
         }
     }
     Ok(())

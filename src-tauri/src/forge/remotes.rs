@@ -1,10 +1,11 @@
 //! Which of a repository's remotes are on GitHub or GitLab, read from their
 //! URLs.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use super::accounts::Host;
 use super::{Kind, Project};
@@ -14,14 +15,49 @@ use crate::git::cli;
 /// remote for every contributor shouldn't have all of them asked.
 const MAX_PROJECTS: usize = 3;
 
-/// The GitHub and GitLab projects the remotes of the repository at `dir`
-/// point at, the likeliest to run its CI first. `hosts` are the ones some
-/// account is signed in to, which is how a self-hosted one is recognised.
-pub fn projects(dir: &Path, hosts: &[Host]) -> Result<Vec<Project>> {
+/// A remote that's on a forge.
+#[derive(Clone, Debug)]
+pub struct Located {
+    pub remote: String,
+    pub project: Project,
+    url: String,
+}
+
+impl Located {
+    /// The URL of the project at `path` on the same host, written the way this
+    /// remote's is, so that the same keys or credentials work for it.
+    pub fn url_of(&self, path: &str) -> Result<String> {
+        let url = self.url.trim_end_matches('/');
+        let (url, end) = match url.strip_suffix(".git") {
+            Some(url) => (url, ".git"),
+            None => (url, ""),
+        };
+        match url.strip_suffix(&*self.project.path) {
+            Some(start) => Ok(format!("{start}{path}{end}")),
+            None => bail!("{} can't be told apart in its URL", self.project),
+        }
+    }
+}
+
+/// The remotes of the repository at `dir` that are on GitHub or GitLab, the
+/// likeliest to run its CI first. `hosts` are the ones some account is signed
+/// in to, which is how a self-hosted one is recognised.
+pub fn located(dir: &Path, hosts: &[Host]) -> Result<Vec<Located>> {
     // Unlike the config, this applies `url.<base>.insteadOf`.
     let out = cli::read(dir, &["remote", "-v"])?;
     let remotes = parse_remotes(&String::from_utf8_lossy(&out));
     Ok(detect(remotes, hosts, ssh_host_name))
+}
+
+/// The projects to ask about a repository's commits, from its remotes.
+pub fn projects(located: &[Located]) -> Vec<Project> {
+    let mut found: Vec<Project> = Vec::new();
+    for Located { project, .. } in located {
+        if found.len() < MAX_PROJECTS && !found.contains(project) {
+            found.push(project.clone());
+        }
+    }
+    found
 }
 
 /// Reads `git remote -v`: `name<TAB>url (fetch)`, with a partial clone's
@@ -41,23 +77,28 @@ fn detect(
     mut remotes: Vec<(String, String)>,
     hosts: &[Host],
     alias: impl Fn(&str) -> Option<String>,
-) -> Vec<Project> {
+) -> Vec<Located> {
     remotes.sort_by_key(|(name, _)| match name.as_str() {
         "origin" => 0,
         "upstream" => 1,
         _ => 2,
     });
-    let mut found: Vec<Project> = Vec::new();
-    for (_, url) in remotes {
-        if found.len() == MAX_PROJECTS {
-            break;
-        }
+    let mut found = Vec::new();
+    // Someone with many remotes likely has them all on one host.
+    let mut aliases: HashMap<String, Option<String>> = HashMap::new();
+    for (remote, url) in remotes {
         let Some(address) = parse_url(&url) else {
             continue;
         };
         let known = known_host(&address.host, hosts).or_else(|| {
             // `git@github-work:…`, as people with two accounts have it.
-            let real = address.ssh.then(|| alias(&address.host)).flatten()?;
+            if !address.ssh {
+                return None;
+            }
+            let real = aliases
+                .entry(address.host.clone())
+                .or_insert_with(|| alias(&address.host))
+                .as_ref()?;
             known_host(&real.to_ascii_lowercase(), hosts)
         });
         let Some((kind, host)) = known else {
@@ -72,9 +113,11 @@ fn detect(
             host,
             path: address.path,
         };
-        if !found.contains(&project) {
-            found.push(project);
-        }
+        found.push(Located {
+            remote,
+            project,
+            url,
+        });
     }
     found
 }
@@ -183,7 +226,7 @@ mod tests {
             .map(|(name, url)| ((*name).to_owned(), (*url).to_owned()))
             .collect();
         let alias = |name: &str| (name == "github-work").then(|| "GitHub.com".to_owned());
-        detect(remotes, hosts, alias)
+        projects(&detect(remotes, hosts, alias))
             .iter()
             .map(|p| format!("{:?} {} {}", p.kind, p.host, p.path))
             .collect()
@@ -279,6 +322,30 @@ mod tests {
                 "GitHub github.com main/repo",
                 "GitHub github.com ana/repo",
             ]
+        );
+    }
+
+    #[test]
+    fn writes_a_forks_url_like_the_remotes() {
+        let of = |url: &str, path: &str| {
+            let remotes = vec![("origin".to_owned(), url.to_owned())];
+            let alias = |name: &str| (name == "work").then(|| "github.com".to_owned());
+            detect(remotes, &[], alias)[0].url_of(path).unwrap()
+        };
+        for (url, fork) in [
+            ("git@github.com:a/b.git", "git@github.com:me/c.git"),
+            ("work:a/b", "work:me/c"),
+            ("https://github.com/a/b/", "https://github.com/me/c"),
+            (
+                "ssh://git@ssh.github.com:443/a/b.git",
+                "ssh://git@ssh.github.com:443/me/c.git",
+            ),
+        ] {
+            assert_eq!(of(url, "me/c"), fork);
+        }
+        assert_eq!(
+            of("git@gitlab.com:team/sub/b.git", "me/b"),
+            "git@gitlab.com:me/b.git"
         );
     }
 

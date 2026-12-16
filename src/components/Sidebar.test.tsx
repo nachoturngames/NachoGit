@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { RefInfo, RepoSnapshot, SubmoduleInfo, WorktreeInfo } from "../types";
+import type { PullRequest, PullRequests, RefInfo, RepoSnapshot, SubmoduleInfo, WorktreeInfo } from "../types";
 import { Sidebar } from "./Sidebar";
 
 const stash = { name: "stash@{0}", id: "s1", message: "On main: half-done notes" };
@@ -288,5 +288,68 @@ describe("Sidebar remotes", () => {
     expect(onRemoteMenu).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Add remote…" }));
     expect(onAddRemote).toHaveBeenCalled();
+  });
+});
+
+describe("Sidebar pull requests", () => {
+  const pull = (number: number, rest: Partial<PullRequest> = {}): PullRequest => ({
+    kind: "github",
+    project: "github.com/team/repo",
+    number,
+    title: `Change ${number}`,
+    url: `https://github.com/team/repo/pull/${number}`,
+    draft: false,
+    author: "ada",
+    branch: "many/branch-01",
+    base: "main",
+    head: null,
+    source: "team/repo",
+    fork: false,
+    remote: "origin",
+    updated: "2026-01-01T00:00:00Z",
+    ...rest,
+  });
+  const answer = (rest: Partial<PullRequests> = {}): PullRequests => ({
+    kind: "github",
+    signIn: null,
+    list: [],
+    more: false,
+    retryIn: null,
+    ...rest,
+  });
+
+  it("lists them, and marks the branches that have one", async () => {
+    const user = userEvent.setup();
+    const onPullMenu = vi.fn();
+    const theirs = pull(13, { fork: true, source: "grace/repo", remote: null });
+    renderBranches({ pulls: answer({ list: [pull(12), theirs], more: true }), onPullMenu, onNewPull: vi.fn() });
+    const row = screen.getByRole("button", { name: /^Change 13/ });
+    expect(row).toHaveAttribute("title", expect.stringContaining("grace/repo:many/branch-01 → main"));
+    await user.click(row);
+    expect(onPullMenu).toHaveBeenCalledWith(expect.anything(), theirs);
+    expect(screen.getByText("Only the 2 updated last are listed")).toBeInTheDocument();
+    // The remote branch's folder is closed, so open all there are.
+    for (const folder of screen.getAllByRole("button", { name: /^many/ })) await user.click(folder);
+    expect(screen.getAllByTitle("#12 Change 12")).toHaveLength(1);
+    expect(screen.queryByTitle("#13 Change 13")).not.toBeInTheDocument();
+  });
+
+  it("calls them merge requests on GitLab", () => {
+    renderBranches({ pulls: answer({ kind: "gitlab" }), noNewPull: "Not now" });
+    expect(screen.getByRole("button", { name: /^.?Merge requests/ })).toBeInTheDocument();
+    expect(screen.getByText("None open")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeDisabled();
+  });
+
+  it("offers to sign in until that's hidden, and says nothing without a forge", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    const onSignIn = vi.fn();
+    renderBranches({ pulls: answer({ kind: null, signIn: "github" }), onSignIn });
+    await user.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
+    expect(onSignIn).toHaveBeenCalledWith("github");
+    await user.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByText(/Pull requests/)).not.toBeInTheDocument();
+    localStorage.clear();
   });
 });

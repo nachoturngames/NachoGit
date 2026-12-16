@@ -7,8 +7,8 @@ interface Props {
   draft: PullDraft;
   /** Pushes the branch if it has to be, then makes it. Resolve with an error message to keep the dialog open and show it. */
   onCreate: (pull: NewPull) => Promise<string | void>;
-  /** Opens the page to make it on instead. */
-  onBrowser: (base: string) => void;
+  /** Pushes the branch if it has to be, then opens the page to make it on instead. */
+  onBrowser: (target: string, base: string) => Promise<string | void>;
   onClose: () => void;
 }
 
@@ -17,7 +17,9 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
   const words = PULL_WORDS[draft.kind];
   const [title, setTitle] = useState(draft.title);
   const [body, setBody] = useState(draft.body);
-  const [base, setBase] = useState(draft.base);
+  const [project, setProject] = useState(draft.targets[0].project);
+  const target = draft.targets.find((t) => t.project === project) ?? draft.targets[0];
+  const [base, setBase] = useState(target.base);
   const [asDraft, setAsDraft] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,17 +33,22 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
     titleRef.current?.select();
   }, []);
 
-  const known = draft.bases.includes(base.trim());
-  const ready = title.trim() !== "" && known && base.trim() !== draft.branch;
+  const same = target.from !== null && base.trim() === target.from;
+  const placed = base.trim() !== "" && !same;
+  const ready = placed && (target.browserOnly || title.trim() !== "");
   const edited = title !== draft.title || body !== draft.body;
 
-  async function confirm() {
-    if (busy || !ready) return;
+  const inBrowser = () => onBrowser(target.project, base.trim());
+  const create = () =>
+    onCreate({ target: target.project, title: title.trim(), body, base: base.trim(), draft: asDraft });
+
+  async function run(act: () => Promise<string | void>) {
+    if (busy) return;
     formRef.current?.focus();
     setBusy(true);
     setError(null);
     try {
-      const problem = await onCreate({ title: title.trim(), body, base: base.trim(), draft: asDraft });
+      const problem = await act();
       if (problem) setError(problem);
       else onClose();
     } catch (e) {
@@ -51,7 +58,12 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
     }
   }
 
+  function confirm() {
+    if (ready) void run(target.browserOnly ? inBrowser : create);
+  }
+
   const { push } = draft;
+  const go = target.browserOnly ? `open ${words.site}` : "create";
   return (
     <div
       ref={backdropRef}
@@ -71,7 +83,7 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
         tabIndex={-1}
         onSubmit={(e) => {
           e.preventDefault();
-          void confirm();
+          confirm();
         }}
       >
         <h2 id="pull-title">Create {words.one}</h2>
@@ -97,45 +109,69 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
               disabled={busy}
             />
             <datalist id="pull-bases">
-              {draft.bases.map((name) => (
+              {target.bases.map((name) => (
                 <option key={name} value={name} />
               ))}
             </datalist>
           </label>
         </div>
-        <div className="dialog-message muted pull-where" aria-live="polite">
-          {base.trim() !== "" && !known ? (
-            <>
-              {draft.project} has no branch named <code>{base.trim()}</code>
-            </>
-          ) : (
-            <>In {draft.project}</>
-          )}
-        </div>
-        <label className="dialog-field">
-          <span>Title</span>
-          <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} />
-        </label>
-        <label className="dialog-field">
-          <span>Description</span>
-          <textarea
-            value={body}
-            rows={8}
-            placeholder="What it changes and why. Markdown works."
-            onChange={(e) => setBody(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                void confirm();
-              }
-            }}
-            disabled={busy}
-          />
-        </label>
-        <label className="dialog-check">
-          <input type="checkbox" checked={asDraft} onChange={(e) => setAsDraft(e.target.checked)} disabled={busy} />
-          Create it as a draft
-        </label>
+        {draft.targets.length > 1 ? (
+          <label className="dialog-field">
+            <span>In</span>
+            <select
+              value={target.project}
+              disabled={busy}
+              onChange={(e) => {
+                const next = draft.targets.find((t) => t.project === e.target.value) ?? target;
+                setProject(next.project);
+                setBase(next.base);
+              }}
+            >
+              {draft.targets.map((t) => (
+                <option key={t.project}>{t.project}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="dialog-message muted pull-where">In {target.project}</div>
+        )}
+        {same && (
+          <div className="dialog-message" role="status">
+            Pick another branch for it to go into.
+          </div>
+        )}
+        {target.browserOnly ? (
+          <div className="dialog-message">
+            {words.site} only lets {words.one}s from a fork be written in the browser.
+          </div>
+        ) : (
+          <>
+            <label className="dialog-field">
+              <span>Title</span>
+              <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} />
+            </label>
+            <label className="dialog-field">
+              <span>Description</span>
+              <textarea
+                value={body}
+                rows={8}
+                placeholder="What it changes and why. Markdown works."
+                onChange={(e) => setBody(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    confirm();
+                  }
+                }}
+                disabled={busy}
+              />
+            </label>
+            <label className="dialog-check">
+              <input type="checkbox" checked={asDraft} onChange={(e) => setAsDraft(e.target.checked)} disabled={busy} />
+              Create it as a draft
+            </label>
+          </>
+        )}
         {push && (
           <div className="dialog-message">
             {push.isNew ? (
@@ -156,14 +192,21 @@ export function PullRequestDialog({ draft, onCreate, onBrowser, onClose }: Props
           </pre>
         )}
         <div className="dialog-buttons">
-          <button type="button" className="link pull-browser" onClick={() => onBrowser(base.trim())} disabled={busy}>
-            Write it on {words.site} instead
-          </button>
+          {!target.browserOnly && (
+            <button
+              type="button"
+              className="link pull-browser"
+              onClick={() => void run(inBrowser)}
+              disabled={busy || !placed}
+            >
+              Write it on {words.site} instead
+            </button>
+          )}
           <button type="button" className="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button type="submit" className="primary" disabled={busy || !ready}>
-            {busy ? (push ? "Pushing and creating…" : "Creating…") : push ? "Push and create" : "Create"}
+            {busy ? "Working…" : push ? `Push and ${go}` : go[0].toUpperCase() + go.slice(1)}
           </button>
         </div>
       </form>

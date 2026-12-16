@@ -122,7 +122,8 @@ export function GitLabHostSettings({ focus = false }: { focus?: boolean }) {
           }}
         >
           <p className="integration-text">
-            Make a personal access token with the <code>read_api</code> scope there, under your profile's access tokens.
+            Make a personal access token with the <code>api</code> scope there, under your profile's access tokens. With{" "}
+            <code>read_api</code>, NachoGit shows CI and merge requests but can't create them.
           </p>
           <label className="dialog-field">
             <span>Address</span>

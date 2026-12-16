@@ -62,6 +62,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     addRemote: vi.fn(),
     updateSubmodules: vi.fn(),
     addSubmodule: vi.fn(),
+    newPull: null,
     trackWithLfs: vi.fn(),
     pullLfs: vi.fn(),
     stash: vi.fn(),

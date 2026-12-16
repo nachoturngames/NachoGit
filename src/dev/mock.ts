@@ -98,7 +98,8 @@ function pullRequestsMade() {
     branch,
     base: "main",
     head: REFS.find((r) => r.short === `origin/${branch}`)?.target ?? "f".repeat(40),
-    fork: null,
+    source: "nachos/demo",
+    fork: false,
     remote: "origin",
     updated: new Date(Date.now() - hoursAgo * 3600_000).toISOString(),
     ...rest,
@@ -107,7 +108,8 @@ function pullRequestsMade() {
     pull(42, "Let people sign up with an email address", "feature/signup", 2),
     pull(41, "Fix a crash when opening an empty file", "crash-fix", 20, {
       author: "grace",
-      fork: "grace/demo",
+      source: "grace/demo",
+      fork: true,
       remote: null,
     }),
     pull(37, "Release 0.2", "release/0.2", 70, { draft: true }),
@@ -159,18 +161,25 @@ mockIPC(
       case "pull_requests":
         return pullRequestsMade();
       case "pull_draft": {
-        const gitlab = forge === "gitlab";
-        const project = gitlab ? "gitlab.com/nachos/demo" : "github.com/nachos/demo";
-        return {
-          kind: forge,
-          project,
-          branch: args.branch,
+        const host = forge === "gitlab" ? "gitlab.com" : "github.com";
+        const target = (owner: string, rest: object = {}) => ({
+          project: `${host}/${owner}/demo`,
           bases: ["main", "release/0.2"],
           base: "main",
+          from: null,
+          browserOnly: false,
+          ...rest,
+        });
+        // `&fork` has somewhere else to send it.
+        const fork = new URLSearchParams(location.search).has("fork");
+        const own = target(fork ? "ada" : "nachos", { from: args.branch });
+        return {
+          kind: forge,
+          branch: args.branch,
+          targets: fork ? [target("nachos", { browserOnly: forge === "gitlab" }), own] : [own],
           title: "Fix a crash when the last tab closes",
           body: "",
           push: { remote: "origin", commits: 2, isNew: true },
-          url: `https://${project}`,
         };
       }
       case "create_pull":

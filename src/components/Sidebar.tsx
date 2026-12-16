@@ -258,7 +258,7 @@ export function Sidebar(props: Props) {
                 icon="pullRequest"
                 faded={p.draft}
                 meta={pullNumber(p)}
-                mark={props.ci && <CiMark ci={props.ci} id={p.head} scrolls />}
+                mark={props.ci && p.head !== null && <CiMark ci={props.ci} id={p.head} scrolls />}
                 title={pullTitle(p, severalProjects)}
                 onClick={(e) => props.onPullMenu?.(e, p)}
                 onContextMenu={(e) => props.onPullMenu?.(e, p)}
@@ -552,7 +552,7 @@ function PullBadge({ pull }: { pull: PullRequest }) {
 
 /** A pull request row's tooltip; `project` adds where it is. */
 function pullTitle(p: PullRequest, project: boolean): string {
-  const from = p.fork ? `${p.fork}:${p.branch}` : p.branch;
+  const from = p.fork ? `${p.source ?? "a fork that's gone"}:${p.branch}` : p.branch;
   const about = [
     p.draft ? "Draft" : null,
     p.author ? `by ${p.author}` : null,

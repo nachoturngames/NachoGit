@@ -1,4 +1,4 @@
-import type { ForgeKind, PullRequest, RefInfo } from "../types";
+import type { ForgeKind, PullRequest, PullRequests, RefInfo, RepoSnapshot } from "../types";
 import { remoteBranchName } from "./format";
 
 /** What each forge calls them, and how it writes their numbers. */
@@ -35,4 +35,18 @@ export function pullsByRef(refs: RefInfo[], pulls: PullRequest[]): Map<string, P
     if (pull) found.set(ref.name, pull);
   }
   return found;
+}
+
+/** Why there can't be a new pull request from the local branch `branch`, or undefined if there can. */
+export function newPullBlocked(
+  repo: Pick<RepoSnapshot, "headId" | "refs"> | null,
+  pulls: PullRequests | null,
+  branch: string | null,
+  busy: boolean,
+): string | undefined {
+  if (!repo || !pulls?.kind) return "Sign in first";
+  if (busy) return "Wait for the git operation in progress to finish";
+  if (!branch || !repo.headId) return `Check out a branch to create a ${PULL_WORDS[pulls.kind].one}`;
+  const open = pullsByRef(repo.refs, pulls.list).get(`refs/heads/${branch}`);
+  return open ? `${branch} has ${pullNumber(open)} open already` : undefined;
 }

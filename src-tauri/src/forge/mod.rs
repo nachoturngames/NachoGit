@@ -11,6 +11,7 @@ mod github;
 mod gitlab;
 mod http;
 mod own;
+mod pulls;
 mod remotes;
 mod tokens;
 
@@ -29,13 +30,14 @@ use device::Answer;
 pub use device::Prompt;
 use http::{Gates, Transport, Trouble, Web};
 use own::{App, GITHUB, GITLAB, Keychain, Own, Vault};
+pub use pulls::{NewPull, PullDraft, PullRequest, PullRequests};
 pub use tokens::GitLabHost;
 use tokens::Tokens;
 
 /// How many pages of a commit's jobs to read, at 100 to a page.
 const MAX_JOB_PAGES: usize = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     GitHub,
@@ -50,6 +52,23 @@ pub struct Project {
     host: String,
     /// `owner/repo`, or `group/subgroup/repo` on GitLab.
     path: String,
+}
+
+impl Project {
+    /// Whether the two are one. Neither forge minds how a path's case is written.
+    fn is(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.host == other.host
+            && self.path.eq_ignore_ascii_case(&other.path)
+    }
+
+    /// The project at `path` on the same host.
+    fn at(&self, path: String) -> Self {
+        Self {
+            path,
+            ..self.clone()
+        }
+    }
 }
 
 impl std::fmt::Display for Project {
@@ -436,18 +455,30 @@ impl Forge {
     /// The repository's projects that some account can be used for, and what
     /// it would take to ask the others.
     fn projects(&self, dir: &Path) -> Result<(Vec<Project>, Option<Offer>)> {
-        let (projects, others): (Vec<_>, Vec<_>) = remotes::projects(dir, &self.accounts.hosts())?
-            .into_iter()
-            .partition(|p| self.accounts.token(p.kind, &p.host).is_some());
-        let offer = others.iter().find_map(|p| match p.host.as_str() {
+        let located = remotes::located(dir, &self.accounts.hosts())?;
+        let projects = remotes::projects(&located);
+        let offer = self.offer(&projects);
+        let usable = projects.into_iter().filter(|p| self.usable(p));
+        Ok((usable.collect(), offer))
+    }
+
+    /// Whether there's an account to ask about `project` with.
+    fn usable(&self, project: &Project) -> bool {
+        let token = self.accounts.token(project.kind, &project.host);
+        token.is_some()
+    }
+
+    /// What it would take to ask about those of `projects` that can't be.
+    fn offer(&self, projects: &[Project]) -> Option<Offer> {
+        let others = projects.iter().filter(|p| !self.usable(p));
+        others.into_iter().find_map(|p| match p.host.as_str() {
             host if host == GITHUB.host => Some(Offer::GitHub),
             host if host == GITLAB.host => Some(Offer::GitLab),
             host => {
                 let given = self.tokens.list().iter().any(|h| h.is(host));
                 given.then_some(Offer::Token)
             }
-        });
-        Ok((projects, offer))
+        })
     }
 
     /// What `project` says about the commits `ids`. If it stops answering
@@ -532,16 +563,36 @@ impl Forge {
         query: &str,
         read: impl Fn(&Value) -> Result<T, Trouble>,
     ) -> Result<T, Trouble> {
-        let Project { kind, host, path } = project;
-        let name = project.to_string();
+        let variables = match project.kind {
+            Kind::GitHub => github::variables(&project.path),
+            Kind::GitLab => gitlab::variables(&project.path),
+        };
+        self.ask_with(project, query, variables, read)
+    }
+
+    /// How much longer to leave a project or its host alone.
+    fn closed_for(&self, project: &Project) -> Option<Duration> {
         let now = Instant::now();
-        let left = [host, &name].map(|who| self.gates.closed_for(who, now));
-        if let Some(left) = left.into_iter().flatten().max() {
+        let name = project.to_string();
+        let left = [&project.host, &name].map(|who| self.gates.closed_for(who, now));
+        left.into_iter().flatten().max()
+    }
+
+    /// [`Self::ask`], with other variables than the project's path.
+    fn ask_with<T>(
+        &self,
+        project: &Project,
+        query: &str,
+        variables: Value,
+        read: impl Fn(&Value) -> Result<T, Trouble>,
+    ) -> Result<T, Trouble> {
+        let Project { kind, host, .. } = project;
+        if let Some(left) = self.closed_for(project) {
             return Err(Trouble::Wait(left));
         }
-        let (url, variables) = match kind {
-            Kind::GitHub => (github::api_url(host), github::variables(path)),
-            Kind::GitLab => (gitlab::api_url(host), gitlab::variables(path)),
+        let url = match kind {
+            Kind::GitHub => github::api_url(host),
+            Kind::GitLab => gitlab::api_url(host),
         };
         let ask = |token: &accounts::Token| {
             let transport = self.transport.as_ref();
@@ -558,7 +609,7 @@ impl Forge {
         let answer = self.settle(host, result)?;
         // The host answered, so an answer that's no use is down to this
         // project. Others on the same host needn't wait for it.
-        self.settle(&name, read(&answer))
+        self.settle(&project.to_string(), read(&answer))
     }
 
     /// Notes how asking `who`, a host or a project, went. Trouble that a wait
