@@ -2,7 +2,16 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAutoFetchMinutes } from "./lib/autoFetch";
-import type { CommitRow, LfsInfo, RefInfo, RepoChange, RepoSnapshot, UpdatedBranch, WorkingStatus } from "./types";
+import type {
+  CommitRow,
+  LfsInfo,
+  RefInfo,
+  RepoChange,
+  RepoSnapshot,
+  UndoStep,
+  UpdatedBranch,
+  WorkingStatus,
+} from "./types";
 
 const commit = (id: string): CommitRow => ({
   id,
@@ -52,13 +61,16 @@ const moved: RepoSnapshot = {
 };
 
 let current = base;
+let status = clean;
 let change: (c: RepoChange) => void = () => {};
 let fetches: { finish: () => void; fail: (why: string) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
 const openRepo = vi.fn(() => Promise.resolve(current));
 const checkoutRemote = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
 const pullBranch = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
 const rebaseBranch = vi.fn(() => Promise.resolve({ outcome: { kind: "rebased" }, step: null }));
-const pull = vi.fn<(path: string, mode: string, branch: string | null) => Promise<null>>(() => Promise.resolve(null));
+const pull = vi.fn<(path: string, mode: string, branch: string | null) => Promise<UndoStep | null>>(() =>
+  Promise.resolve(null),
+);
 const push = vi.fn(() => Promise.resolve());
 const resetBranch = vi.fn(() => Promise.resolve(null));
 const cherryPick = vi.fn(() => Promise.resolve({ outcome: { kind: "picked" }, step: null }));
@@ -66,7 +78,7 @@ const createTag = vi.fn(() => Promise.resolve(null));
 vi.mock("./api", () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo,
-  workingStatus: () => Promise.resolve(clean),
+  workingStatus: () => Promise.resolve(status),
   listRefs: () => Promise.resolve({ refs: current.refs, stashes: current.stashes }),
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
@@ -113,6 +125,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   current = base;
+  status = clean;
   fetches = [];
 });
 
@@ -218,13 +231,100 @@ describe("remote branches", () => {
   it("asks the same instead of showing git's hints when a pull needs to know", async () => {
     const user = userEvent.setup();
     pull.mockRejectedValueOnce("hint: …\nfatal: Need to specify how to reconcile divergent branches.");
+    status = { ...clean, behind: 1 };
     await openTab();
-    await user.click(screen.getByRole("button", { name: "Pull" }));
+    await user.click(await screen.findByRole("button", { name: "Pull 1 commit" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled());
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Merge" }));
     // Only into the branch that was asked about.
     await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "merge", "main"));
+  });
+});
+
+describe("Sync", () => {
+  const sync = async () => {
+    const user = userEvent.setup();
+    status = { ...clean, ahead: 2, behind: 3 };
+    await openTab();
+    await user.click(await screen.findByRole("button", { name: "Sync: pull 3, push 2" }));
+    return user;
+  };
+
+  it("pulls, then pushes the branch", async () => {
+    let finishPull = () => {};
+    pull.mockImplementationOnce(() => new Promise((resolve) => (finishPull = () => resolve(null))));
+    let pushed = () => {};
+    push.mockImplementationOnce(() => new Promise<void>((resolve) => (pushed = resolve)));
+    await sync();
+    expect(await screen.findByRole("button", { name: "Pulling 1/2…" })).toBeDisabled();
+    expect(push).not.toHaveBeenCalled();
+    await act(async () => finishPull());
+    expect(await screen.findByRole("button", { name: "Pushing 2/2…" })).toBeDisabled();
+    expect(push).toHaveBeenCalledWith("/repo", false, "main");
+    status = clean;
+    await act(async () => pushed());
+    expect(await screen.findByRole("button", { name: "Fetch" })).toBeEnabled();
+  });
+
+  it("doesn't push when the pull conflicts", async () => {
+    pull.mockRejectedValueOnce("CONFLICT (content): Merge conflict in a.txt");
+    await sync();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Merge conflict in a.txt");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "fatal: Need to specify how to reconcile divergent branches.",
+    "fatal: Not possible to fast-forward, aborting.",
+  ])("asks how to combine the two on “%s”, and leaves the push for later", async (message) => {
+    pull.mockRejectedValueOnce(message);
+    const user = await sync();
+    expect(await screen.findByText(/Nothing was pushed/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rebase" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Rebase" }));
+    await waitFor(() => expect(pull).toHaveBeenLastCalledWith("/repo", "rebase", "main"));
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  const pulled: UndoStep = { kind: "moveHead", operation: "pull", branch: "main", before: "c2", after: "c4" };
+
+  it("keeps the pull undoable and offers a way on when the push is rejected", async () => {
+    pull.mockResolvedValueOnce(pulled);
+    push.mockRejectedValueOnce("! [rejected] main -> main (non-fast-forward)");
+    await sync();
+    expect(await screen.findByRole("button", { name: "Force push…" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
+  });
+
+  it.each([
+    "! [rejected] main -> main (fetch first)",
+    "remote: error: cannot lock ref 'refs/heads/main': is at b2 but expected a1\n! [remote rejected] main -> main",
+  ])("offers to sync again, not to force, when someone pushed in between: %s", async (message) => {
+    push.mockRejectedValueOnce(message);
+    const user = await sync();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Force push…" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Sync" }));
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(2));
+    expect(pull).toHaveBeenLastCalledWith("/repo", "default", "main");
+  });
+
+  it.each<[string, Partial<WorkingStatus>, RegExp]>([
+    ["another branch got checked out", { headBranch: "dev" }, /dev is checked out now, not main\. Nothing was pushed/],
+    [
+      "changes set aside for the pull conflict",
+      { conflicted: [{ path: "a.txt", oldPath: null, status: "conflicted" }] },
+      /conflicts to resolve\. Nothing was pushed/,
+    ],
+  ])("doesn't push a good pull if %s meanwhile", async (_, after, message) => {
+    pull.mockImplementationOnce(() => {
+      status = { ...clean, ahead: 1, ...after };
+      return Promise.resolve(pulled);
+    });
+    await sync();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 });
 

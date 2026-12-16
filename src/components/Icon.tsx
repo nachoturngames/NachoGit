@@ -26,6 +26,34 @@ const PATHS = {
       <path d="M4 4h16" />
     </>
   ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 4v7h-7" />
+    </>
+  ),
+  sync: (
+    <>
+      <path d="M7 4v14" />
+      <path d="M3 14l4 4 4-4" />
+      <path d="M17 20V6" />
+      <path d="M13 10l4-4 4 4" />
+    </>
+  ),
+  fetch: (
+    <>
+      <path d="M6.5 17A4.5 4.5 0 0 1 6 8.1 6 6 0 0 1 17.5 9 4 4 0 0 1 18 17" />
+      <path d="M12 11v9" />
+      <path d="M9 17l3 3 3-3" />
+    </>
+  ),
+  publish: (
+    <>
+      <path d="M6.5 17A4.5 4.5 0 0 1 6 8.1 6 6 0 0 1 17.5 9 4 4 0 0 1 18 17" />
+      <path d="M12 20v-8" />
+      <path d="M9 15l3-3 3 3" />
+    </>
+  ),
   branch: (
     <>
       <circle cx="6" cy="5" r="2" />
@@ -40,12 +68,6 @@ const PATHS = {
       <path d="M4 8h16v11H4z" />
       <path d="M7 4h10l3 4H4z" />
       <path d="M10 12h4" />
-    </>
-  ),
-  refresh: (
-    <>
-      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-      <path d="M20 4v7h-7" />
     </>
   ),
   search: (

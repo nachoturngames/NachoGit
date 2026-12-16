@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
 import { relativeTime } from "../lib/format";
 import type { RepoSnapshot, WorkingStatus } from "../types";
 import { operationTitle } from "../lib/operation";
+import { useMinuteTick } from "../useMinuteTick";
 
 interface Props {
   repo: RepoSnapshot;
@@ -14,18 +14,13 @@ interface Props {
   onShowChanges: () => void;
   /** Opens the menu for fetching and how often it happens by itself. */
   onFetchMenu: (e: React.MouseEvent) => void;
-  /** The terminal's button and what runs in it. */
+  /** How the commands started in the terminal are doing. */
   terminal?: React.ReactNode;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
 export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu, terminal }: Props) {
-  // Re-render each minute so "Fetched 3 minutes ago" stays true.
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => tick((n) => n + 1), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+  useMinuteTick();
 
   const branch = status ? status.headBranch : repo.headBranch;
   const upstream = status?.upstream ?? null;
@@ -37,6 +32,7 @@ export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges
   let tracking: string;
   if (!branch) tracking = "Detached HEAD";
   else if (!upstream) tracking = "No upstream branch";
+  else if (status?.upstreamGone) tracking = `${upstream} isn't on the remote`;
   else if (ahead === 0 && behind === 0) tracking = `Up to date with ${upstream}`;
   else
     tracking =

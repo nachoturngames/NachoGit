@@ -139,6 +139,11 @@ function wantsMergeOrRebase(message: string): boolean {
   return message.includes("Need to specify how to reconcile divergent branches");
 }
 
+/** Whether a fast-forward-only pull failed because both sides have new commits. */
+function cantFastForward(message: string): boolean {
+  return message.includes("Not possible to fast-forward");
+}
+
 const PULL_MODE_KEY = "nachogit.pullMode";
 
 function savedPullMode(): PullMode {
@@ -1012,6 +1017,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
   }
 
+  /** Says both sides have new commits, and offers the two ways to pull them into `branch`. */
+  function askMergeOrRebase(branch: string | null, note = "") {
+    setNotice(
+      `You and the remote both have new commits.${note} Merge the remote's into yours, or rebase yours onto the remote's?`,
+      ...mergeOrRebase((mode) => doPull(mode, branch)),
+    );
+  }
+
   /** Pulls into the branch checked out; given a `branch`, only if that's still the one. */
   function doPull(mode: PullMode, branch: string | null = null) {
     const into = branch ?? status?.headBranch ?? repo?.headBranch ?? null;
@@ -1023,14 +1036,53 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           return await pull(path, mode, branch);
         } catch (e) {
           if (!wantsMergeOrRebase(String(e))) throw e;
-          setNotice(
-            "You and the remote both have new commits. Merge the remote's into yours, or rebase yours onto the remote's?",
-            ...mergeOrRebase((m) => doPull(m, into)),
-          );
+          askMergeOrRebase(into);
           return null;
         }
       }),
       { onSuccess: autoFetch.markFetched },
+    );
+  }
+
+  /**
+   * Pulls, then pushes `branch`, if it's still the one checked out. Anything
+   * that needs the user ends it before the push: conflicts, or a choice
+   * between merging and rebasing.
+   */
+  function doSync(branch = status?.headBranch) {
+    if (!branch) return;
+    setNotice(null);
+    let pushing = false;
+    void runGit(
+      "Pulling 1/2…",
+      online(async (path) => {
+        try {
+          // Recorded now, so the pull can be undone even if the push fails.
+          record(path, await pull(path, pullMode, branch));
+        } catch (e) {
+          // Both sides have commits, so fast-forward only can't work either.
+          if (!wantsMergeOrRebase(String(e)) && !cantFastForward(String(e))) throw e;
+          autoFetch.markFetched();
+          askMergeOrRebase(branch, " Nothing was pushed.");
+          return;
+        }
+        autoFetch.markFetched();
+        // Git calls a pull good even if changes it had set aside (rebase.autoStash)
+        // conflict on their way back, or if a terminal switched branches meanwhile.
+        const now = await workingStatus(path);
+        if (now.headBranch !== branch) {
+          setNotice(`${now.headBranch ?? "A single commit"} is checked out now, not ${branch}. Nothing was pushed.`);
+          return;
+        }
+        if (now.conflicted.length > 0 || now.operation) {
+          setNotice(`Pulled into ${branch}, but there are conflicts to resolve. Nothing was pushed.`);
+          return;
+        }
+        pushing = true;
+        setBusy("Pushing 2/2…");
+        await push(path, false, branch);
+      }),
+      { followUp: (message) => (pushing ? afterFailedPush(branch, message) : undefined) },
     );
   }
 
@@ -1048,11 +1100,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit(
       branch ? `Pushing ${branch}…` : "Pushing…",
       online((path) => push(path, false, branch)),
-      {
-        followUp: (message) =>
-          branch && looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined,
-      },
+      { followUp: (message) => (branch ? afterFailedPush(branch, message) : undefined) },
     );
+  }
+
+  /** A way on from a push the remote rejected; undefined if it failed some other way. */
+  function afterFailedPush(branch: string, message: string): AppError["action"] {
+    // Someone pushed since the last fetch, or at the same moment. Git won't
+    // force over commits it hasn't seen, so pull them.
+    if (/fetch first|cannot lock ref/.test(message) && branch === status?.headBranch)
+      return { label: "Sync", run: () => doSync(branch) };
+    return looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined;
   }
 
   function confirmForcePush(branch: string) {
@@ -2040,6 +2098,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           doPull(mode);
         },
         push: () => doPush(),
+        sync: () => doSync(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         updateSubmodules: updateSubs,
@@ -2097,7 +2156,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             const ref = repo?.refs.find((r) => r.kind === "local" && r.short === name);
             if (ref) checkoutRef(ref);
           }}
-          onRefresh={() => repo && void load(repo.path, true)}
+          lastFetch={autoFetch.lastFetch}
+          fetchProblem={autoFetch.problem}
+          onSync={() => doSync()}
           onPull={doPull}
           onPullModeChange={changePullMode}
           onFetch={doFetch}
@@ -2107,6 +2168,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onApplyStash={applyStash}
           onMenu={setMenu}
           onPalette={openPalette}
+          terminal={{ open: terminals.open, onToggle: terminals.toggle }}
         />
 
         <div className="banners">
