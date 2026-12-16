@@ -413,6 +413,16 @@
       },
       {
         "author": "Ada Lovelace",
+        "col": 2,
+        "color": 2,
+        "id": "22b51c9e625371c686c556f8466efde8274620f7",
+        "merge": false,
+        "summary": "On main: WIP on login tweaks",
+        "time": 1797110271,
+        "stash": true
+      },
+      {
+        "author": "Ada Lovelace",
         "col": 1,
         "color": 1,
         "id": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
@@ -512,8 +522,8 @@
       }
     ],
     "graph": {
-      "bends": [3, 1, 2, 2, 6, 1, 0, 1, 6, 2, 0, 2],
-      "runs": [0, 0, 12, 0, 1, 2, 6, 1, 2, 4, 6, 2],
+      "bends": [4, 1, 2, 2, 7, 1, 0, 1, 7, 2, 0, 2],
+      "runs": [0, 0, 13, 0, 1, 3, 7, 1, 2, 5, 7, 2],
       "width": 3
     },
     "headBranch": "main",
@@ -661,7 +671,8 @@
       {
         "id": "22b51c9e625371c686c556f8466efde8274620f7",
         "message": "On main: WIP on login tweaks",
-        "name": "stash@{0}"
+        "name": "stash@{0}",
+        "base": "dc67b1cd969a1a82cc814ec9b72933bf430b0a64"
       }
     ],
     "worktrees": [
@@ -706,10 +717,7 @@
         "url": "https://github.com/example/fonts.git"
       }
     ],
-    "lfs": {
-      "patterns": ["*.psd"],
-      "state": "ready"
-    }
+    "lfs": { "patterns": ["*.psd"], "state": "ready" }
   },
   "status": {
     "ahead": 0,
@@ -795,6 +803,64 @@
         "header": "@@ -0,0 +1 @@",
         "id": "d25547785e0076e7",
         "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "staged" }],
+        "newLines": 1,
+        "newStart": 1,
+        "oldLines": 0,
+        "oldStart": 0
+      }
+    ],
+    "lineOps": false,
+    "modeChange": null,
+    "path": "signup.ts",
+    "truncated": false
+  },
+  "details:22b51c9e625371c686c556f8466efde8274620f7": {
+    "author": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "committer": { "email": "ada@example.com", "name": "Ada Lovelace", "time": 1797110271 },
+    "files": [
+      { "oldPath": null, "path": "README.md", "status": "modified" },
+      { "oldPath": null, "path": "signup.ts", "status": "added", "commit": "2222222222222222222222222222222222222222" }
+    ],
+    "id": "22b51c9e625371c686c556f8466efde8274620f7",
+    "message": "On main: WIP on login tweaks",
+    "parents": [
+      "dc67b1cd969a1a82cc814ec9b72933bf430b0a64",
+      "1111111111111111111111111111111111111111",
+      "2222222222222222222222222222222222222222"
+    ]
+  },
+  "diff:22b51c9e625371c686c556f8466efde8274620f7:README.md": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -4,3 +4,4 @@ line 3",
+        "id": "e3eb6188fb824526",
+        "lines": [
+          { "kind": "context", "newNo": 4, "noNewline": false, "oldNo": 4, "text": "line 4" },
+          { "kind": "context", "newNo": 5, "noNewline": false, "oldNo": 5, "text": "line 5" },
+          { "kind": "context", "newNo": 6, "noNewline": false, "oldNo": 6, "text": "line 6" },
+          { "kind": "add", "newNo": 7, "noNewline": false, "oldNo": null, "text": "more" }
+        ],
+        "newLines": 4,
+        "newStart": 4,
+        "oldLines": 3,
+        "oldStart": 4
+      }
+    ],
+    "lineOps": true,
+    "modeChange": null,
+    "path": "README.md",
+    "truncated": false
+  },
+  "diff:2222222222222222222222222222222222222222:signup.ts": {
+    "binary": false,
+    "conflict": false,
+    "hunks": [
+      {
+        "header": "@@ -0,0 +1 @@",
+        "id": "4390801d6e8d8642",
+        "lines": [{ "kind": "add", "newNo": 1, "noNewline": false, "oldNo": null, "text": "signup 1" }],
         "newLines": 1,
         "newStart": 1,
         "oldLines": 0,

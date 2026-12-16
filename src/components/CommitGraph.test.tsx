@@ -76,6 +76,45 @@ describe("CommitGraph", () => {
   });
 });
 
+describe("CommitGraph's stashes", () => {
+  const stash = { name: "stash@{0}", id: "s1", base: "c1", message: "On main: notes" };
+  const withStash: RepoSnapshot = {
+    ...repo,
+    stashes: [stash],
+    commits: [{ ...repo.commits[0], id: "s1", summary: stash.message, col: 1, color: 1, stash: true }, ...repo.commits],
+  };
+
+  it("have their own menu and no CI mark", async () => {
+    const user = userEvent.setup();
+    const onStashMenu = vi.fn();
+    const onCommitMenu = vi.fn();
+    const ci = {
+      state: () => "passed",
+      want: vi.fn<(id: string) => () => void>(() => () => {}),
+      subscribe: () => () => {},
+    };
+    renderGraph({ repo: withStash, onStashMenu, onCommitMenu, ci: ci as never });
+    const row = screen.getByText(stash.message).closest(".commit-row")!;
+    expect(row).toHaveTextContent("stash@{0}");
+    expect(row.querySelector(".ci-cell")).toBeEmptyDOMElement();
+    expect(ci.want.mock.calls).toEqual([["c1"]]);
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    expect(onStashMenu).toHaveBeenCalledWith(expect.anything(), stash);
+    expect(onCommitMenu).not.toHaveBeenCalled();
+  });
+
+  it("have a commit's menu when a branch or tag is on them", async () => {
+    const user = userEvent.setup();
+    const onStashMenu = vi.fn();
+    const onCommitMenu = vi.fn();
+    const commits = withStash.commits.map((c) => ({ ...c, stash: undefined }));
+    renderGraph({ repo: { ...withStash, commits }, onStashMenu, onCommitMenu });
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByText(stash.message) });
+    expect(onCommitMenu).toHaveBeenCalledWith(expect.anything(), 0);
+    expect(onStashMenu).not.toHaveBeenCalled();
+  });
+});
+
 describe("CommitGraph's scroll position", () => {
   const rows = (...ids: string[]): RepoSnapshot => ({
     ...repo,

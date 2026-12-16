@@ -194,7 +194,7 @@ describe("Toolbar stash", () => {
     behind: 0,
     operation: null,
   });
-  const stash = { name: "stash@{0}", id: "s1", message: "On main: wip" };
+  const stash = { name: "stash@{0}", id: "s1", base: "abc", message: "On main: wip" };
 
   function renderStash(opts: { dirty: boolean; headId?: string | null; stashes?: (typeof stash)[] }) {
     const handlers = { onStash: vi.fn(), onApplyStash: vi.fn(), onMenu: vi.fn(), onPalette: vi.fn() };

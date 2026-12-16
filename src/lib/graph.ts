@@ -85,6 +85,8 @@ export interface DrawOptions {
   selected: number;
   /** The WIP node, drawn on display row 0 and joined to HEAD by a dashed line. */
   wip: { col: number; color: number; headRow: number } | null;
+  /** The rows that are stashes, each with the row of the commit it was made on, or -1 if that isn't there. */
+  stashes?: ReadonlyMap<number, number>;
   /** The theme to draw in; Ember if not given. */
   theme?: ThemeName;
 }
@@ -123,6 +125,26 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     ctx.bezierCurveTo(x1, y1 + ROW_H * 0.6, x2, y2 - ROW_H * 0.6, x2, y2);
     ctx.stroke();
   });
+
+  // A stash is above its commit, with nothing but others of it between them.
+  const { stashes } = o;
+  if (stashes && stashes.size > 0) {
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    for (let row = Math.max(0, start - 1); row < end; row++) {
+      const base = stashes.get(row);
+      if (base === undefined || base < 0) continue;
+      const c = commits[row];
+      const x1 = laneX(c.col);
+      const x2 = laneX(commits[row + 1].col);
+      ctx.strokeStyle = lane(c.color);
+      ctx.beginPath();
+      ctx.moveTo(x1, y(row));
+      ctx.bezierCurveTo(x1, y(row) + ROW_H * 0.6, x2, y(row + 1) - ROW_H * 0.6, x2, y(row + 1));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   if (o.wip && o.displayStart === 0) {
     const x = laneX(o.wip.col);
@@ -173,6 +195,11 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
     const cy = y(row);
     const color = lane(c.color);
 
+    if (stashes?.has(row)) {
+      drawStash(ctx, x, cy, color, colors.background, row === o.selected ? colors.selected : null);
+      continue;
+    }
+
     if (c.id === o.headId || row === o.selected) {
       ctx.strokeStyle = c.id === o.headId ? colors.head : colors.selected;
       ctx.lineWidth = 2;
@@ -191,4 +218,37 @@ export function drawGraph(ctx: CanvasRenderingContext2D, o: DrawOptions) {
       ctx.fillText(initials(c.author), x, cy + 0.5);
     }
   }
+}
+
+/** A box with a lid, like the icon stashes have elsewhere, where a commit has a disc. */
+function drawStash(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+  background: string,
+  ring: string | null,
+) {
+  const r = NODE_R - 1;
+  ctx.lineWidth = 2;
+  if (ring) {
+    ctx.strokeStyle = ring;
+    ctx.beginPath();
+    ctx.roundRect(x - r - 3, y - r - 3, (r + 3) * 2, (r + 3) * 2, 5);
+    ctx.stroke();
+  }
+  ctx.fillStyle = background;
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(x - r, y - r, r * 2, r * 2, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - 2);
+  ctx.lineTo(x + r, y - 2);
+  ctx.moveTo(x - 2, y + 2);
+  ctx.lineTo(x + 2, y + 2);
+  ctx.stroke();
+  ctx.lineWidth = LINE_W;
 }

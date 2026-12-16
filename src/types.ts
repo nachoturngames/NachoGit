@@ -14,6 +14,8 @@ export interface RefInfo {
 }
 
 export interface StashInfo {
+  /** The commit it was made on. */
+  base: string;
   name: string;
   id: string;
   message: string;
@@ -122,6 +124,8 @@ export interface CommitRow {
   col: number;
   color: number;
   merge: boolean;
+  /** Whether it's a stash put in beside the commits, rather than one of them. */
+  stash?: boolean;
 }
 
 export interface GraphData {
@@ -161,6 +165,8 @@ export interface FileChange {
   path: string;
   status: FileStatus;
   oldPath: string | null;
+  /** The commit that has the change, when it's not the one asked about: a stash keeps new files apart. */
+  commit?: string;
 }
 
 export interface CommitDetails {

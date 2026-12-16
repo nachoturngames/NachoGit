@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { RefInfo, RepoSnapshot } from "../types";
+import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
 import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
 import { fullDate, relativeTime, remoteBranchName, shortId } from "../lib/format";
@@ -35,6 +35,8 @@ interface Props {
   onRefMenu: (e: React.MouseEvent, ref: RefInfo) => void;
   /** Right-click on a commit row; `index` is the commit's index, not the display row. */
   onCommitMenu: (e: React.MouseEvent, index: number) => void;
+  /** Right-click on a stash's row. */
+  onStashMenu?: (e: React.MouseEvent, stash: StashInfo) => void;
   /** A press on a ref badge, which may become a drag onto another. */
   onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
   /** A click on the WIP row: show the changes and get ready to commit. */
@@ -68,6 +70,21 @@ export function CommitGraph(props: Props) {
     [commits, repo.headId],
   );
   const index = useMemo(() => new GraphIndex(repo.graph, commits.length), [repo.graph, commits.length]);
+
+  const stashById = useMemo(() => new Map(repo.stashes.map((s) => [s.id, s])), [repo.stashes]);
+  // The row of each stash, with that of the commit it was made on.
+  const stashRows = useMemo(() => {
+    if (repo.stashes.length === 0) return new Map<number, number>();
+    const wanted = new Set(repo.stashes.flatMap((s) => [s.id, s.base]));
+    const at = new Map<string, number>();
+    commits.forEach((c, i) => wanted.has(c.id) && at.set(c.id, i));
+    return new Map(
+      repo.stashes.flatMap((s): [number, number][] => {
+        const row = at.get(s.id);
+        return row === undefined || !commits[row].stash ? [] : [[row, at.get(s.base) ?? -1]];
+      }),
+    );
+  }, [commits, repo.stashes]);
 
   const refsByCommit = useMemo(() => {
     const map = new Map<string, RefInfo[]>();
@@ -153,10 +170,11 @@ export function CommitGraph(props: Props) {
       offset,
       headId: repo.headId,
       selected: selected >= offset ? selected - offset : -1,
+      stashes: stashRows,
       wip: offset ? { col: head?.col ?? 0, color: head?.color ?? 0, headRow } : null,
       theme,
     });
-  }, [index, commits, start, end, graphW, repo.headId, selected, offset, headRow, theme]);
+  }, [index, commits, start, end, graphW, repo.headId, selected, offset, headRow, theme, stashRows]);
 
   const scrollIntoView = useCallback(
     (i: number, center: boolean) => {
@@ -287,15 +305,25 @@ export function CommitGraph(props: Props) {
     }
     const c = commits[i - offset];
     const refs = refsByCommit.get(c.id);
+    const stash = c.stash ? stashById.get(c.id) : undefined;
     rows.push(
       <div
         key={c.id}
-        className={`commit-row${i === selected ? " selected" : ""}${c.merge ? " merge" : ""}`}
+        className={`commit-row${i === selected ? " selected" : ""}${c.merge ? " merge" : ""}${stash ? " stash" : ""}`}
         style={{ top: i * ROW_H, gridTemplateColumns: columns }}
         onMouseDown={() => onSelect(i)}
-        onContextMenu={(e) => props.onCommitMenu(e, i - offset)}
+        onContextMenu={(e) => (stash ? props.onStashMenu?.(e, stash) : props.onCommitMenu(e, i - offset))}
       >
         <div className="cell refs">
+          {stash && (
+            <span
+              className="ref-badge stash"
+              title={`${stash.name}, changes set aside. Right-click to bring them back`}
+            >
+              <Icon name="stash" size={11} strokeWidth={2.4} />
+              <span className="ref-name">{stash.name}</span>
+            </span>
+          )}
           {refs && (
             <RefBadges
               refs={refs}
@@ -315,7 +343,7 @@ export function CommitGraph(props: Props) {
         <div className="cell summary" title={c.summary}>
           {c.summary}
         </div>
-        <div className="ci-cell">{props.ci && <CiMark ci={props.ci} id={c.id} />}</div>
+        <div className="ci-cell">{props.ci && !stash && <CiMark ci={props.ci} id={c.id} />}</div>
         <div className="cell author" title={c.author}>
           {c.author}
         </div>
