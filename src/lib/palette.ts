@@ -13,6 +13,7 @@ import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
 import { changeCount } from "./status";
+import { syncStep } from "./sync";
 import { THEME_CHOICES, type ThemeChoice } from "./theme";
 import { outOfStep, submoduleFolder } from "./submodule";
 import { describeStep } from "./undo";
@@ -56,6 +57,8 @@ export interface CommandContext {
   fetch: () => void;
   pull: (mode: PullMode) => void;
   push: () => void;
+  /** Pulls, then pushes. */
+  sync: () => void;
   newBranch: () => void;
   newWorktree: () => void;
   /** Sets up the submodules given if needed and checks out their recorded commits. */
@@ -117,10 +120,18 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         key: `pull:${mode}`,
         kind: "command" as const,
         label,
-        detail: mode === ctx.pullMode ? "Toolbar's Pull" : undefined,
+        detail: mode === ctx.pullMode ? "Used by the toolbar" : undefined,
         disabled: noPull,
         run: () => ctx.pull(mode),
       })),
+      {
+        key: "sync",
+        kind: "command",
+        label: "Sync",
+        detail: "pull, then push",
+        disabled: noPull ?? (syncStep(status).kind === "sync" ? undefined : "Only for a branch both ahead and behind"),
+        run: ctx.sync,
+      },
       {
         key: "push",
         kind: "command",

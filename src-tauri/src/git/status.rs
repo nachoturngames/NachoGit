@@ -23,6 +23,11 @@ pub struct WorkingStatus {
     pub head_branch: Option<String>,
     /// The branch's upstream, e.g. `origin/main`; None when it has none.
     pub upstream: Option<String>,
+    /// The upstream has no such branch, as of the last fetch: it was deleted
+    /// there, or the remote was empty when it was cloned.
+    pub upstream_gone: bool,
+    /// The branch has no upstream, and there's no remote to push it to.
+    pub no_remote: bool,
     /// Commits on the branch that its upstream doesn't have, as of the last fetch.
     pub ahead: u32,
     /// Commits on the upstream that the branch doesn't have, as of the last fetch.
@@ -89,6 +94,9 @@ pub fn read(dir: &Path) -> Result<WorkingStatus> {
     )?;
     let mut status = parse(&String::from_utf8_lossy(&out));
     status.operation = merge::in_progress(dir)?;
+    status.no_remote = status.head_branch.is_some()
+        && status.upstream.is_none()
+        && cli::read(dir, &["remote"])?.is_empty();
     Ok(status)
 }
 
@@ -101,7 +109,8 @@ fn parse(out: &str) -> WorkingStatus {
         let kind = record.as_bytes()[0];
         match kind {
             // Headers: `# branch.oid <id|(initial)>`, `# branch.head <name|(detached)>`,
-            // and with an upstream `# branch.upstream <name>` and `# branch.ab +A -B`.
+            // and with an upstream `# branch.upstream <name>` and, if it exists,
+            // `# branch.ab +A -B`.
             b'#' => {
                 if let Some(id) = record.strip_prefix("# branch.oid ") {
                     status.head_id = (id != "(initial)").then(|| id.to_owned());
@@ -109,7 +118,9 @@ fn parse(out: &str) -> WorkingStatus {
                     status.head_branch = (name != "(detached)").then(|| name.to_owned());
                 } else if let Some(name) = record.strip_prefix("# branch.upstream ") {
                     status.upstream = Some(name.to_owned());
+                    status.upstream_gone = true;
                 } else if let Some(ab) = record.strip_prefix("# branch.ab ") {
+                    status.upstream_gone = false;
                     let mut counts = ab.split(' ');
                     let mut count = |sign: char| {
                         counts
@@ -191,6 +202,7 @@ fn parse(out: &str) -> WorkingStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::test_support::{bare_remote, clone_of, commit, git, temp_repo};
 
     fn entry(path: &str, status: ChangeKind) -> StatusEntry {
         StatusEntry {
@@ -250,6 +262,30 @@ mod tests {
         assert_eq!(s.head_branch.as_deref(), Some("main"));
         assert_eq!(s.upstream.as_deref(), Some("origin/main"));
         assert_eq!((s.ahead, s.behind), (2, 15));
+        assert!(!s.upstream_gone);
+    }
+
+    #[test]
+    fn tells_a_missing_upstream_and_a_missing_remote_apart() {
+        let alone = temp_repo("status-alone");
+        commit(&alone, "a.txt", "1\n", "base", 1_000);
+        let s = read(&alone).unwrap();
+        assert!(s.no_remote && s.upstream.is_none() && !s.upstream_gone);
+
+        // Cloning an empty repository sets up the upstream before it exists.
+        let server = bare_remote("status-server");
+        let dir = clone_of(&server, "status-clone");
+        commit(&dir, "a.txt", "1\n", "base", 1_000);
+        let s = read(&dir).unwrap();
+        assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+        assert!(s.upstream_gone && !s.no_remote);
+
+        git(&dir, &["push", "-q", "origin", "main"]);
+        assert!(!read(&dir).unwrap().upstream_gone);
+
+        git(&dir, &["switch", "-q", "--no-track", "-c", "topic"]);
+        let s = read(&dir).unwrap();
+        assert!(s.upstream.is_none() && !s.upstream_gone && !s.no_remote);
     }
 
     #[test]

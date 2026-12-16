@@ -415,7 +415,7 @@ fn lfs_change(hunks: &[Hunk]) -> Option<LfsChange> {
 
 /// Reads an LFS pointer file's lines: a `version` line naming the LFS spec,
 /// then `oid sha256:<hex>` and `size <bytes>` among its keys.
-fn lfs_pointer(lines: &[&str]) -> Option<LfsObject> {
+pub(super) fn lfs_pointer(lines: &[&str]) -> Option<LfsObject> {
     if !lines
         .first()?
         .starts_with("version https://git-lfs.github.com/spec/")

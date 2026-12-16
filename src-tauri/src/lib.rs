@@ -111,6 +111,17 @@ async fn unstage_all(path: PathBuf) -> Result<(), String> {
     blocking(move || git::index::unstage_all(&path)).await
 }
 
+/// The versions of an image that a diff of it compares.
+#[tauri::command]
+async fn diff_images(
+    path: PathBuf,
+    file: String,
+    old_file: Option<String>,
+    source: git::images::Source,
+) -> Result<git::images::Versions, String> {
+    blocking(move || git::images::versions(&path, &file, old_file.as_deref(), &source)).await
+}
+
 /// Stages hunks or lines from the unstaged diff, or unstages them from the
 /// staged diff, depending on `from`.
 #[tauri::command]
@@ -773,6 +784,7 @@ pub fn run() {
             working_status,
             working_file_diff,
             commit_file_diff,
+            diff_images,
             file_history,
             blame,
             tracked_files,
