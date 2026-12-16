@@ -265,7 +265,7 @@ fn config_get_all(dir: &Path, key: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
+pub(super) fn config_get(dir: &Path, key: &str) -> Result<Option<String>> {
     let out = cli::run(dir, Access::Read, &["config", "--get", key], None, &[1])?;
     let value = String::from_utf8_lossy(&out).trim().to_owned();
     Ok((!value.is_empty()).then_some(value))

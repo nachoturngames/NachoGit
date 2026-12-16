@@ -34,7 +34,10 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
     onOpen: vi.fn(),
     onOpenPath: vi.fn(),
     onClone: vi.fn(),
-    onRefresh: vi.fn(),
+    onCreate: vi.fn(),
+    lastFetch: null,
+    fetchProblem: null,
+    onSync: vi.fn(),
     onCheckoutBranch: vi.fn(),
     onPull: vi.fn(),
     onPullModeChange: vi.fn(),
@@ -92,7 +95,10 @@ describe("Toolbar commit search", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
-        onRefresh={vi.fn()}
+        onCreate={vi.fn()}
+        lastFetch={null}
+        fetchProblem={null}
+        onSync={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onPull={vi.fn()}
         onPullModeChange={vi.fn()}
@@ -198,7 +204,10 @@ describe("Toolbar stash", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
-        onRefresh={vi.fn()}
+        onCreate={vi.fn()}
+        lastFetch={null}
+        fetchProblem={null}
+        onSync={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onPull={vi.fn()}
         onPullModeChange={vi.fn()}
@@ -275,7 +284,10 @@ describe("Toolbar undo and redo", () => {
         onOpen={vi.fn()}
         onOpenPath={vi.fn()}
         onClone={vi.fn()}
-        onRefresh={vi.fn()}
+        onCreate={vi.fn()}
+        lastFetch={null}
+        fetchProblem={null}
+        onSync={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onPull={vi.fn()}
         onPullModeChange={vi.fn()}
@@ -316,5 +328,135 @@ describe("Toolbar undo and redo", () => {
     renderHistory({ nextUndo: step, nextRedo: step, busy: "Pushing…" });
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled();
+  });
+});
+
+describe("Toolbar sync button", () => {
+  const at = (over: Partial<WorkingStatus>): WorkingStatus => ({
+    staged: [],
+    unstaged: [],
+    conflicted: [],
+    headId: "abc",
+    headBranch: "main",
+    upstream: "origin/main",
+    ahead: 0,
+    behind: 0,
+    operation: null,
+    ...over,
+  });
+
+  function renderSync(status: WorkingStatus | null, over: Partial<Parameters<typeof Toolbar>[0]> = {}) {
+    const handlers = {
+      onSync: vi.fn(),
+      onPull: vi.fn(),
+      onPush: vi.fn(),
+      onFetch: vi.fn(),
+      onPullModeChange: vi.fn(),
+      onMenu: vi.fn(),
+    };
+    render(
+      <Toolbar
+        repo={repo}
+        status={status}
+        busy={null}
+        lastFetch={null}
+        fetchProblem={null}
+        opening={false}
+        pullMode="rebase"
+        recent={[]}
+        search={{ query: "", onQuery: vi.fn(), onStep: vi.fn(), matches: 0, current: -1 }}
+        nextUndo={null}
+        nextRedo={null}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
+        onOpen={vi.fn()}
+        onOpenPath={vi.fn()}
+        onClone={vi.fn()}
+        onCreate={vi.fn()}
+        onCheckoutBranch={vi.fn()}
+        onBranch={vi.fn()}
+        onStash={vi.fn()}
+        onApplyStash={vi.fn()}
+        onPalette={vi.fn()}
+        {...handlers}
+        {...over}
+      />,
+    );
+    return handlers;
+  }
+
+  it.each([
+    ["Sync: pull 3, push 2", at({ ahead: 2, behind: 3 }), "onSync"],
+    ["Pull 1 commit", at({ behind: 1 }), "onPull"],
+    ["Push 2 commits", at({ ahead: 2 }), "onPush"],
+    ["Publish branch", at({ upstream: null }), "onPush"],
+    ["Fetch", at({}), "onFetch"],
+    ["Fetch", at({ headBranch: null, upstream: null }), "onFetch"],
+    ["Fetch", null, "onFetch"],
+  ] as const)("reads %s and does that", async (name, status, handler) => {
+    const user = userEvent.setup();
+    const h = renderSync(status);
+    await user.click(screen.getByRole("button", { name }));
+    for (const key of ["onSync", "onPull", "onPush", "onFetch"] as const)
+      expect(h[key]).toHaveBeenCalledTimes(key === handler ? 1 : 0);
+  });
+
+  it("pulls the way the menu last did", async () => {
+    const user = userEvent.setup();
+    const h = renderSync(at({ behind: 1 }));
+    await user.click(screen.getByRole("button", { name: "Pull 1 commit" }));
+    expect(h.onPull).toHaveBeenCalledWith("rebase");
+  });
+
+  it("shows the operation running in place of the next step", () => {
+    renderSync(at({ ahead: 2, behind: 3 }), { busy: "Pulling 1/2…" });
+    expect(screen.getByRole("button", { name: "Pulling 1/2…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Sync/ })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Pulling 1/2…");
+  });
+
+  it("won't pull in the middle of a merge, and says why", () => {
+    const operation = { kind: "merge", branch: null, message: null, step: null, total: null } as const;
+    renderSync(at({ ahead: 2, behind: 3, operation }));
+    const button = screen.getByRole("button", { name: /^Sync/ });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Finish or abort the merge in progress first");
+  });
+
+  it("can't publish without a remote, and says why", () => {
+    renderSync(at({ upstream: null, noRemote: true }));
+    const button = screen.getByRole("button", { name: "Publish branch" });
+    expect(button).toBeDisabled();
+    expect(button.title).toMatch(/no remote/);
+  });
+
+  it.each([
+    [at({ upstream: null }), false],
+    [at({ upstreamGone: true }), true],
+    [at({}), true],
+    [at({ behind: 1 }), false],
+  ])("%#: stands out only when there's something to do", (status, quiet) => {
+    renderSync(status);
+    const main = screen.getByRole("button", { name: /^(Publish branch|Fetch|Pull 1 commit)$/ });
+    expect(main.parentElement?.classList.contains("quiet")).toBe(quiet);
+  });
+
+  it("keeps every other way in its menu", async () => {
+    const user = userEvent.setup();
+    const h = renderSync(at({ ahead: 2, behind: 3 }));
+    await user.click(screen.getByRole("button", { name: "Fetch, pull or push another way" }));
+    const items = actions(h.onMenu);
+    expect(items.map((i) => i.label)).toEqual([
+      "Fetch all remotes",
+      "Pull (follow git config)",
+      "Pull (fast-forward if possible)",
+      "Pull (fast-forward only)",
+      "Pull (rebase)",
+      "Push",
+    ]);
+    const merge = items[2];
+    if ("onSelect" in merge) merge.onSelect();
+    expect(h.onPullModeChange).toHaveBeenCalledWith("merge");
+    expect(h.onPull).toHaveBeenCalledWith("merge");
   });
 });

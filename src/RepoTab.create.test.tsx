@@ -73,6 +73,14 @@ describe("creating a repository", () => {
     expect(checkNewRepo).not.toHaveBeenCalled();
   });
 
+  it("starts from the toolbar's repository menu", async () => {
+    const user = userEvent.setup();
+    emptyTab();
+    await user.click(screen.getByRole("button", { name: "No repository" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Create a repository…" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("starts from the Mac menu, but not over a dialog", async () => {
     emptyTab();
     act(() => menu({ payload: "new-repository" }));
