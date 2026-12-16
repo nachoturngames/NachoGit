@@ -109,7 +109,7 @@ async fn unstage_all(path: PathBuf) -> Result<(), String> {
     blocking(move || git::index::unstage_all(&path)).await
 }
 
-/// The versions of an image that a diff of it compares.
+/// The versions of an image that a diff of it compares, or that are in conflict.
 #[tauri::command]
 async fn diff_images(
     path: PathBuf,
@@ -368,25 +368,26 @@ async fn conflict_file(path: PathBuf, file: String) -> Result<ConflictFile, Stri
 }
 
 /// Saves a conflicted file's resolved text and stages it, if the file is
-/// still as it was read (`fingerprint`).
+/// still as it was read (`fingerprint`). Returns its new fingerprint.
 #[tauri::command]
 async fn resolve_conflict(
     path: PathBuf,
     file: String,
     text: String,
     fingerprint: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     blocking(move || git::conflict::resolve(&path, &file, &text, &fingerprint)).await
 }
 
-/// Resolves a conflicted file by taking one side's whole version.
+/// Resolves a conflicted file by taking one side's whole version. Returns
+/// its new fingerprint.
 #[tauri::command]
 async fn take_conflict_side(
     path: PathBuf,
     file: String,
     side: ConflictSide,
     fingerprint: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     blocking(move || git::conflict::take_side(&path, &file, side, &fingerprint)).await
 }
 

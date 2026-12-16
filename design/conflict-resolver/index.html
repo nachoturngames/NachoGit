@@ -1,0 +1,2108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>NachoGit conflict resolver mockup</title>
+    <meta
+      name="claude:search"
+      content="A working mockup of a merge conflict resolver for a desktop Git app. Two versions of a file sit side by side with an editable result underneath; tick whole conflicts or single lines, step between conflicts, and save to move to the next file. Dark and light themes, with merge, rebase, cherry-pick and revert wording. Similar to a three-pane merge tool."
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
+    />
+    <style>
+      /* Colours are the ones at the top of src/App.css: Ember, then Daylight. */
+      :root {
+        --bg: #1b1d21;
+        --panel: #1f2125;
+        --toolbar: #22252a;
+        --border: #2c2f36;
+        --hover: #262a30;
+        --selected: #2d3440;
+        --text: #e6e6e6;
+        --text-soft: #c9ccd1;
+        --muted: #8b909a;
+        --brand: #f5b82e;
+        --brand-fill: #f5b82e;
+        --on-brand: #16181c;
+        --danger: #e57373;
+        --on-danger: #16181c;
+        --ok: #aed581;
+        --chip: #2a2e35;
+        --chip-hover: #343944;
+        --divider: rgb(44 47 54 / 0.6);
+        --hover-faint: rgb(255 255 255 / 0.04);
+        --status-added: #81c784;
+        --on-status: #16181c;
+        --line-number: #5d626b;
+        --ours: #64b5f6;
+        --ours-bg: rgb(100 181 246 / 0.1);
+        --theirs: #f5b82e;
+        --theirs-bg: rgb(245 184 46 / 0.1);
+        --conflict-open: rgb(229 115 115 / 0.6);
+        --conflict-done: rgb(129 199 132 / 0.6);
+        --overlay: rgb(0 0 0 / 0.4);
+        --shadow: rgb(0 0 0 / 0.45);
+        /* New for this view. */
+        --ours-strong: rgb(100 181 246 / 0.24);
+        --theirs-strong: rgb(245 184 46 / 0.24);
+        --ours-word: rgb(100 181 246 / 0.34);
+        --theirs-word: rgb(245 184 46 / 0.34);
+        --conflict-open-bg: rgb(229 115 115 / 0.13);
+        --typed-bg: rgb(255 255 255 / 0.06);
+        --filler: rgb(255 255 255 / 0.035);
+        --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        color-scheme: dark;
+      }
+      :root[data-look="daylight"] {
+        --bg: #fbfaf7;
+        --panel: #f3f1ec;
+        --toolbar: #ffffff;
+        --border: #e3dfd6;
+        --hover: #efebe3;
+        --selected: #fbe8c0;
+        --text: #1f1d1a;
+        --text-soft: #3d3a34;
+        --muted: #6b665d;
+        --brand: #94570a;
+        --brand-fill: #e8a317;
+        --on-brand: #1f1d1a;
+        --danger: #c0392b;
+        --on-danger: #ffffff;
+        --ok: #3b7a1e;
+        --chip: #ebe7df;
+        --chip-hover: #e0dbd0;
+        --divider: rgb(227 223 214 / 0.8);
+        --hover-faint: rgb(0 0 0 / 0.03);
+        --line-number: #a39e94;
+        --ours: #1565c0;
+        --ours-bg: rgb(21 101 192 / 0.08);
+        --theirs: #94570a;
+        --theirs-bg: rgb(232 163 23 / 0.12);
+        --conflict-open: rgb(192 57 43 / 0.5);
+        --conflict-done: rgb(59 122 30 / 0.5);
+        --overlay: rgb(31 29 26 / 0.25);
+        --shadow: rgb(31 29 26 / 0.18);
+        --ours-strong: rgb(21 101 192 / 0.18);
+        --theirs-strong: rgb(232 163 23 / 0.3);
+        --ours-word: rgb(21 101 192 / 0.24);
+        --theirs-word: rgb(232 163 23 / 0.42);
+        --conflict-open-bg: rgb(192 57 43 / 0.08);
+        --typed-bg: rgb(0 0 0 / 0.05);
+        --filler: rgb(0 0 0 / 0.035);
+        color-scheme: light;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.4 Inter,
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--text-soft);
+        outline-offset: 1px;
+      }
+      svg {
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .cut {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      /* ---------- The mockup's own controls, outside the app ---------- */
+      .mock {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 16px;
+        padding: 6px 12px;
+        background: #0c0d0f;
+        color: #a9adb5;
+        font-size: 12px;
+      }
+      :root[data-look="daylight"] .mock {
+        background: #d9d4c8;
+        color: #4a463e;
+      }
+      .mock label,
+      .seg {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .seg {
+        gap: 0;
+        border-radius: 6px;
+        background: rgb(128 128 128 / 0.2);
+      }
+      .seg button,
+      .mock .reset {
+        height: 24px;
+        padding: 0 10px;
+        border: none;
+        border-radius: 6px;
+        background: none;
+        cursor: pointer;
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--bg);
+        color: var(--text);
+        font-weight: 600;
+      }
+      .mock .reset {
+        margin-left: auto;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      /* ---------- Window ---------- */
+      .tabs {
+        display: flex;
+        height: 28px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .tabs span {
+        display: flex;
+        align-items: center;
+        padding: 0 40px 0 12px;
+        border-right: 1px solid var(--border);
+        border-top: 2px solid var(--brand);
+        background: var(--toolbar);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .opbar,
+      .filebar,
+      .midbar,
+      .sidehead {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+      .opbar {
+        min-height: 44px;
+        padding: 0 12px;
+        background: var(--toolbar);
+        border-bottom: 1px solid var(--border);
+      }
+      .opbar code {
+        font: 600 12px var(--mono);
+      }
+      .btn {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg);
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .btn:hover:not(:disabled) {
+        background: var(--hover);
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .btn.icon {
+        width: 28px;
+        padding: 0;
+        justify-content: center;
+      }
+      .btn.danger {
+        border-color: var(--danger);
+        background: none;
+        color: var(--danger);
+      }
+      .btn.danger.fill {
+        background: var(--danger);
+        color: var(--on-danger);
+        font-weight: 600;
+      }
+      .btn.go {
+        border-color: transparent;
+        background: var(--status-added);
+        color: var(--on-status);
+        font-weight: 600;
+      }
+      .btn.go:hover:not(:disabled) {
+        background: var(--status-added);
+        filter: brightness(1.08);
+      }
+      .btn.small {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      kbd {
+        padding: 0 4px;
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        color: var(--muted);
+        font: 10px/14px var(--mono);
+      }
+      .link {
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--danger);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .link:hover {
+        text-decoration: underline;
+      }
+
+      .body {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 236px minmax(0, 1fr);
+        min-height: 0;
+      }
+
+      /* ---------- Files ---------- */
+      .files {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+      }
+      .files header {
+        padding: 12px 12px 10px;
+      }
+      .files header div {
+        display: flex;
+        justify-content: space-between;
+      }
+      .bar {
+        height: 4px;
+        margin-top: 8px;
+        border-radius: 2px;
+        background: var(--chip);
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--status-added);
+        transition: width 0.2s;
+      }
+      .files ul {
+        flex: 1;
+        margin: 0;
+        padding: 0 6px 8px;
+        overflow: auto;
+        list-style: none;
+      }
+      .file {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 5px 8px;
+        border: none;
+        border-radius: 5px;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .file:hover {
+        background: var(--hover);
+      }
+      .file[aria-current="true"] {
+        background: var(--selected);
+      }
+      .file .names {
+        flex: 1;
+        min-width: 0;
+        line-height: 1.3;
+      }
+      .file .names span {
+        display: block;
+      }
+      .file .names .muted {
+        font-size: 11px;
+      }
+      .file .n {
+        color: var(--muted);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      .mark {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        border: 1.5px solid var(--conflict-open);
+        border-radius: 50%;
+      }
+      .mark.ready {
+        border-color: var(--status-added);
+      }
+      .mark.done {
+        border-color: var(--status-added);
+        background: var(--status-added);
+        color: var(--on-status);
+      }
+
+      /* ---------- One file ---------- */
+      .work {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .filebar {
+        min-height: 44px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .filebar .path {
+        font-weight: 600;
+      }
+      .sides {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        min-height: 90px;
+      }
+      .side {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .side + .side {
+        border-left: 1px solid var(--border);
+      }
+      .sidehead {
+        gap: 8px;
+        min-height: 36px;
+        padding: 0 10px 0 8px;
+        border-top: 2px solid var(--c);
+        border-bottom: 1px solid var(--border);
+        background: var(--toolbar);
+      }
+      .a {
+        --c: var(--ours);
+        --tint: var(--ours-bg);
+        --strong: var(--ours-strong);
+        --word: var(--ours-word);
+      }
+      .b {
+        --c: var(--theirs);
+        --tint: var(--theirs-bg);
+        --strong: var(--theirs-strong);
+        --word: var(--theirs-word);
+      }
+      .badge {
+        display: inline-grid;
+        flex: none;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 4px;
+        background: var(--c);
+        color: var(--bg);
+        font: 700 10px/1 var(--mono);
+      }
+      .sidehead label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        cursor: pointer;
+      }
+      .sidehead strong {
+        color: var(--c);
+      }
+      .sidehead .muted {
+        font-size: 12px;
+      }
+
+      input[type="checkbox"],
+      input[type="radio"] {
+        appearance: none;
+        -webkit-appearance: none;
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        border: 1.5px solid var(--c);
+        border-radius: 3px;
+        background: var(--bg);
+        cursor: pointer;
+      }
+      input[type="radio"] {
+        border-radius: 50%;
+      }
+      input:checked,
+      input[type="checkbox"]:indeterminate {
+        background: var(--c);
+      }
+      input[type="checkbox"]:checked::after {
+        content: "";
+        width: 4px;
+        height: 8px;
+        margin-top: -2px;
+        border: solid var(--bg);
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+      }
+      input[type="checkbox"]:indeterminate::after {
+        content: "";
+        width: 8px;
+        height: 2px;
+        background: var(--bg);
+      }
+      input[type="radio"]:checked::after {
+        content: "";
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--bg);
+      }
+
+      /* ---------- Code ---------- */
+      .code {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        font: 12px/20px var(--mono);
+        font-variant-ligatures: none;
+      }
+      .lines {
+        width: max-content;
+        min-width: 100%;
+        padding-bottom: 20px;
+      }
+      .r {
+        display: flex;
+        height: 20px;
+      }
+      .g {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 6px;
+        width: 62px;
+        padding: 0 8px 0 10px;
+        background: var(--bg);
+        color: var(--line-number);
+      }
+      .g i {
+        flex: 1;
+        font-style: normal;
+        text-align: right;
+      }
+      .t {
+        flex: 1;
+        padding: 0 16px 0 8px;
+        white-space: pre;
+        tab-size: 2;
+      }
+      .fill {
+        background: repeating-linear-gradient(135deg, transparent 0 5px, var(--filler) 5px 7px);
+      }
+      .fill .g {
+        background: none;
+      }
+      /* Changed on this side alone: merged without asking. */
+      .auto .t {
+        background: var(--tint);
+      }
+      .auto .g {
+        box-shadow: inset 3px 0 var(--c);
+      }
+      .blk {
+        position: relative;
+      }
+      .blk::before {
+        content: "";
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        float: left;
+        width: 3px;
+        height: var(--h);
+        margin-right: -3px;
+        background: var(--conflict-open);
+      }
+      .blk.done::before {
+        background: var(--conflict-done);
+      }
+      .blk .r:not(.fill) {
+        cursor: pointer;
+      }
+      .blk .r:not(.fill) .t {
+        background: var(--tint);
+      }
+      .blk .r:not(.fill):hover .t {
+        background: linear-gradient(var(--hover-faint), var(--hover-faint)), var(--tint);
+      }
+      .blk .r.on .t {
+        background: var(--strong) !important;
+      }
+      .blk.done .r:not(.on):not(.fill):not(.h) .t {
+        color: var(--muted);
+        background: none;
+      }
+      .blk.done .r:not(.on) .t mark {
+        background: none;
+      }
+      .r.h,
+      .r.h .g {
+        height: 24px;
+        line-height: 24px;
+        font-family: Inter, system-ui, sans-serif;
+      }
+      .r.h .t {
+        color: var(--c);
+        font-weight: 600;
+      }
+      .blk.cur .r:first-child {
+        box-shadow: inset 0 1px var(--muted);
+      }
+      .blk.cur .r:last-child {
+        box-shadow: inset 0 -1px var(--muted);
+      }
+      .blk.cur .g {
+        background: var(--chip-hover);
+      }
+      .blk.cur .fill .g {
+        background: none;
+      }
+      mark {
+        border-radius: 2px;
+        background: var(--word);
+        color: inherit;
+      }
+
+      /* ---------- The bar between the sides and the result ---------- */
+      .midbar {
+        position: relative;
+        flex: none;
+        gap: 8px;
+        min-height: 40px;
+        padding: 0 12px;
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        background: var(--toolbar);
+      }
+      .grab {
+        position: absolute;
+        inset: -4px 0 auto;
+        z-index: 5;
+        height: 8px;
+        cursor: row-resize;
+        touch-action: none;
+      }
+      .grab:hover {
+        background: var(--border);
+      }
+      .midbar h2 {
+        margin: 0 8px 0 0;
+        font-size: 13px;
+      }
+      .midbar .state {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .open-text {
+        color: var(--danger);
+      }
+
+      /* ---------- Result ---------- */
+      .result {
+        flex: 1;
+        min-height: 80px;
+      }
+      .ed {
+        display: flex;
+        width: max-content;
+        min-width: 100%;
+        min-height: 100%;
+        padding-bottom: 20px;
+      }
+      .gut {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        flex: none;
+        width: 62px;
+        background: var(--bg);
+      }
+      .gut div {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 20px;
+        padding: 0 8px 0 10px;
+        color: var(--line-number);
+      }
+      .gut div i {
+        flex: 1;
+        font-style: normal;
+        text-align: right;
+      }
+      .gut .badge {
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+        font-size: 9px;
+      }
+      .gut .pen {
+        color: var(--text-soft);
+      }
+      .gut .bar-open {
+        box-shadow: inset 3px 0 var(--conflict-open);
+      }
+      .gut .bar-done {
+        box-shadow: inset 3px 0 var(--conflict-done);
+      }
+      .gut .cur {
+        background: var(--chip-hover);
+      }
+      .paper {
+        position: relative;
+        flex: 1;
+      }
+      .back div {
+        height: 20px;
+        padding: 0 16px 0 8px;
+        color: transparent;
+        white-space: pre;
+        tab-size: 2;
+      }
+      .back .from {
+        background: var(--tint);
+      }
+      .back .typed {
+        background: var(--typed-bg);
+      }
+      .back .ask {
+        background: var(--conflict-open-bg);
+        color: var(--danger);
+        font-family: Inter, system-ui, sans-serif;
+      }
+      .back .none {
+        background: var(--typed-bg);
+        color: var(--muted);
+        font-family: Inter, system-ui, sans-serif;
+      }
+      .back .first {
+        box-shadow: inset 0 1px var(--muted);
+      }
+      .back .last {
+        box-shadow: inset 0 -1px var(--muted);
+      }
+      .back .first.last {
+        box-shadow:
+          inset 0 1px var(--muted),
+          inset 0 -1px var(--muted);
+      }
+      .paper textarea {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0 16px 0 8px;
+        border: none;
+        outline: none;
+        background: none;
+        color: var(--text);
+        caret-color: var(--text);
+        font: inherit;
+        font-variant-ligatures: none;
+        white-space: pre;
+        tab-size: 2;
+        resize: none;
+        overflow: hidden;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      .result:focus-within {
+        box-shadow: inset 0 0 0 1px var(--muted);
+      }
+
+      /* ---------- Files that can't be mixed line by line ---------- */
+      .whole {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        min-height: 0;
+        padding: 20px;
+        overflow: auto;
+      }
+      .whole > p {
+        max-width: 72ch;
+        margin: 0;
+        color: var(--text-soft);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+        gap: 16px;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border);
+        border-top: 2px solid var(--c);
+        border-radius: 6px;
+        background: var(--panel);
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .card:hover {
+        background: var(--hover);
+      }
+      .card.on {
+        border-color: var(--c);
+        box-shadow: 0 0 0 1px var(--c);
+      }
+      .card header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .card header strong {
+        color: var(--c);
+      }
+      .card .pic {
+        display: grid;
+        flex: 1;
+        place-items: center;
+        min-height: 200px;
+        padding: 16px;
+        background: var(--bg);
+      }
+      .card .code {
+        max-height: 300px;
+        background: var(--bg);
+      }
+      .card footer {
+        padding: 10px 12px;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .big {
+        color: var(--text-soft);
+        font-size: 22px;
+        font-weight: 600;
+        text-align: center;
+      }
+      .big small {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 400;
+      }
+
+      /* ---------- Finish ---------- */
+      .finish {
+        flex: 1;
+        padding: 40px 24px;
+        overflow: auto;
+      }
+      .finish > div {
+        max-width: 560px;
+        margin: 0 auto;
+      }
+      .finish h1 {
+        margin: 0 0 6px;
+        font-size: 22px;
+        letter-spacing: -0.01em;
+      }
+      .finish ul {
+        margin: 20px 0;
+        padding: 0;
+        border-top: 1px solid var(--border);
+        list-style: none;
+      }
+      .finish li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .finish .btn.go {
+        height: 34px;
+        padding: 0 16px;
+      }
+
+      /* ---------- Dialog and toast ---------- */
+      .veil {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        place-items: center;
+        background: var(--overlay);
+      }
+      .dialog {
+        width: min(400px, calc(100vw - 32px));
+        padding: 18px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--toolbar);
+        box-shadow: 0 16px 40px var(--shadow);
+      }
+      .dialog h2 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .dialog p {
+        margin: 0 0 16px;
+        color: var(--text-soft);
+      }
+      .dialog div {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 20px;
+        z-index: 30;
+        max-width: calc(100vw - 32px);
+        padding: 8px 14px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--chip);
+        box-shadow: 0 8px 24px var(--shadow);
+        transform: translateX(-50%);
+      }
+
+      @media (max-width: 1000px) {
+        .wide {
+          display: none !important;
+        }
+      }
+      @media (max-width: 760px) {
+        .body {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        .files {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+        .files header {
+          padding: 8px 12px 4px;
+        }
+        .files ul {
+          display: flex;
+          overflow-x: auto;
+        }
+        .file {
+          width: auto;
+          max-width: 190px;
+        }
+        .filebar,
+        .opbar,
+        .midbar {
+          flex-wrap: wrap;
+          gap: 6px;
+          padding-block: 6px;
+        }
+        .g,
+        .gut {
+          width: 52px;
+        }
+        .g,
+        .gut div {
+          gap: 2px;
+          padding: 0 6px 0 8px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mock" role="group" aria-label="Mockup controls">
+      <strong>Mockup</strong>
+      <span class="seg" id="ops" role="group" aria-label="Operation"></span>
+      <span class="seg" id="looks" role="group" aria-label="Theme"></span>
+      <button class="reset" id="reset">Start the mockup over</button>
+    </div>
+    <div class="tabs"><span>corner-shop</span></div>
+    <div class="opbar" id="opbar"></div>
+    <div class="body">
+      <nav class="files" aria-label="Files in conflict">
+        <header id="progress"></header>
+        <ul id="files"></ul>
+      </nav>
+      <main class="work" id="work">
+        <div class="filebar" id="filebar"></div>
+        <div class="sides" id="sides">
+          <section class="side a" id="sideA">
+            <div class="sidehead" id="headA"></div>
+            <div class="code" id="codeA" tabindex="-1"><div class="lines"></div></div>
+          </section>
+          <section class="side b" id="sideB">
+            <div class="sidehead" id="headB"></div>
+            <div class="code" id="codeB" tabindex="-1"><div class="lines"></div></div>
+          </section>
+        </div>
+        <div class="midbar" id="midbar">
+          <div class="grab" id="grab" title="Drag to resize"></div>
+          <div id="midbody" style="display: contents"></div>
+        </div>
+        <div class="code result" id="result">
+          <div class="ed">
+            <div class="gut" id="gut"></div>
+            <div class="paper">
+              <div class="back" id="back" aria-hidden="true"></div>
+              <textarea id="text" spellcheck="false" wrap="off" aria-label="Result"></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="whole" id="whole"></div>
+        <div class="finish" id="finish"></div>
+      </main>
+    </div>
+    <div class="veil" id="veil" hidden></div>
+    <div class="toast" id="toast" role="status" hidden></div>
+
+    <script>
+      {
+        // ---------- Sample files ----------
+        // @@a: only A changed these lines (A's, then B's). @@b: only B did.
+        // @@x: both did, so it's a conflict. @@= splits the sides, @@. ends it.
+        const TOTALS = `import { formatMoney } from "../lib/money";
+@@a
+import { taxRateFor } from "./tax";
+@@=
+@@.
+import type { Cart, CartLine, Customer } from "./types";
+
+@@x
+/** Orders of this much or more ship free, in cents. */
+const FREE_SHIPPING_FROM = 7500;
+const SHIPPING_FLAT = 690;
+@@=
+/** Orders of this much or more ship free, in cents. */
+const FREE_SHIPPING_FROM = 5000;
+const SHIPPING_FLAT = 590;
+/** Guests can't place orders larger than this. */
+const GUEST_ORDER_LIMIT = 50000;
+@@.
+
+/** What one line costs before any discount. */
+export function lineTotal(line: CartLine): number {
+  return line.unitPrice * line.quantity;
+}
+
+/** The sum of every line, in cents. */
+export function subtotal(cart: Cart): number {
+  return cart.lines.reduce((sum, line) => sum + lineTotal(line), 0);
+}
+
+/** How many items are in the cart, counting each unit. */
+export function itemCount(cart: Cart): number {
+  return cart.lines.reduce((sum, line) => sum + line.quantity, 0);
+}
+
+@@x
+/** Takes the best discount the customer has, never more than the cap. */
+export function discountFor(cart: Cart, customer: Customer): number {
+  const best = Math.max(0, ...customer.discounts.map((d) => d.percent));
+  const amount = Math.round((subtotal(cart) * best) / 100);
+  return Math.min(amount, cart.discountCap);
+}
+@@=
+/** Guests have no account, so they have no discounts either. */
+export function discountFor(cart: Cart, customer: Customer | null): number {
+  if (!customer) return 0;
+  const best = customer.discounts[0]?.percent ?? 0;
+  return Math.round((subtotal(cart) * best) / 100);
+}
+@@.
+
+/** Shipping for the cart, free above the threshold. */
+export function shippingFor(cart: Cart): number {
+  if (cart.lines.length === 0) return 0;
+  return subtotal(cart) >= FREE_SHIPPING_FROM ? 0 : SHIPPING_FLAT;
+}
+
+@@b
+/** Why a cart can't be bought yet, or null when it can. */
+export function problemWith(cart: Cart): string | null {
+  return cart.lines.length === 0 ? "Your cart is empty." : null;
+}
+@@=
+/** Why a cart can't be bought yet, or null when it can. */
+export function problemWith(cart: Cart, customer: Customer | null): string | null {
+  if (cart.lines.length === 0) return "Your cart is empty.";
+  if (!customer && subtotal(cart) > GUEST_ORDER_LIMIT) {
+    return "Sign in to place an order this large.";
+  }
+  return null;
+}
+@@.
+
+/** Everything the summary panel shows. */
+@@b
+export function summarize(cart: Cart, customer: Customer) {
+@@=
+export function summarize(cart: Cart, customer: Customer | null) {
+@@.
+  const goods = subtotal(cart);
+  const discount = discountFor(cart, customer);
+  const shipping = shippingFor(cart);
+@@a
+  const tax = Math.round((goods - discount) * taxRateFor(cart.region));
+  const total = goods - discount + shipping + tax;
+@@=
+  const total = goods - discount + shipping;
+@@.
+
+  return {
+    items: itemCount(cart),
+    subtotal: formatMoney(goods),
+    discount: formatMoney(discount),
+    shipping: shipping === 0 ? "Free" : formatMoney(shipping),
+@@x
+    tax: formatMoney(tax),
+    taxNote: cart.region.taxIncluded ? "Included" : "Added at checkout",
+@@=
+    isGuest: customer === null,
+@@.
+    total: formatMoney(total),
+  };
+}
+
+/** Whether two carts would cost the same, so the summary can skip a redraw. */
+export function sameTotals(a: Cart, b: Cart): boolean {
+  return subtotal(a) === subtotal(b) && a.region.code === b.region.code;
+}`;
+
+        const FORM = `import { useState } from "react";
+import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
+import { summarize } from "../cart/totals";
+import type { Cart, Customer } from "../cart/types";
+
+interface Props {
+  cart: Cart;
+@@b
+  customer: Customer;
+@@=
+  /** Null when someone checks out without an account. */
+  customer: Customer | null;
+@@.
+  onPlaced: (orderId: string) => void;
+}
+
+export function CheckoutForm({ cart, customer, onPlaced }: Props) {
+@@x
+  const [email, setEmail] = useState(customer.email);
+  const [vatId, setVatId] = useState(customer.vatId ?? "");
+@@=
+  const [email, setEmail] = useState(customer?.email ?? "");
+@@.
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const summary = summarize(cart, customer);
+
+  async function place() {
+    setBusy(true);
+    const response = await fetch("/api/orders", {
+      method: "POST",
+      body: JSON.stringify({ cart: cart.id, email, address }),
+    });
+    const order = await response.json();
+    setBusy(false);
+    onPlaced(order.id);
+  }
+
+  return (
+    <form className="checkout" onSubmit={(e) => e.preventDefault()}>
+      <Field label="Email" value={email} onChange={setEmail} />
+      <Field label="Delivery address" value={address} onChange={setAddress} />
+
+@@x
+      <label className="checkout-news">
+        <input type="checkbox" name="newsletter" />
+        Send me offers once a month
+      </label>
+@@=
+@@.
+
+      <dl className="checkout-summary">
+        <dt>Subtotal</dt>
+        <dd>{summary.subtotal}</dd>
+        <dt>Shipping</dt>
+        <dd>{summary.shipping}</dd>
+@@a
+        <dt>Tax</dt>
+        <dd>{summary.tax}</dd>
+@@=
+@@.
+        <dt>Total</dt>
+        <dd>{summary.total}</dd>
+      </dl>
+
+      <Button onClick={place} disabled={busy}>
+        {busy ? "Placing order…" : "Place order"}
+      </Button>
+    </form>
+  );
+}`;
+
+        const PACKAGE = `{
+  "name": "corner-shop",
+  "private": true,
+  "version": "2.4.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+@@x
+    "tax-rates": "^3.1.0",
+@@=
+    "nanoid": "^5.1.6",
+@@.
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+@@a
+    "typescript": "^5.9.3",
+@@=
+    "typescript": "^5.8.2",
+@@.
+    "vite": "^7.2.4",
+    "vitest": "^4.0.14"
+  }
+}`;
+
+        const BANNER = `import { Link } from "../ui/Link";
+
+/** Shown above the cart to anyone who isn't signed in. */
+@@b
+export function SignInBanner() {
+@@=
+export function SignInBanner({ guestAllowed }: { guestAllowed: boolean }) {
+@@.
+  return (
+    <aside className="banner">
+@@b
+      <Link to="/sign-in">Sign in</Link> to check out.
+@@=
+      <Link to="/sign-in">Sign in</Link>
+      {guestAllowed ? " or carry on as a guest." : " to check out."}
+@@.
+    </aside>
+  );
+}`;
+
+        const FILES = [
+          { path: "src/cart/totals.ts", text: TOTALS },
+          { path: "src/checkout/CheckoutForm.tsx", text: FORM },
+          { path: "package.json", text: PACKAGE },
+          { path: "public/empty-cart.png", whole: "binary" },
+          { path: "src/cart/SignInBanner.tsx", whole: "deleted", text: BANNER },
+          { path: "data/regions.json", whole: "large" },
+        ];
+
+        // ---------- Wording for each operation ----------
+        const FEATURE = "feature/guest-checkout";
+        const OPS = {
+          merge: {
+            label: "Merge",
+            title: `Merging <code>${FEATURE}</code> into <code>main</code>`,
+            a: ["main", "the branch you're on"],
+            b: [FEATURE, "being merged in"],
+            finish: "Commit merge",
+            finished: `${FEATURE} is merged into main.`,
+            before: "before the merge",
+          },
+          rebase: {
+            label: "Rebase",
+            title: `Rebasing <code>${FEATURE}</code> onto <code>main</code> <span class="muted">· commit 2 of 4</span>`,
+            a: ["main", "the branch you're rebasing onto"],
+            b: ["Let guests check out", "your commit being replayed, 3f2a91c"],
+            finish: "Continue rebase",
+            finished: "Commit 2 of 4 is replayed. The rebase carries on with the next one.",
+            before: "before the rebase",
+          },
+          "cherry-pick": {
+            label: "Cherry-pick",
+            title: "Cherry-picking <code>3f2a91c</code> onto <code>main</code>",
+            a: ["main", "the branch you're on"],
+            b: ["Let guests check out", "the commit being copied, 3f2a91c"],
+            finish: "Commit cherry-pick",
+            finished: "3f2a91c is copied onto main.",
+            before: "before the cherry-pick",
+          },
+          revert: {
+            label: "Revert",
+            title: "Reverting <code>8c1d02e</code> on <code>main</code>",
+            a: ["main", "the branch you're on"],
+            b: ["Before 8c1d02e", "how it was before “Add tax to the cart”"],
+            finish: "Commit revert",
+            finished: "8c1d02e is reverted on main.",
+            before: "before the revert",
+          },
+        };
+
+        // ---------- Small helpers ----------
+        const $ = (id) => document.getElementById(id);
+        const esc = (s) =>
+          s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+        const s = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+        const ROW = 20;
+        const HEAD = 24;
+        const PATHS = {
+          back: "M15 18l-6-6 6-6",
+          up: "M6 15l6-6 6 6",
+          down: "M6 9l6 6 6-6",
+          check: "M5 12l5 5 9-10",
+          undo: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+          redo: "M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
+          pencil: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+          swap: "M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4",
+        };
+        const icon = (name, size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
+        const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+        const key = (k) => (mac ? { mod: "⌘", alt: "⌥", shift: "⇧" }[k] : { mod: "Ctrl+", alt: "Alt+", shift: "Shift+" }[k]);
+
+        /** Splits a sample into segments: {kind: "=" | "a" | "b" | "x", a: lines, b: lines}. */
+        function parse(text) {
+          const segs = [];
+          let seg = null;
+          let side = null;
+          const common = () => {
+            seg = { kind: "=", a: [], b: [] };
+            segs.push(seg);
+            side = null;
+          };
+          common();
+          for (const line of text.split("\n")) {
+            const m = /^@@([abx=.])$/.exec(line);
+            if (!m) {
+              if (side !== "b") seg.a.push(line);
+              if (side !== "a") seg.b.push(line);
+            } else if (m[1] === "=") side = "b";
+            else if (m[1] === ".") common();
+            else {
+              seg = { kind: m[1], a: [], b: [] };
+              segs.push(seg);
+              side = "a";
+            }
+          }
+          return segs.filter((x) => x.kind !== "=" || x.a.length > 0);
+        }
+
+        // ---------- State ----------
+        // A file's result is one entry per segment: {rows, empty}. A row is
+        // {s: "=" | "a" | "b" | "t", i, t}: where it came from (t is typed),
+        // its place on that side, and its text. A conflict with no rows is
+        // open unless `empty` says whose removal was taken, or "none".
+        let op = "merge";
+        let at = 0;
+        let finished = null;
+        let files;
+        let lastTick = null;
+
+        const OPEN = { rows: [], empty: null };
+        function start() {
+          files = FILES.map((f) => {
+            const segs = f.text ? parse(f.text) : [];
+            const now = f.whole
+              ? { choice: null }
+              : segs.map((g) => {
+                  if (g.kind === "x") return OPEN;
+                  const from = g.kind === "b" ? "b" : "a";
+                  return { rows: g[from].map((t, i) => ({ s: g.kind, i, t })), empty: null };
+                });
+            const xs = segs.flatMap((g, i) => (g.kind === "x" ? [i] : []));
+            return { ...f, segs, xs, now, saved: null, undo: [], redo: [], cur: 0, typedAt: 0 };
+          });
+          at = 0;
+          finished = null;
+        }
+        const file = () => files[at];
+        const settled = (st) => st.rows.length > 0 || st.empty !== null;
+        const total = (f) => (f.whole ? 1 : f.xs.length);
+        const left = (f) => (f.whole ? (f.now.choice ? 0 : 1) : f.xs.filter((i) => !settled(f.now[i])).length);
+        const done = (f) => f.saved !== null && f.saved === f.now;
+        const name = (side) => OPS[op][side][0];
+
+        /** Changes the open file's result, keeping the old one for undo. */
+        function change(next, typing = false) {
+          const f = file();
+          const now = Date.now();
+          // A burst of typing undoes as one step.
+          if (!(typing && now - f.typedAt < 800 && f.undo.length)) f.undo.push(f.now);
+          f.typedAt = typing ? now : 0;
+          f.redo = [];
+          f.now = next;
+        }
+        const setSeg = (i, st) => change(file().now.map((old, j) => (j === i ? st : old)));
+
+        function step(from, to) {
+          const f = file();
+          if (!f[from].length) return;
+          f[to].push(f.now);
+          f.now = f[from].pop();
+          f.typedAt = 0;
+          draw();
+          settle();
+        }
+
+        const has = (st, side, i) => st.rows.some((r) => r.s === side && r.i === i);
+
+        /** How much of a side's lines are in a conflict's result: none, some or all. */
+        function ticked(f, seg, side) {
+          const st = f.now[seg];
+          const lines = f.segs[seg][side];
+          if (lines.length === 0) return st.empty === side ? "all" : "none";
+          const n = lines.filter((_, i) => has(st, side, i)).length;
+          return n === 0 ? "none" : n === lines.length ? "all" : "some";
+        }
+
+        /** Adds or removes one line. New lines go last, but never out of order within their side. */
+        function withLine(st, lines, side, i, on) {
+          if (!on) return { rows: st.rows.filter((r) => !(r.s === side && r.i === i)), empty: null };
+          if (has(st, side, i)) return st;
+          const rows = [...st.rows];
+          const later = rows.findIndex((r) => r.s === side && r.i > i);
+          rows.splice(later < 0 ? rows.length : later, 0, { s: side, i, t: lines[i] });
+          return { rows, empty: null };
+        }
+        function withSide(f, st, seg, side, on) {
+          const lines = f.segs[seg][side];
+          // A side that removed the lines adds nothing to the other side's.
+          if (lines.length === 0) return st.rows.length ? st : { rows: [], empty: on ? side : null };
+          return lines.reduce((acc, _, i) => withLine(acc, lines, side, i, on), st);
+        }
+
+        // ---------- Drawing ----------
+        /** Marks the words that differ between two similar lines. */
+        function words(mine, other) {
+          if (other === undefined || mine === other) return esc(mine);
+          const cut = (t) => t.match(/\w+|\s+|[^\w\s]/g) ?? [];
+          const x = cut(mine);
+          const y = cut(other);
+          const n = x.map(() => new Array(y.length + 1).fill(0));
+          n.push(new Array(y.length + 1).fill(0));
+          for (let i = x.length - 1; i >= 0; i--)
+            for (let j = y.length - 1; j >= 0; j--)
+              n[i][j] = x[i] === y[j] ? n[i + 1][j + 1] + 1 : Math.max(n[i + 1][j], n[i][j + 1]);
+          const size = (t) => t.replace(/\s/g, "").length;
+          let out = "";
+          let alike = 0;
+          let i = 0;
+          let j = 0;
+          while (i < x.length) {
+            if (j < y.length && x[i] === y[j]) {
+              alike += size(x[i]);
+              out += esc(x[i++]);
+              j++;
+            } else if (j < y.length && n[i][j + 1] >= n[i + 1][j]) j++;
+            else out += `<mark>${esc(x[i++])}</mark>`;
+          }
+          // Lines with little in common are easier to read without marks.
+          if (alike < 0.6 * Math.max(size(mine), size(other))) return esc(mine);
+          return out.replace(/<\/mark><mark>/g, "");
+        }
+
+        const filler = (n) => `<div class="r fill"><span class="g"></span><span class="t"></span></div>`.repeat(n);
+
+        function sideLines(f, side) {
+          const other = side === "a" ? "b" : "a";
+          let no = 0;
+          let x = -1;
+          return f.segs
+            .map((g, k) => {
+              const rows = Math.max(g.a.length, g.b.length);
+              const pad = filler(rows - g[side].length);
+              if (g.kind !== "x") {
+                const auto = g.kind === side;
+                const title = auto
+                  ? ` title="Only ${esc(name(side))} changed these lines, so they're in the result already."`
+                  : "";
+                return (
+                  g[side]
+                    .map(
+                      (t) =>
+                        `<div class="r${auto ? " auto" : ""}"${title}><span class="g"><i>${++no}</i></span><span class="t">${esc(t)}</span></div>`,
+                    )
+                    .join("") + pad
+                );
+              }
+              x++;
+              const st = f.now[k];
+              const n = g[side].length;
+              const all = ticked(f, k, side);
+              const what = n === 0 ? "Take this side, which has no lines here" : n === 1 ? "Take this line" : `Take these ${n} lines`;
+              const lines = g[side]
+                .map((t, i) => {
+                  const on = has(st, side, i);
+                  return `<div class="r${on ? " on" : ""}" data-i="${i}"><span class="g"><input type="checkbox" data-k="${side}${k}.${i}" aria-label="Line ${no + 1} from ${esc(name(side))}"${on ? " checked" : ""}><i>${++no}</i></span><span class="t">${words(t, g[other][i])}</span></div>`;
+                })
+                .join("");
+              return `<div class="blk${settled(st) ? " done" : ""}${x === f.cur ? " cur" : ""}" data-seg="${k}" data-x="${x}" style="--h:${HEAD + rows * ROW}px"><div class="r h${all === "all" ? " on" : ""}"><span class="g"><input type="checkbox" data-k="${side}${k}" data-tri="${all}" aria-label="${what}, conflict ${x + 1}"></span><span class="t">${what}</span></div>${lines}${pad}</div>`;
+            })
+            .join("");
+        }
+
+        /** The result as drawn: every row, with one blank row for a conflict that has none. */
+        function flat(f) {
+          return f.now.flatMap((st, seg) => {
+            if (f.segs[seg].kind === "x" && st.rows.length === 0) return [{ seg, row: null, t: "" }];
+            return st.rows.map((row) => ({ seg, row, t: row.t }));
+          });
+        }
+
+        function drawResult(f) {
+          let no = 0;
+          const all = flat(f);
+          const gut = [];
+          const back = [];
+          all.forEach(({ seg, row }, n) => {
+            const x = f.xs.indexOf(seg);
+            const cur = x === f.cur;
+            const edge = cur ? `${all[n - 1]?.seg !== seg ? " first" : ""}${all[n + 1]?.seg !== seg ? " last" : ""}` : "";
+            const bar = x < 0 ? "" : `${settled(f.now[seg]) ? "bar-done" : "bar-open"}${cur ? " cur" : ""}`;
+            if (!row) {
+              const open = f.now[seg].empty === null;
+              gut.push(`<div class="${bar}"></div>`);
+              back.push(
+                `<div class="${open ? "ask" : "none"}${edge}">${open ? `Conflict ${x + 1}: tick lines above, or type here` : "No lines here"}</div>`,
+              );
+              return;
+            }
+            const from = { a: "a", b: "b" }[row.s];
+            const mark = from
+              ? `<span class="badge ${from}" title="From ${esc(name(from))}">${from.toUpperCase()}</span>`
+              : row.s === "t"
+                ? `<span class="pen" title="Typed by you">${icon("pencil", 12)}</span>`
+                : "";
+            gut.push(`<div class="${bar}">${mark}<i>${++no}</i></div>`);
+            back.push(`<div class="${from ? `from ${from}` : row.s === "t" ? "typed" : ""}${edge}">${esc(row.t)}</div>`);
+          });
+          $("gut").innerHTML = gut.join("");
+          $("back").innerHTML = back.join("");
+          const value = all.map((r) => r.t).join("\n");
+          const box = $("text");
+          if (box.value !== value) {
+            const caret = box.selectionStart;
+            box.value = value;
+            box.setSelectionRange(caret, caret);
+          }
+        }
+
+        /** Says in a few words what a conflict's result is made of. */
+        function describe(f, seg) {
+          const st = f.now[seg];
+          if (!settled(st)) return `<span class="open-text">Nothing chosen yet</span>`;
+          if (st.empty === "none") return `<span class="muted">Both sides left out</span>`;
+          const chip = (c) => `<span class="badge ${c}">${c.toUpperCase()}</span>`;
+          if (st.empty) return `${chip(st.empty)}<span class="muted">removes these lines</span>`;
+          const runs = st.rows.map((r) => r.s).filter((c, i, all) => c !== "t" && c !== all.slice(0, i).findLast((d) => d !== "t"));
+          const typed = st.rows.filter((r) => r.s === "t").length;
+          const parts = runs.length > 4 ? ["a", "b"].map(chip).join("mixed with") : runs.map(chip).join(`<span class="muted">then</span>`);
+          return parts + (typed ? `<span class="muted">${runs.length ? "+ " : ""}${s(typed, "line")} typed</span>` : "");
+        }
+
+        function drawMid(f) {
+          const seg = f.xs[f.cur];
+          const st = f.now[seg];
+          const both = ["a", "b"].every((c) => st.rows.some((r) => r.s === c));
+          $("midbody").innerHTML = `<h2>Result</h2>
+            <button class="btn small icon" style="width:24px" data-do="prev" data-k="prev" aria-label="Previous conflict" title="Previous conflict (${key("alt")}↑)"${f.cur === 0 ? " disabled" : ""}>${icon("up")}</button>
+            <button class="btn small icon" style="width:24px" data-do="next" data-k="next" aria-label="Next conflict" title="Next conflict (${key("alt")}↓)"${f.cur === f.xs.length - 1 ? " disabled" : ""}>${icon("down")}</button>
+            <span style="white-space:nowrap">Conflict ${f.cur + 1} of ${f.xs.length}</span>
+            <span class="state">${describe(f, seg)}</span>
+            <span class="grow"></span>
+            ${both ? `<button class="btn small" data-do="swap" data-k="swap">${icon("swap", 12)}Swap order</button>` : ""}
+            ${settled(st) ? `<button class="btn small" data-do="clear" data-k="clear">Clear</button>` : `<button class="btn small" data-do="none" data-k="none" title="Take neither side's lines">Leave both out</button>`}`;
+        }
+
+        function drawBar(f) {
+          const n = left(f);
+          const others = files.filter((g) => g !== f && !done(g)).length;
+          const label = done(f) ? (others ? "Open next file" : "Finish") : others ? "Save and open next" : "Save and finish";
+          const word = f.whole
+            ? ""
+            : n
+              ? `<button class="link" data-do="open" data-k="open" title="Go to the next one">${s(n, "conflict")} left</button>`
+              : `<span style="color:var(--ok);white-space:nowrap">${done(f) ? "Saved" : "Ready to save"}</span>`;
+          $("filebar").innerHTML = `<span class="path cut grow" title="${f.path}">${f.path}</span>${word}
+            <button class="btn icon" data-do="undo" data-k="undo" aria-label="Undo" title="Undo (${key("mod")}Z)"${f.undo.length ? "" : " disabled"}>${icon("undo", 16)}</button>
+            <button class="btn icon" data-do="redo" data-k="redo" aria-label="Redo" title="Redo (${key("shift")}${key("mod")}Z)"${f.redo.length ? "" : " disabled"}>${icon("redo", 16)}</button>
+            <button class="btn go" data-do="save" data-k="save" title="${n ? (f.whole ? "Choose a version first" : "Settle every conflict first") : `Save the file and mark it resolved (${key("mod")}S)`}"${n ? " disabled" : ""}>${label}</button>`;
+        }
+
+        function drawHead(f, side) {
+          const states = f.xs.map((seg) => ticked(f, seg, side));
+          const tri = states.every((t) => t === "all") ? "all" : states.every((t) => t === "none") ? "none" : "some";
+          const [who, what] = OPS[op][side];
+          $(side === "a" ? "headA" : "headB").innerHTML =
+            `<label title="Take ${esc(who)}'s lines in every conflict. Changes that don't clash stay in from both sides."><input type="checkbox" data-k="file${side}" data-side="${side}" data-tri="${tri}" aria-label="Take ${esc(who)} in every conflict"><span class="badge">${side.toUpperCase()}</span><strong class="cut">${esc(who)}</strong></label><span class="muted cut">${esc(what)}</span>`;
+        }
+
+        const CART = (full) =>
+          `<svg width="160" height="140" viewBox="0 0 160 140" style="stroke-width:5" role="img" aria-label="${full ? "Cart with a sad face" : "Plain cart outline"}"><path d="M18 24h18l16 66h66l14-46H42"/><circle cx="62" cy="110" r="8"/><circle cx="108" cy="110" r="8"/>${full ? '<path d="M70 56v6M100 56v6M74 78q11-9 22 0"/>' : ""}</svg>`;
+
+        function drawWhole(f) {
+          // A commit's title needs quotes to read as a name in a sentence.
+          const who = (c) => `<strong class="${c}" style="color:var(--c)">${/ /.test(name(c)) ? `“${esc(name(c))}”` : esc(name(c))}</strong>`;
+          const card = (side, verb, body, foot) => {
+            const on = f.now.choice === side;
+            return `<label class="card ${side}${on ? " on" : ""}"><header><input type="radio" name="whole" data-choice="${side}" data-k="pick${side}"${on ? " checked" : ""}><span class="badge">${side.toUpperCase()}</span><strong class="cut">${esc(name(side))}</strong><span class="grow"></span><span style="white-space:nowrap">${verb}</span></header>${body}<footer>${foot}</footer></label>`;
+          };
+          const pic = (html) => `<div class="pic">${html}</div>`;
+          let intro;
+          let cards;
+          if (f.whole === "binary") {
+            intro = "Both sides changed this image. It can't be mixed line by line, so choose the one to keep.";
+            cards =
+              card("a", "Keep this one", pic(CART(false)), "160 × 140 · 4.1 KB · changed 3 days ago") +
+              card("b", "Keep this one", pic(CART(true)), "160 × 140 · 5.6 KB · changed yesterday");
+          } else if (f.whole === "deleted") {
+            intro = `${who("a")} deleted this file, and ${who("b")} changed it. Choose whether it stays.`;
+            cards =
+              card("a", "Delete the file", pic(`<div class="big">Deleted<small>in “Merge the two sign-in prompts”, 5 days ago</small></div>`), "Nothing is kept from B’s changes.") +
+              card("b", "Keep the file", `<div class="code"><div class="lines">${sideLines(f, "b")}</div></div>`, "The highlighted lines are what B changed.");
+          } else {
+            intro = "This file is too large to show here. Take one side's version, or sort it out in your editor and mark it resolved.";
+            cards =
+              card("a", "Take this version", pic(`<div class="big">6.3 MB<small>214,880 lines · 12 changed</small></div>`), "Changed 2 days ago in “Update tax regions”") +
+              card("b", "Take this version", pic(`<div class="big">6.2 MB<small>214,102 lines · 3 changed</small></div>`), "Changed yesterday in “Let guests check out”");
+          }
+          const editor =
+            f.whole === "large"
+              ? `<div style="display:flex;gap:8px"><button class="btn" data-do="editor">Open in editor</button><button class="btn" data-do="marked"${f.now.choice === "e" ? " disabled" : ""}>${f.now.choice === "e" ? "Marked resolved" : "Mark resolved as it is"}</button></div>`
+              : "";
+          $("whole").innerHTML = `<p>${intro}</p><div class="cards">${cards}</div>${editor}`;
+        }
+
+        /** How a file was settled, for the last screen. */
+        function outcome(f) {
+          const badge = (c) => `<span class="badge ${c}">${c.toUpperCase()}</span>`;
+          if (f.whole === "deleted" && f.now.choice === "a") return `${badge("a")} Deleted`;
+          if (f.now.choice === "e") return "Resolved in your editor";
+          if (f.whole) return `${badge(f.now.choice)} Whole file`;
+          const rows = f.xs.flatMap((i) => f.now[i].rows);
+          const got = ["a", "b"].filter((c) => rows.some((r) => r.s === c)).map(badge);
+          if (f.now.some((st) => st.rows.some((r) => r.s === "t"))) got.push("typed");
+          return got.join(" ") || "Lines removed";
+        }
+
+        function drawFinish() {
+          const o = OPS[op];
+          $("finish").innerHTML = finished
+            ? `<div><h1>${finished === "done" ? "All done" : "Aborted"}</h1><p class="muted">${finished === "done" ? o.finished : `Everything is back as it was ${o.before}.`} In the app you'd be back at the graph now.</p><button class="btn" data-do="restart">Start the mockup over</button></div>`
+            : `<div><h1>Every conflict is settled</h1><p class="muted">Open any file on the left to look it over or change your mind.</p><ul>${files
+                .map((f) => `<li><span class="mark done">${icon("check", 10)}</span><span class="cut grow">${f.path}</span><span class="state" style="display:flex;gap:5px;align-items:center">${outcome(f)}</span></li>`)
+                .join("")}</ul><button class="btn go" data-do="finish" data-k="finish">${o.finish}</button></div>`;
+        }
+
+        function draw() {
+          const focused = document.activeElement?.dataset?.k;
+          const o = OPS[op];
+          const f = file();
+          const end = at < 0;
+          $("opbar").innerHTML = `<button class="btn" data-do="graph" title="Back to the commit graph. Your choices are kept.">${icon("back")}Graph <kbd>Esc</kbd></button>
+            <span class="cut grow">${o.title}</span>
+            ${op === "merge" ? "" : `<button class="btn" data-do="skip" title="Leave this commit out">Skip commit</button>`}
+            <button class="btn danger" data-do="abort">Abort ${o.label.toLowerCase()}</button>`;
+          $("opbar").hidden = finished !== null;
+          document.querySelector(".files").hidden = finished !== null;
+          document.querySelector(".body").style.display = finished ? "flex" : "";
+          $("work").style.flex = "1";
+
+          const ok = files.filter(done).length;
+          $("progress").innerHTML = `<div><strong>Conflicted files</strong><span class="muted">${ok} of ${files.length}</span></div><div class="bar"><i style="width:${(ok / files.length) * 100}%"></i></div>`;
+          $("files").innerHTML = files
+            .map((g, i) => {
+              const cut = g.path.lastIndexOf("/");
+              const n = left(g);
+              const mark = done(g) ? `<span class="mark done">${icon("check", 10)}</span>` : `<span class="mark${n ? "" : " ready"}"></span>`;
+              const count = done(g) || g.whole ? "" : `${total(g) - n}/${total(g)}`;
+              const title = done(g) ? "Resolved" : n ? `${s(n, "conflict")} left` : "Settled, not saved yet";
+              return `<li><button class="file" data-file="${i}" data-k="f${i}" aria-current="${i === at}" title="${g.path}: ${title}">${mark}<span class="names"><span class="cut">${g.path.slice(cut + 1)}</span>${cut > 0 ? `<span class="cut muted">${g.path.slice(0, cut)}</span>` : ""}</span><span class="n">${count}</span></button></li>`;
+            })
+            .join("");
+
+          const lines = !end && !f.whole;
+          $("filebar").hidden = end;
+          $("sides").hidden = $("midbar").hidden = $("result").hidden = !lines;
+          $("whole").hidden = end || lines;
+          $("finish").hidden = !end;
+          if (end) drawFinish();
+          else {
+            drawBar(f);
+            if (f.whole) drawWhole(f);
+            else {
+              drawHead(f, "a");
+              drawHead(f, "b");
+              $("codeA").firstElementChild.innerHTML = sideLines(f, "a");
+              $("codeB").firstElementChild.innerHTML = sideLines(f, "b");
+              drawMid(f);
+              drawResult(f);
+            }
+          }
+          for (const box of document.querySelectorAll("[data-tri]")) {
+            box.checked = box.dataset.tri === "all";
+            box.indeterminate = box.dataset.tri === "some";
+          }
+          if (focused && document.activeElement?.dataset?.k !== focused)
+            document.querySelector(`[data-k="${focused}"]`)?.focus({ preventScroll: true });
+
+          $("ops").innerHTML = Object.entries(OPS)
+            .map(([k, v]) => `<button data-op="${k}" aria-pressed="${k === op}">${v.label}</button>`)
+            .join("");
+          const look = document.documentElement.dataset.look;
+          $("looks").innerHTML = ["ember", "daylight"]
+            .map((l) => `<button data-look="${l}" aria-pressed="${(look ?? "ember") === l}">${l[0].toUpperCase() + l.slice(1)}</button>`)
+            .join("");
+        }
+
+        // ---------- Scrolling together ----------
+        // Each segment has a height in the sides and another in the result. The
+        // point matched between them slides from the view's top edge to its
+        // bottom edge as you scroll, so both ends line up as well.
+        function tops(f, result) {
+          let y = 0;
+          const all = f.segs.map((g, i) => {
+            const top = y;
+            const conflict = g.kind === "x";
+            y += result
+              ? ROW * Math.max(f.now[i].rows.length, conflict ? 1 : 0)
+              : ROW * Math.max(g.a.length, g.b.length) + (conflict ? HEAD : 0);
+            return top;
+          });
+          all.push(y);
+          return all;
+        }
+        const expected = new WeakMap();
+        function put(el, top) {
+          el.scrollTop = top;
+          expected.set(el, el.scrollTop);
+        }
+        function topFor(el, y) {
+          const max = el.scrollHeight - el.clientHeight;
+          return max <= 0 ? 0 : (y * max) / (max + el.clientHeight);
+        }
+        function sync(from) {
+          const f = file();
+          if (!f || f.whole) return;
+          const [a, b, r] = [$("codeA"), $("codeB"), $("result")];
+          const src = { A: a, B: b, R: r }[from];
+          if (from === "A") put(b, a.scrollTop);
+          if (from === "B") put(a, b.scrollTop);
+          const here = tops(f, from === "R");
+          const there = tops(f, from !== "R");
+          const max = src.scrollHeight - src.clientHeight;
+          const y = src.scrollTop * (1 + (max > 0 ? src.clientHeight / max : 0));
+          let i = f.segs.length - 1;
+          while (i > 0 && here[i] > y) i--;
+          const part = here[i + 1] > here[i] ? Math.min(1, (y - here[i]) / (here[i + 1] - here[i])) : 0;
+          const to = there[i] + part * (there[i + 1] - there[i]);
+          if (from === "R") {
+            put(a, topFor(a, to));
+            put(b, a.scrollTop);
+          } else put(r, topFor(r, to));
+        }
+        for (const [id, from] of [
+          ["codeA", "A"],
+          ["codeB", "B"],
+          ["result", "R"],
+        ])
+          $(id).addEventListener("scroll", () => {
+            const el = $(id);
+            if (Math.abs((expected.get(el) ?? -1) - el.scrollTop) < 1) return;
+            expected.delete(el);
+            sync(from);
+            follow();
+          });
+
+        /** Once the current conflict has scrolled out of sight, the one in view becomes current. */
+        function follow() {
+          const f = file();
+          const el = $("codeA");
+          const t = tops(f, false);
+          const seen = (x) => t[f.xs[x] + 1] > el.scrollTop && t[f.xs[x]] < el.scrollTop + el.clientHeight;
+          if (seen(f.cur)) return;
+          const x = f.xs.findIndex((_, i) => seen(i));
+          if (x >= 0) setCurrent(x);
+        }
+        function setCurrent(x) {
+          const f = file();
+          if (f.cur === x) return;
+          f.cur = x;
+          for (const el of document.querySelectorAll(".blk")) el.classList.toggle("cur", +el.dataset.x === x);
+          drawMid(f);
+          drawResult(f);
+        }
+        function goTo(x) {
+          const f = file();
+          if (f.whole || x < 0 || x >= f.xs.length) return;
+          setCurrent(x);
+          const t = tops(f, false);
+          const seg = f.xs[x];
+          const el = $("codeA");
+          put(el, topFor(el, Math.min((t[seg] + t[seg + 1]) / 2, t[seg] + 100)));
+          if (el.scrollTop > t[seg] - 2 * ROW) put(el, t[seg] - 2 * ROW);
+          settle();
+        }
+        /** Lines the result up with the sides, keeping the current conflict in view. */
+        function settle() {
+          const f = file();
+          if (!f || f.whole) return;
+          sync("A");
+          const el = $("result");
+          const t = tops(f, true);
+          const seg = f.xs[f.cur];
+          if (t[seg + 1] + ROW > el.scrollTop + el.clientHeight) put(el, t[seg + 1] + ROW - el.clientHeight);
+          if (t[seg] - 2 * ROW < el.scrollTop) put(el, t[seg] - 2 * ROW);
+        }
+        function nextOpen(f, after = -1) {
+          const open = f.xs.map((_, x) => x).filter((x) => !settled(f.now[f.xs[x]]));
+          return open.find((x) => x > after) ?? open[0] ?? -1;
+        }
+
+        // ---------- Actions ----------
+        function openFile(i) {
+          at = i;
+          lastTick = null;
+          draw();
+          const f = file();
+          if (f && !f.whole) {
+            $("text").blur();
+            goTo(Math.max(0, nextOpen(f)));
+          }
+        }
+        function save() {
+          const f = file();
+          if (!f || left(f)) return;
+          if (!done(f)) {
+            f.saved = f.now;
+            toast(`${f.path} is resolved`);
+          }
+          const next = [...files.keys()].map((k) => (at + 1 + k) % files.length).find((i) => !done(files[i]));
+          openFile(next ?? -1);
+        }
+        function swap(st) {
+          // Typed lines stay with the line above them.
+          const groups = { a: [], b: [] };
+          const lead = [];
+          let to = lead;
+          for (const r of st.rows) {
+            if (r.s !== "t") to = groups[r.s];
+            to.push(r);
+          }
+          const first = st.rows.find((r) => r.s !== "t").s;
+          const other = first === "a" ? "b" : "a";
+          return { rows: [...lead, ...groups[other], ...groups[first]], empty: null };
+        }
+
+        let toastTimer;
+        function toast(text) {
+          $("toast").textContent = text;
+          $("toast").hidden = false;
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => ($("toast").hidden = true), 2600);
+        }
+        function ask(title, text, yes, run) {
+          const veil = $("veil");
+          veil.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ask"><h2 id="ask">${title}</h2><p>${text}</p><div><button class="btn" data-no>Cancel</button><button class="btn danger fill" data-yes>${yes}</button></div></div>`;
+          veil.hidden = false;
+          veil.querySelector("[data-no]").focus();
+          veil.onclick = (e) => {
+            if (e.target.closest("[data-yes]")) run();
+            if (e.target === veil || e.target.closest("button")) veil.hidden = true;
+          };
+        }
+
+        const ACTIONS = {
+          prev: () => goTo(file().cur - 1),
+          next: () => goTo(file().cur + 1),
+          open: () => goTo(nextOpen(file(), file().cur)),
+          undo: () => step("undo", "redo"),
+          redo: () => step("redo", "undo"),
+          save,
+          swap: () => edit((st) => swap(st)),
+          clear: () => edit(() => OPEN),
+          none: () => edit(() => ({ rows: [], empty: "none" })),
+          graph: () => toast("In the app this goes back to the graph. Your choices are kept."),
+          skip: () => toast("In the app this leaves the commit out and carries on."),
+          editor: () => toast("In the app this opens the file in your editor."),
+          marked: () => {
+            change({ choice: "e" });
+            draw();
+          },
+          abort: () =>
+            ask(
+              `Abort the ${OPS[op].label.toLowerCase()}?`,
+              `Puts the branch and your files back as they were ${OPS[op].before}. Conflicts you've resolved are lost.`,
+              `Abort ${OPS[op].label.toLowerCase()}`,
+              () => {
+                finished = "aborted";
+                at = -1;
+                draw();
+              },
+            ),
+          finish: () => {
+            finished = "done";
+            draw();
+          },
+          restart,
+        };
+        function edit(fn) {
+          const f = file();
+          const seg = f.xs[f.cur];
+          setSeg(seg, fn(f.now[seg]));
+          lastTick = null;
+          draw();
+          settle();
+        }
+        function restart() {
+          start();
+          openFile(0);
+        }
+
+        document.addEventListener("click", (e) => {
+          const t = e.target;
+          const todo = t.closest("[data-do]");
+          if (todo) return ACTIONS[todo.dataset.do]();
+          const entry = t.closest("[data-file]");
+          if (entry) return openFile(+entry.dataset.file);
+          const o = t.closest("[data-op]");
+          if (o) {
+            op = o.dataset.op;
+            finished = null;
+            if (at < 0 && files.some((f) => !done(f))) at = 0;
+            return draw();
+          }
+          const look = t.closest(".mock [data-look]");
+          if (look) {
+            document.documentElement.dataset.look = look.dataset.look;
+            return draw();
+          }
+          if (t.id === "reset") return restart();
+
+          // One of the sides' checkboxes, or a line of a conflict.
+          const f = file();
+          if (!f || f.whole) return;
+          if (t.dataset.side) {
+            const { side } = t.dataset;
+            const on = !f.xs.every((seg) => ticked(f, seg, side) === "all");
+            change(f.now.map((st, seg) => (f.segs[seg].kind === "x" ? withSide(f, st, seg, side, on) : st)));
+            lastTick = null;
+            draw();
+            return settle();
+          }
+          const blk = t.closest(".blk");
+          const row = t.closest(".r");
+          if (!blk || !row || row.classList.contains("fill")) return;
+          const side = blk.closest(".side").classList.contains("a") ? "a" : "b";
+          const seg = +blk.dataset.seg;
+          const lines = f.segs[seg][side];
+          f.cur = +blk.dataset.x;
+          let st = f.now[seg];
+          if (row.classList.contains("h")) {
+            st = withSide(f, st, seg, side, ticked(f, seg, side) !== "all");
+            lastTick = null;
+          } else {
+            const i = +row.dataset.i;
+            if (e.shiftKey && lastTick?.seg === seg && lastTick.side === side) {
+              const [lo, hi] = [Math.min(i, lastTick.i), Math.max(i, lastTick.i)];
+              for (let n = lo; n <= hi; n++) st = withLine(st, lines, side, n, lastTick.on);
+            } else {
+              const on = !has(st, side, i);
+              st = withLine(st, lines, side, i, on);
+              lastTick = { seg, side, i, on };
+            }
+          }
+          setSeg(seg, st);
+          draw();
+          settle();
+        });
+
+        $("whole").addEventListener("change", (e) => {
+          const { choice } = e.target.dataset;
+          if (!choice) return;
+          change({ choice });
+          draw();
+        });
+
+        // ---------- Typing in the result ----------
+        $("text").addEventListener("input", (e) => {
+          const f = file();
+          const old = flat(f);
+          const fresh = e.target.value.split("\n");
+          const caret = e.target.value.slice(0, e.target.selectionStart).split("\n").length - 1;
+          // Everything after the caret's line is as it was.
+          let tail = 0;
+          const same = () => old[old.length - 1 - tail]?.t === fresh[fresh.length - 1 - tail];
+          while (tail < fresh.length - 1 - caret && tail < old.length && same()) tail++;
+          let head = 0;
+          const room = () => Math.min(old.length, fresh.length) - tail;
+          while (head < room() && old[head].t === fresh[head]) head++;
+          let before = false;
+          while (tail < Math.min(old.length, fresh.length) - head && same()) {
+            tail++;
+            before = true;
+          }
+          const gone = old.slice(head, old.length - tail);
+          const added = fresh.slice(head, fresh.length - tail);
+          const home = (gone[0] ?? (before ? old[head] : old[head - 1]) ?? old[0]).seg;
+          const put = added.map((t, i) => {
+            if (gone.length !== added.length) return { seg: home, row: { s: "t", t } };
+            return t === gone[i].t ? gone[i] : { seg: gone[i].seg, row: { s: "t", t } };
+          });
+          const by = f.now.map(() => []);
+          for (const r of [...old.slice(0, head), ...put, ...old.slice(old.length - tail)]) if (r.row) by[r.seg].push(r.row);
+          const next = f.now.map((st, i) => {
+            if (by[i].length === st.rows.length && by[i].every((r, n) => r === st.rows[n])) return st;
+            const cleared = by[i].length === 0 && f.segs[i].kind === "x";
+            return { rows: by[i], empty: cleared ? "none" : null };
+          });
+          change(next, true);
+          const x = f.xs.indexOf(home);
+          if (x >= 0) f.cur = x;
+          draw();
+        });
+        const caretMoved = () => {
+          const f = file();
+          if (!f || f.whole) return;
+          const n = $("text").value.slice(0, $("text").selectionStart).split("\n").length - 1;
+          const x = f.xs.indexOf(flat(f)[n]?.seg);
+          if (x >= 0) setCurrent(x);
+        };
+        $("text").addEventListener("click", caretMoved);
+        $("text").addEventListener("keyup", (e) => /^(Arrow|Page|Home|End)/.test(e.key) && !e.altKey && caretMoved());
+
+        window.addEventListener("keydown", (e) => {
+          if (!$("veil").hidden) {
+            if (e.key === "Escape") $("veil").hidden = true;
+            return;
+          }
+          const mod = mac ? e.metaKey : e.ctrlKey;
+          const k = e.key.toLowerCase();
+          const f = file();
+          if (mod && k === "z" && f) {
+            e.preventDefault();
+            ACTIONS[e.shiftKey ? "redo" : "undo"]();
+          } else if (mod && k === "s") {
+            e.preventDefault();
+            save();
+          } else if (e.altKey && (k === "arrowdown" || k === "arrowup") && f && !f.whole) {
+            e.preventDefault();
+            $("text").blur();
+            goTo(f.cur + (k === "arrowdown" ? 1 : -1));
+          } else if (k === "escape") {
+            if (document.activeElement === $("text")) $("text").blur();
+            else if (!finished) ACTIONS.graph();
+          }
+        });
+
+        // ---------- Sizes ----------
+        let share = 0.56;
+        function size() {
+          const work = $("work").clientHeight;
+          if (work) $("sides").style.height = `${Math.round((work - 84) * share)}px`;
+        }
+        $("grab").addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          $("grab").setPointerCapture(e.pointerId);
+          const move = (m) => {
+            const box = $("work").getBoundingClientRect();
+            share = Math.min(0.8, Math.max(0.2, (m.clientY - box.top - 44) / (box.height - 84)));
+            size();
+          };
+          $("grab").addEventListener("pointermove", move);
+          $("grab").addEventListener("pointerup", () => $("grab").removeEventListener("pointermove", move), { once: true });
+        });
+        const watch = new ResizeObserver(size);
+        watch.observe($("work"));
+
+        start();
+        size();
+        openFile(0);
+      }
+    </script>
+  </body>
+</html>
