@@ -135,6 +135,11 @@ function wantsMergeOrRebase(message: string): boolean {
   return message.includes("Need to specify how to reconcile divergent branches");
 }
 
+/** Whether a fast-forward-only pull failed because both sides have new commits. */
+function cantFastForward(message: string): boolean {
+  return message.includes("Not possible to fast-forward");
+}
+
 const PULL_MODE_KEY = "nachogit.pullMode";
 
 function savedPullMode(): PullMode {
@@ -994,6 +999,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
   }
 
+  function askMergeOrRebase(note = "") {
+    setNotice(
+      `You and the remote both have new commits.${note} Merge the remote's into yours, or rebase yours onto the remote's?`,
+      ...mergeOrRebase(doPull),
+    );
+  }
+
   function doPull(mode: PullMode) {
     setNotice(null);
     void runGit(
@@ -1003,14 +1015,42 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           return await pull(path, mode);
         } catch (e) {
           if (!wantsMergeOrRebase(String(e))) throw e;
-          setNotice(
-            "You and the remote both have new commits. Merge the remote's into yours, or rebase yours onto the remote's?",
-            ...mergeOrRebase(doPull),
-          );
+          askMergeOrRebase();
           return null;
         }
       }),
       { onSuccess: autoFetch.markFetched },
+    );
+  }
+
+  /**
+   * Pulls, then pushes the branch. Anything that needs the user ends it before
+   * the push: conflicts, or a choice between merging and rebasing.
+   */
+  function doSync() {
+    const branch = status?.headBranch;
+    if (!branch) return;
+    setNotice(null);
+    let pushing = false;
+    void runGit(
+      "Pulling 1/2…",
+      online(async (path) => {
+        try {
+          // Recorded now, so the pull can be undone even if the push fails.
+          record(path, await pull(path, pullMode));
+        } catch (e) {
+          // Both sides have commits, so fast-forward only can't work either.
+          if (!wantsMergeOrRebase(String(e)) && !cantFastForward(String(e))) throw e;
+          autoFetch.markFetched();
+          askMergeOrRebase(" Nothing was pushed.");
+          return;
+        }
+        autoFetch.markFetched();
+        pushing = true;
+        setBusy("Pushing 2/2…");
+        await push(path, false, branch);
+      }),
+      { followUp: (message) => (pushing ? offerForcePush(branch, message) : undefined) },
     );
   }
 
@@ -1028,11 +1068,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit(
       branch ? `Pushing ${branch}…` : "Pushing…",
       online((path) => push(path, false, branch)),
-      {
-        followUp: (message) =>
-          branch && looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined,
-      },
+      { followUp: (message) => (branch ? offerForcePush(branch, message) : undefined) },
     );
+  }
+
+  /** A way on from a push the remote rejected; undefined if it failed some other way. */
+  function offerForcePush(branch: string, message: string): AppError["action"] {
+    return looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined;
   }
 
   function confirmForcePush(branch: string) {
@@ -2015,6 +2057,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           doPull(mode);
         },
         push: () => doPush(),
+        sync: doSync,
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         updateSubmodules: updateSubs,
@@ -2071,7 +2114,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             const ref = repo?.refs.find((r) => r.kind === "local" && r.short === name);
             if (ref) checkoutRef(ref);
           }}
-          onRefresh={() => repo && void load(repo.path, true)}
+          lastFetch={autoFetch.lastFetch}
+          fetchProblem={autoFetch.problem}
+          onSync={doSync}
           onPull={doPull}
           onPullModeChange={changePullMode}
           onFetch={doFetch}

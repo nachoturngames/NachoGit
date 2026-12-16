@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
 import { relativeTime } from "../lib/format";
 import type { RepoSnapshot, WorkingStatus } from "../types";
 import { operationTitle } from "../lib/operation";
+import { useMinuteTick } from "../useMinuteTick";
 
 interface Props {
   repo: RepoSnapshot;
@@ -18,12 +18,7 @@ interface Props {
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
 export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu }: Props) {
-  // Re-render each minute so "Fetched 3 minutes ago" stays true.
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => tick((n) => n + 1), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+  useMinuteTick();
 
   const branch = status ? status.headBranch : repo.headBranch;
   const upstream = status?.upstream ?? null;

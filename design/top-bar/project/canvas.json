@@ -1,0 +1,188 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-14T12:00:00Z"
+  },
+  "title": "NachoGit top bar directions",
+  "launch": {
+    "view": "canvas",
+    "page": "ember"
+  },
+  "pages": [
+    {
+      "id": "ember",
+      "name": "Directions (Ember)"
+    },
+    {
+      "id": "daylight",
+      "name": "Light preview (Daylight)"
+    }
+  ],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1360,
+      "h": 760,
+      "title": "Today: the v0.2 top bar",
+      "page": "ember"
+    },
+    "A-Groups.dc.html": {
+      "x": 0,
+      "y": 1320,
+      "w": 1360,
+      "h": 760,
+      "title": "A \u00b7 Grouped toolbar",
+      "page": "ember"
+    },
+    "B-Sync.dc.html": {
+      "x": 1440,
+      "y": 1320,
+      "w": 1360,
+      "h": 820,
+      "title": "B \u00b7 One sync button (recommended)",
+      "page": "ember"
+    },
+    "C-Capsule.dc.html": {
+      "x": 2880,
+      "y": 1320,
+      "w": 1360,
+      "h": 760,
+      "title": "C \u00b7 Status capsule",
+      "page": "ember"
+    },
+    "D-Command.dc.html": {
+      "x": 4320,
+      "y": 1320,
+      "w": 1360,
+      "h": 1060,
+      "title": "D \u00b7 Command field first",
+      "page": "ember"
+    },
+    "A-Groups-Daylight.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1360,
+      "h": 760,
+      "title": "A \u00b7 Grouped toolbar \u00b7 Daylight",
+      "page": "daylight"
+    },
+    "B-Sync-Daylight.dc.html": {
+      "x": 1440,
+      "y": 0,
+      "w": 1360,
+      "h": 820,
+      "title": "B \u00b7 One sync button (recommended) \u00b7 Daylight",
+      "page": "daylight"
+    },
+    "C-Capsule-Daylight.dc.html": {
+      "x": 2880,
+      "y": 0,
+      "w": 1360,
+      "h": 760,
+      "title": "C \u00b7 Status capsule \u00b7 Daylight",
+      "page": "daylight"
+    },
+    "D-Command-Daylight.dc.html": {
+      "x": 4320,
+      "y": 0,
+      "w": 1360,
+      "h": 1060,
+      "title": "D \u00b7 Command field first \u00b7 Daylight",
+      "page": "daylight"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "A-Groups.dc.html",
+    "B-Sync.dc.html",
+    "C-Capsule.dc.html",
+    "D-Command.dc.html",
+    "A-Groups-Daylight.dc.html",
+    "B-Sync-Daylight.dc.html",
+    "C-Capsule-Daylight.dc.html",
+    "D-Command-Daylight.dc.html"
+  ],
+  "notes": {
+    "today-heading": {
+      "x": 0,
+      "y": -300,
+      "text": "NachoGit top bar: today and four directions",
+      "kind": "title1",
+      "maxW": 2000,
+      "page": "ember"
+    },
+    "today-problems": {
+      "x": 1440,
+      "y": 0,
+      "w": 560,
+      "size": "m",
+      "fill": "orange",
+      "page": "ember",
+      "text": "What's wrong with today's bar\n\n1. No hierarchy. Pull and Push, the buttons used all day, look the same as Undo, Redo and Branch. Seven ghost buttons in a row.\n2. Fetch is hidden behind Pull's caret, though it's one of the most used actions.\n3. Split buttons don't read as splits: the caret has no edge, so Pull \u25be and Stash \u25be look like menus.\n4. Three control shapes: bordered pickers, borderless actions, a bordered search, at three heights (32, 34, 32).\n5. Counts are solid amber pills with a second arrow beside an arrow icon. They're the loudest thing in the bar, and ahead and behind look alike.\n6. Branch appears twice: the Branch picker and a Branch button that does something slightly different.\n7. Busy text is inserted before the actions and shoves them sideways; every button dims at once.\n8. Sync state is split: counts at the top, \"Up to date with origin\" and \"Fetched\u2026\" in the status bar.\n9. The wordmark and picker captions spend space on things the tab already says.\n10. No room for CI status or a terminal toggle without crowding it further."
+    },
+    "directions-heading": {
+      "x": 0,
+      "y": 1040,
+      "text": "Four directions, in Ember",
+      "kind": "title1",
+      "maxW": 5680,
+      "page": "ember"
+    },
+    "daylight-heading": {
+      "x": 0,
+      "y": -300,
+      "text": "The same four directions in Daylight",
+      "kind": "title1",
+      "maxW": 5680,
+      "page": "daylight"
+    },
+    "daylight-note": {
+      "x": 0,
+      "y": 1140,
+      "w": 560,
+      "size": "m",
+      "fill": "gray",
+      "page": "daylight",
+      "text": "NachoGit ships dark only (Ember). Daylight is the light look set aside on the main-window canvas as the starting point for a light theme, so these show how each direction would carry over. Nothing here needs a light theme to ship first."
+    },
+    "note-a": {
+      "x": 0,
+      "y": 2460,
+      "w": 600,
+      "size": "m",
+      "fill": "yellow",
+      "page": "ember",
+      "text": "A \u00b7 Grouped toolbar\n\nGood: the smallest change. Same buttons, same menus, same words, so nothing to relearn. Fetch comes out from behind Pull. One control shape and height throughout. Counts calm down to tinted numbers. Busy work stays in its own segment.\n\nCosts: still about a dozen things of equal weight, so the bar stays busy. Grouping helps, but it doesn't tell you what to do next. CI and Terminal fit, just about."
+    },
+    "note-b": {
+      "x": 1440,
+      "y": 2460,
+      "w": 600,
+      "size": "m",
+      "fill": "green",
+      "page": "ember",
+      "text": "B \u00b7 One sync button (recommended)\n\nGood: a real hierarchy. One amber button says what syncing does right now (Sync \u21933 \u21912, Push 2, Fetch, Publish branch), and the fetch time sits under the branch name. Progress stays inside the button. Branch, Stash and Undo step back, which frees room for CI and Terminal at every width.\n\nCosts: Sync (pull, then push) is new behaviour. It needs a rule for a pull that merges or conflicts: stop after the pull and say so. The button's label and width change with state. Branch, Stash and Undo become icons, so they rely on tooltips."
+    },
+    "note-c": {
+      "x": 2880,
+      "y": 2460,
+      "w": 600,
+      "size": "m",
+      "fill": "blue",
+      "page": "ember",
+      "text": "C \u00b7 Status capsule\n\nGood: the most to read at a glance. Sync, CI, fetch time and progress live in one place, and the status bar's sync text can go. Watching CI after a push is easy here.\n\nCosts: every action becomes an icon, and the counts shrink to small badges. The capsule takes about 500 px. The capsule and the icons both sync, so there are two ways to do one thing. Most work of the four, for a calmer but less direct bar."
+    },
+    "note-d": {
+      "x": 4320,
+      "y": 2460,
+      "w": 600,
+      "size": "m",
+      "fill": "purple",
+      "page": "ember",
+      "text": "D \u00b7 Command field first\n\nGood: the calmest bar. It scales to anything v0.3 adds (terminal services, rerunning CI, pull modes) without new buttons, and it's quick from the keyboard.\n\nCosts: slower with a mouse, and harder to discover. \u2318F becomes \u2318K. It's the biggest build: ranking, shortcuts and a filterable list. \u2318K is better as an add-on to A, B or C than as the whole bar."
+    }
+  },
+  "designSystems": []
+}
