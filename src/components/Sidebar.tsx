@@ -246,10 +246,14 @@ export function Sidebar(props: Props) {
                 </button>
               </p>
             )}
-            {offer === null && shownPulls.length === 0 && needle === "" && (
+            {offer === null && needle === "" && pulls?.retryIn != null ? (
               <p className="section-note">
-                {pulls?.retryIn != null ? `Can't reach ${words.site} right now` : "None open"}
+                {shownPulls.length === 0
+                  ? `Can't reach ${words.site} right now`
+                  : "Some projects can't be reached right now"}
               </p>
+            ) : (
+              offer === null && needle === "" && shownPulls.length === 0 && <p className="section-note">None open</p>
             )}
             {shownPulls.map((p) => (
               <Item

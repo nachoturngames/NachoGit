@@ -59,6 +59,23 @@ describe("PullRequestDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("doesn't lose what was changed to a stray click", async () => {
+    const { user, onClose } = open();
+    const backdrop = screen.getByRole("dialog").parentElement!;
+    const draft = screen.getByRole("checkbox", { name: "Create it as a draft" });
+    await user.click(draft);
+    await user.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(draft);
+    await user.click(backdrop);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("takes the focus when there's no title to write", () => {
+    open({ targets: [target("team", { browserOnly: true })] });
+    expect(screen.getByRole("dialog")).toHaveFocus();
+  });
+
   it("won't put a branch into itself", async () => {
     const { user, onBrowser } = open();
     const base = screen.getByRole("combobox", { name: "Into" });

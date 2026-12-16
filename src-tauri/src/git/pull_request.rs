@@ -126,9 +126,19 @@ fn from_remote(dir: &Path, remote: &str, branch: &str) -> Result<(Updated, Optio
     // A fork's `main` isn't the `main` here, which follows another.
     let taken = match update::upstream_ref(dir, branch)? {
         Some(upstream) => upstream != tracking,
-        None => false,
+        // One that was pushed there without following it is the same branch.
+        None => {
+            undo::branch_id(dir, branch)?.is_some()
+                && remote::destination(dir, branch).map_or(true, |(to, _)| to != remote)
+        }
     };
     let local = taken.then(|| format!("{remote}-{branch}"));
+    if let Some(local) = &local
+        && undo::branch_id(dir, local)?.is_some()
+        && update::upstream_ref(dir, local)?.as_deref() != Some(&*tracking)
+    {
+        bail!("'{branch}' and '{local}' are both other branches here. Rename one, then try again.");
+    }
     let updated = update::checkout_remote_as(dir, &name, local.as_deref())?;
     Ok((updated, Some(tracking)))
 }
@@ -332,6 +342,29 @@ mod tests {
         let done = checkout(&dir, &again, "main", 8, None).unwrap();
         assert_eq!(done.updated.branch, "grace-main");
         assert_eq!(done.updated.update, Update::UpToDate);
+    }
+
+    #[test]
+    fn leaves_a_branch_that_follows_nothing_alone() {
+        let (dir, _, fork) = setup("pr-untracked");
+        git(&dir, &["branch", "fix"]);
+        let done = checkout(&dir, &place(&fork), "fix", 7, None).unwrap();
+        assert_eq!(done.updated.branch, "grace-fix");
+        let at = |rev| git(&dir, &["rev-parse", rev]);
+        assert_eq!(at("fix"), at("main"));
+
+        // Nor is the other name taken from a branch that has it.
+        git(&dir, &["switch", "-q", "main"]);
+        git(&dir, &["branch", "--unset-upstream", "grace-fix"]);
+        let again = Place::Remote("grace".to_owned());
+        assert!(checkout(&dir, &again, "fix", 7, None).is_err());
+
+        // But one pushed to the remote it's on is the one.
+        git(&dir, &["branch", "mine"]);
+        git(&dir, &["push", "-q", "origin", "mine"]);
+        let origin = Place::Remote("origin".to_owned());
+        let done = checkout(&dir, &origin, "mine", 9, None).unwrap();
+        assert_eq!(done.updated.branch, "mine");
     }
 
     #[test]

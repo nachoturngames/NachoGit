@@ -63,7 +63,7 @@ pub fn pushed_to(dir: &Path, remote: &str, hosts: &[Host]) -> Result<Option<Proj
 pub fn projects(located: &[Located]) -> Vec<Project> {
     let mut found: Vec<Project> = Vec::new();
     for Located { project, .. } in located {
-        if found.len() < MAX_PROJECTS && !found.contains(project) {
+        if found.len() < MAX_PROJECTS && !found.iter().any(|p| p.is(project)) {
             found.push(project.clone());
         }
     }
@@ -323,7 +323,7 @@ mod tests {
             ("ben", "https://github.com/ben/repo"),
             ("upstream", "https://github.com/main/repo"),
             ("origin", "https://github.com/me/repo"),
-            ("mirror", "git@github.com:me/repo.git"),
+            ("also-me", "git@github.com:Me/Repo.git"),
         ];
         assert_eq!(
             found(&urls, &[]),
