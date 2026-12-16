@@ -560,6 +560,12 @@ fn stages(dir: &Path, path: &str) -> Result<Stages> {
     bail!("{path} isn't in conflict anymore. Refresh and try again.")
 }
 
+/// The contents each side has of `path`, ours then theirs, by object id.
+pub(super) fn blobs(dir: &Path, path: &str) -> Result<(Option<String>, Option<String>)> {
+    let Stages { ours, theirs, .. } = stages(dir, path)?;
+    Ok((ours.map(|s| s.id), theirs.map(|s| s.id)))
+}
+
 fn missing_reason(in_ours: bool, in_theirs: bool) -> String {
     match (in_ours, in_theirs) {
         (false, true) => "Our side deleted this file and theirs changed it.".into(),

@@ -1,13 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConflictFile, ConflictRegion, RefInfo, RepoOperation, WorkingStatus } from "../types";
+import type { ConflictFile, ConflictRegion, ImageVersions, RefInfo, RepoOperation, WorkingStatus } from "../types";
 
 const read = vi.fn<(path: string, file: string) => Promise<ConflictFile>>();
 const resolveConflict = vi.fn<(...args: unknown[]) => Promise<string>>();
 const takeConflictSide = vi.fn<(...args: unknown[]) => Promise<string>>();
 const stageFiles = vi.fn<(...args: unknown[]) => Promise<void>>();
-vi.mock("../api", () => ({ conflictFile: read, resolveConflict, takeConflictSide, stageFiles }));
+const conflictImages = vi.fn<(...args: unknown[]) => Promise<ImageVersions>>();
+vi.mock("../api", () => ({
+  logError: vi.fn(),
+  conflictImages,
+  conflictFile: read,
+  resolveConflict,
+  takeConflictSide,
+  stageFiles,
+}));
 const { ConflictResolver } = await import("./ConflictResolver");
 
 const conflict = (ours: string[], theirs: string[], base: string[] | null = null): ConflictRegion => ({
@@ -263,6 +271,24 @@ describe("files taken whole", () => {
     await user.click(screen.getByRole("radio", { name: /feature/ }));
     await user.click(screen.getByRole("button", { name: "Save and finish" }));
     expect(takeConflictSide).toHaveBeenCalledWith("/repo", "a.txt", "theirs", "1");
+  });
+
+  it("shows both versions of an image", async () => {
+    read.mockImplementation((_, path) =>
+      Promise.resolve(file({ path, regions: null, reason: "It's a binary file.", versions })),
+    );
+    conflictImages.mockResolvedValue({
+      old: { size: 1, state: "ready", data: "AAAA" },
+      new: { size: 2, state: "ready", data: "BBBB" },
+    });
+    show(["a.png"]);
+    await waitFor(() =>
+      expect([...document.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual([
+        "data:image/png;base64,AAAA",
+        "data:image/png;base64,BBBB",
+      ]),
+    );
+    expect(conflictImages).toHaveBeenCalledWith("/repo", "a.png");
   });
 
   it("can stage a file sorted out elsewhere, after asking", async () => {

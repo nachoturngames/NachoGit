@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direction D: command field first</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+@keyframes ngspin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<div style="{{s.root}}">
+  <div>
+    <h1 style="margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em">D · Command field first</h1>
+    <p style="{{s.sub}}">One field in the middle both searches commits and runs commands. The bar keeps only where you are, a sync pill, Undo and Terminal.</p>
+  </div>
+  <sc-for list="{{states}}" as="st" hint-placeholder-count="5">
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <div style="{{s.label}}">{{st.label}}</div>
+      <div style="{{st.frame}}">
+        <sc-if value="{{st.tabs}}" hint-placeholder-val="{{ false }}">
+          <div style="{{s.tabs}}"><div style="{{s.tab}}"><span>nachogit</span><span style="{{s.x}}">✕</span></div><div style="{{s.tabNew}}">+</div></div>
+        </sc-if>
+        <header style="{{s.bar}}">
+          <div style="display: flex; align-items: center; gap: 4px; min-width: 0">
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-label="NachoGit" role="img" style="flex-shrink: 0; margin-right: 6px; color: {{t.accent}}"><path d="M12 3 L21 19.5 L3 19.5 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path><circle cx="12" cy="9.5" r="1.6" fill="currentColor"></circle><circle cx="8.5" cy="16" r="1.6" fill="currentColor"></circle><circle cx="15.5" cy="16" r="1.6" fill="currentColor"></circle></svg>
+            <button type="button" style="{{s.crumb}}"><span style="color: {{t.muted}}">nachogit</span></button>
+            <span style="color: {{t.muted}}">/</span>
+            <button type="button" style="{{s.crumb}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="8" r="2"></circle><path d="M6 7v10"></path><path d="M18 10c0 4-6 3-11.5 7.5"></path></svg><span style="font-weight: 600">{{st.branch}}</span><span role="img" aria-label="{{st.ciName}}" style="{{st.ciMark}}">{{st.ciGlyph}}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+          </div>
+          <label style="{{st.field}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="flex-shrink: 0"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><input type="search" placeholder="{{st.placeholder}}" aria-label="Search commits or run a command" style="{{s.input}}"><kbd style="{{s.kbd}}">⌘K</kbd></label>
+          <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px">
+            <button type="button" aria-label="{{st.syncName}}" style="{{st.pill}}">
+              <sc-if value="{{st.busy}}" hint-placeholder-val="{{ false }}"><span style="{{s.spin}}"></span></sc-if>
+              <sc-if value="{{st.idle}}" hint-placeholder-val="{{ true }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v14"></path><path d="M3 14l4 4 4-4"></path><path d="M17 20V6"></path><path d="M13 10l4-4 4 4"></path></svg></sc-if>
+              <span>{{st.pillText}}</span>
+            </button>
+            <button type="button" aria-label="Undo" style="{{st.undo}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+            <button type="button" aria-label="Terminal" style="{{s.ghost}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 9l3 3-3 3"></path><path d="M13 15h4"></path></svg><sc-if value="{{st.svc}}" hint-placeholder-val="{{ true }}"><span style="{{s.svcDot}}"></span></sc-if></button>
+          </div>
+        </header>
+        <sc-if value="{{st.palette}}" hint-placeholder-val="{{ false }}">
+          <div style="{{s.below}}">
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="10">
+              <div style="{{s.row}}"><span style="{{s.dot}}"></span><span>{{r}}</span></div>
+            </sc-for>
+            <div role="listbox" aria-label="Commands" style="{{s.palette}}">
+              <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+                <div style="display: flex; flex-direction: column; gap: 1px">
+                  <div style="{{s.groupHead}}">{{g.title}}</div>
+                  <sc-for list="{{g.items}}" as="it" hint-placeholder-count="3">
+                    <div role="option" style="{{it.style}}"><span style="flex: 1 1 auto">{{it.label}}</span><kbd style="{{s.kbd}}">{{it.key}}</kbd></div>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"look":{"editor":"enum","options":["ember","daylight"],"default":"ember"},"$preview":{"width":1360,"height":1060}}'>
+const LOOKS = {
+  ember: { canvas: '#141518', bg: '#1b1d21', bar: '#22252a', border: '#2c2f36', line: '#3a3e47', sel: '#2d3440', text: '#e6e6e6', muted: '#8b909a', accent: '#f5b82e', fill: '#f5b82e', on: '#16181c', tint: 'rgba(245,184,46,0.15)', ok: '#aed581', bad: '#e57373', run: '#4fc3f7', shadow: 'rgba(0,0,0,0.5)' },
+  daylight: { canvas: '#efece6', bg: '#fbfaf7', bar: '#ffffff', border: '#e3dfd6', line: '#d3cdc1', sel: '#fbe8c0', text: '#1f1d1a', muted: '#6b665d', accent: '#94570a', fill: '#e8a317', on: '#1f1d1a', tint: 'rgba(232,163,23,0.18)', ok: '#3b7a1e', bad: '#c0392b', run: '#0277bd', shadow: 'rgba(60,45,20,0.18)' }
+};
+
+class Component extends DCLogic {
+  renderVals() {
+    const t = LOOKS[this.props.look] || LOOKS.ember;
+    const ghost = `position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: ${t.text}; cursor: pointer; flex-shrink: 0`;
+    const dim = '; opacity: 0.4';
+    const CI = {
+      pass: [t.ok, '✓', 'CI passed'],
+      run: [t.run, '◌', 'CI running'],
+      fail: [t.bad, '✕', 'CI failed'],
+      none: [t.muted, '–', 'No CI runs']
+    };
+    const mk = (o) => {
+      const busy = !!o.busy, open = !!o.palette;
+      const [cc, glyph, ciName] = CI[o.ci];
+      const loud = o.tone === 'loud';
+      return {
+        tabs: false, branch: 'feat/top-bar', svc: 0, palette: false, ...o,
+        idle: !busy, ciGlyph: glyph, ciName, placeholder: open ? 'Type a command, a branch or words from a commit' : 'Search commits or run a command',
+        syncName: o.pillText,
+        frame: `width: ${o.w || '1280px'}; border: 1px solid ${t.border}; border-radius: 8px; overflow: hidden; background: ${t.bg}`,
+        ciMark: `display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: ${cc}; color: ${t.bar}; font-size: 9px; font-weight: 700`,
+        field: `display: flex; align-items: center; gap: 8px; width: ${o.fieldW || 520}px; height: 34px; padding: 0 12px; border: 1px solid ${open ? t.fill : t.border}; border-radius: 8px; background: ${t.bg}; color: ${t.muted}; box-sizing: border-box`,
+        pill: `display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid ${loud ? 'transparent' : t.border}; border-radius: 15px; background: ${loud ? t.tint : 'transparent'}; color: ${loud ? t.accent : t.muted}; font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer`,
+        undo: ghost + (busy || o.noUndo ? dim : '')
+      };
+    };
+    const item = (label, key, on) => ({ label, key, style: `display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 6px; background: ${on ? t.sel : 'transparent'}; color: ${t.text}` });
+    return {
+      t,
+      rows: ['Tidy the top bar', 'Show CI status on commits', 'Merge origin/feat/top-bar', 'Keep busy state inside the button', 'Add a terminal panel', 'Watch the repo for changes', 'Fold search into an icon below 1180 px', 'Drop the wordmark from the bar', 'Count ahead and behind on focus', 'Remember the pull mode per repository'],
+      groups: [
+        { title: 'Sync', items: [item('Sync: pull 3, then push 2', '⏎', true), item('Pull 3 commits (rebase)', '⌘⇧P', false), item('Push 2 commits', '⌘⇧U', false), item('Fetch all remotes', '⌘⇧F', false)] },
+        { title: 'Branch and stash', items: [item('Switch branch…', '⌘B', false), item('New branch at the selected commit…', '⌘⇧N', false), item('Stash 5 changes…', '⌘⇧S', false)] },
+        { title: 'History', items: [item('Undo the commit “Tidy the top bar”', '⌘Z', false)] }
+      ],
+      s: {
+        root: `width: 1360px; height: 1060px; box-sizing: border-box; padding: 40px; background: ${t.canvas}; color: ${t.text}; font-family: Inter, system-ui, sans-serif; font-size: 13px; display: flex; flex-direction: column; gap: 22px`,
+        sub: `margin: 6px 0 0; color: ${t.muted}`,
+        label: `font-size: 12px; color: ${t.muted}`,
+        tabs: `display: flex; height: 34px; background: ${t.bg}; border-bottom: 1px solid ${t.border}`,
+        tab: `display: flex; align-items: center; justify-content: space-between; width: 180px; padding: 0 10px; box-sizing: border-box; background: ${t.bar}; box-shadow: inset 0 2px 0 ${t.fill}; border-right: 1px solid ${t.border}`,
+        x: `color: ${t.muted}; font-size: 11px`,
+        tabNew: `display: flex; align-items: center; padding: 0 12px; color: ${t.muted}`,
+        bar: `height: 52px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; padding: 0 12px; background: ${t.bar}; box-sizing: border-box; border-bottom: 1px solid ${t.border}`,
+        crumb: `display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: ${t.text}; font: inherit; white-space: nowrap; cursor: pointer`,
+        input: `flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: ${t.text}; font: inherit`,
+        kbd: `font-family: 'JetBrains Mono', monospace; font-size: 11px; color: ${t.muted}`,
+        ghost,
+        spin: `width: 11px; height: 11px; box-sizing: border-box; border: 2px solid ${t.line}; border-top-color: ${t.fill}; border-radius: 50%; animation: ngspin .8s linear infinite`,
+        svcDot: `position: absolute; top: 6px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: ${t.ok}; box-shadow: 0 0 0 2px ${t.bar}`,
+        below: `position: relative; height: 360px; overflow: hidden; padding-top: 4px; box-sizing: border-box`,
+        row: `display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 0 0 250px; color: ${t.muted}; opacity: 0.55`,
+        dot: `width: 9px; height: 9px; border-radius: 50%; background: #4fc3f7`,
+        palette: `position: absolute; top: 4px; left: 50%; width: 520px; margin-left: -260px; padding: 6px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; border: 1px solid ${t.border}; border-radius: 10px; background: ${t.bar}; box-shadow: 0 16px 40px ${t.shadow}`,
+        groupHead: `padding: 4px 10px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: ${t.muted}`
+      },
+      states: [
+        mk({ label: 'In the window, ⌘K pressed: the field opens into a command list, ranked by what the branch needs now', tabs: true, palette: true, tone: 'loud', pillText: '↓3 ↑2', ci: 'pass', svc: 2 }),
+        mk({ label: 'Pulling: the sync pill spins; the field stays free for searching', busy: true, pillText: 'Pulling…', ci: 'pass', svc: 2 }),
+        mk({ label: 'Up to date, CI running beside the branch name, nothing to undo', pillText: 'Fetched now', ci: 'run', noUndo: true }),
+        mk({ label: 'No upstream: the pill offers Publish', branch: 'spike/terminal', tone: 'loud', pillText: 'Publish', ci: 'none' }),
+        mk({ label: '1024 px: only the field narrows', w: '1024px', fieldW: 360, tone: 'loud', pillText: '↓3 ↑2', ci: 'fail', svc: 2 })
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

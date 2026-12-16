@@ -1,11 +1,15 @@
+import { useEffect, useState } from "react";
+import { conflictImages, logError } from "../api";
 import { compose, initial, SIDES, sourceOf } from "../lib/conflict";
 import { inSentence, type SideNames } from "../lib/conflictSides";
 import { relativeTime } from "../lib/format";
+import { imageType } from "../lib/images";
 import { formatSize } from "../lib/lfs";
-import type { ConflictFile, ConflictSide, ConflictVersion } from "../types";
+import type { ConflictFile, ConflictSide, ConflictVersion, ImageVersion } from "../types";
 import { Badge } from "./ConflictMerge";
 
 interface Props {
+  repoPath: string;
   data: ConflictFile;
   names: SideNames;
   chosen: ConflictSide | null;
@@ -20,7 +24,8 @@ interface Props {
 const PREVIEW = 2000;
 
 /** Chooses one side's version of a file whole, when its lines can't be mixed or one side doesn't have it. */
-export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, busy }: Props) {
+export function ConflictWhole({ repoPath, data, names, chosen, onChoose, onMarkResolved, busy }: Props) {
+  const images = useImages(repoPath, data);
   const has = { ours: data.inOurs, theirs: data.inTheirs };
   const name = (side: ConflictSide) => <strong className={`resolve-name ${side}`}>{inSentence(names[side])}</strong>;
   const both = has.ours && has.theirs;
@@ -64,7 +69,7 @@ export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, b
               {has[side] && !both && data.regions ? (
                 <Preview data={data} side={side} />
               ) : (
-                <Facts has={has[side]} version={data.versions?.[side]} inBase={data.inBase} />
+                <Facts has={has[side]} version={data.versions?.[side]} inBase={data.inBase} image={images?.[side]} />
               )}
             </label>
           ))}
@@ -82,13 +87,45 @@ export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, b
   );
 }
 
-/** A version's size and the last commit that touched it. */
-function Facts({ has, version, inBase }: { has: boolean; version: ConflictVersion | undefined; inBase: boolean }) {
+/** Each side's picture, if the file is an image. */
+function useImages(repoPath: string, { path, regions }: ConflictFile): Record<ConflictSide, string | null> | null {
+  const type = regions === null ? imageType(path) : null;
+  const [images, setImages] = useState<Record<ConflictSide, string | null> | null>(null);
+  useEffect(() => {
+    if (!type) return;
+    let current = true;
+    const source = (image: ImageVersion | null) =>
+      image?.state === "ready" ? `data:${type};base64,${image.data}` : null;
+    conflictImages(repoPath, path)
+      .then((sides) => current && setImages({ ours: source(sides.old), theirs: source(sides.new) }))
+      // The sizes are there to choose by.
+      .catch((e) => logError(`Couldn't read the images of ${path}: ${e}`));
+    return () => {
+      current = false;
+    };
+  }, [repoPath, path, type]);
+  return images;
+}
+
+/** A version's picture if it's an image, its size, and the last commit that touched it. */
+function Facts({
+  has,
+  version,
+  inBase,
+  image,
+}: {
+  has: boolean;
+  version: ConflictVersion | undefined;
+  inBase: boolean;
+  image: string | null | undefined;
+}) {
+  const [broken, setBroken] = useState(false);
   const changed = version?.changed;
   const when = changed && `“${changed.summary}”, ${relativeTime(changed.time)}`;
   return (
     <div className="resolve-facts">
-      <span className="resolve-big">
+      {image && !broken && <img src={image} alt="" draggable={false} onError={() => setBroken(true)} />}
+      <span className={image && !broken ? undefined : "resolve-big"}>
         {has ? (version?.size != null ? formatSize(version.size) : "This version") : inBase ? "Deleted" : "No file"}
       </span>
       {when && (

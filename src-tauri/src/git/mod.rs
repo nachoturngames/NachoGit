@@ -8,6 +8,7 @@ pub mod conflict;
 pub mod diff;
 pub mod graph;
 pub mod history;
+pub mod images;
 pub mod index;
 pub mod lfs;
 pub mod merge;

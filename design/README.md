@@ -5,6 +5,7 @@ NachoGit's UI is designed on the Claude canvas, and each canvas's source lives h
 | Folder | Canvas | What's on it |
 |---|---|---|
 | `main-window/` | [NachoGit main window](https://claude.ai/artifact/KhWdBnjQgKps5g93er6qc3) | The main window in the Ember style, plus five directions we set aside |
+| `top-bar/` | [NachoGit top bar directions](https://claude.ai/artifact/LGLVKu2bLoC44dUTW8SzhJ) | The v0.2 top bar and four replacements. B, one sync button, is the one the app uses |
 
 `conflict-resolver/` isn't a canvas. Its `index.html` is a working mockup of the merge conflict resolver, published as [NachoGit conflict resolver mockup](https://claude.ai/artifact/LxdNzbF1Ett3mwrYVDZx85). Open the file in a browser to try it.
 

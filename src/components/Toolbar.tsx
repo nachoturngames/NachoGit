@@ -2,7 +2,9 @@ import { useContext, useEffect, useRef } from "react";
 import { PULL_MODES } from "../lib/palette";
 import { IS_MAC, MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
+import { syncStep, upstreamLine, type SyncStep } from "../lib/sync";
 import { historyTitle } from "../lib/undo";
+import { useMinuteTick } from "../useMinuteTick";
 import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { Icon, Logo } from "./Icon";
@@ -23,6 +25,10 @@ interface Props {
   status: WorkingStatus | null;
   /** Label of the git operation in progress, e.g. "Pushing…". */
   busy: string | null;
+  /** When this session last fetched or pulled, in ms; null if it hasn't. */
+  lastFetch: number | null;
+  /** Why the last background fetch didn't work; null if it did. */
+  fetchProblem: string | null;
   opening: boolean;
   pullMode: PullMode;
   recent: string[];
@@ -35,8 +41,9 @@ interface Props {
   onOpen: () => void;
   onOpenPath: (path: string) => void;
   onClone: () => void;
-  onRefresh: () => void;
   onCheckoutBranch: (name: string) => void;
+  /** Pulls the way `pullMode` says, then pushes. */
+  onSync: () => void;
   onPull: (mode: PullMode) => void;
   onPullModeChange: (mode: PullMode) => void;
   onFetch: () => void;
@@ -71,52 +78,97 @@ function useSearchShortcut() {
   return ref;
 }
 
+const SYNC_WORDS: Record<SyncStep["kind"], string> = {
+  sync: "Sync",
+  pull: "Pull",
+  push: "Push",
+  publish: "Publish branch",
+  fetch: "Fetch",
+};
+
+const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export function Toolbar(props: Props) {
   const { repo, status, busy, search } = props;
   const searchRef = useSearchShortcut();
+  useMinuteTick();
   // Status is fresher than the snapshot: it's re-read on focus.
   const branch = status ? status.headBranch : (repo?.headBranch ?? null);
   const upstream = status?.upstream ?? null;
-  const ahead = status?.ahead ?? 0;
-  const behind = status?.behind ?? 0;
   const idle = repo !== null && busy === null && !props.opening;
-
-  const pullTitle = !branch
-    ? "Check out a branch to pull"
-    : !upstream
-      ? `${branch} has no upstream branch to pull from`
-      : `${PULL_MODES.find((m) => m.mode === props.pullMode)?.label} from ${upstream}`;
   const canStash = idle && changeCount(status) > 0 && repo?.headId != null;
   const stashTitle = !repo?.headId
     ? "Make a first commit before stashing"
     : changeCount(status) === 0
       ? "No changes to stash"
       : "Stash all changes";
-  const pushTitle = !branch
-    ? "Check out a branch to push"
-    : upstream
-      ? `Push ${branch} to its remote`
-      : `Push ${branch} and start tracking it on the remote`;
+
+  const follows = upstreamLine(status, props.lastFetch, props.fetchProblem);
+  const step = syncStep(status);
+  const { ahead, behind } = step;
+  // Git won't pull in the middle of a merge or rebase.
+  const stopped = status?.operation && (step.kind === "sync" || step.kind === "pull") ? status.operation.kind : null;
+  const blocked = stopped
+    ? `Finish or abort the ${stopped} in progress first`
+    : step.kind === "publish" && status?.noRemote
+      ? "This repository has no remote to publish to. Add one with `git remote add <name> <url>`."
+      : null;
+  // Nothing that has to be done: a branch gone from the remote was usually merged there.
+  const quiet = step.kind === "fetch" || (step.kind === "publish" && (status?.upstreamGone || status?.noRemote));
+  const pullHow = PULL_MODES.find((m) => m.mode === props.pullMode)?.label;
+  const primary: Record<SyncStep["kind"], { count?: string; name: string; title: string; run: () => void }> = {
+    sync: {
+      count: `↓${behind} ↑${ahead}`,
+      name: `Sync: pull ${behind}, push ${ahead}`,
+      title: `${pullHow} ${commits(behind)} from ${upstream}, then push ${commits(ahead)}. Stops before pushing if there are conflicts.`,
+      run: props.onSync,
+    },
+    pull: {
+      count: String(behind),
+      name: `Pull ${commits(behind)}`,
+      title: `${pullHow} ${commits(behind)} from ${upstream}`,
+      run: () => props.onPull(props.pullMode),
+    },
+    push: {
+      count: String(ahead),
+      name: `Push ${commits(ahead)}`,
+      title: `Push ${commits(ahead)} on ${branch} to its remote`,
+      run: props.onPush,
+    },
+    publish: {
+      name: "Publish branch",
+      title: `Push ${branch} and start tracking it on the remote`,
+      run: props.onPush,
+    },
+    fetch: {
+      name: "Fetch",
+      title: "Fetch all remotes",
+      run: props.onFetch,
+    },
+  };
+  const next = primary[step.kind];
 
   function menuBelow(e: React.MouseEvent, items: MenuItem[]) {
     const rect = e.currentTarget.getBoundingClientRect();
     props.onMenu({ x: rect.left, y: rect.bottom + 4, items });
   }
 
-  function openPullMenu(e: React.MouseEvent) {
+  function openSyncMenu(e: React.MouseEvent) {
     menuBelow(e, [
       { label: "Fetch all remotes", onSelect: props.onFetch },
       "separator",
       ...PULL_MODES.map(({ mode, label }) => ({
-        label: `${mode === props.pullMode ? "✓ " : " "}${label}`,
+        label,
+        checked: mode === props.pullMode,
         disabled: !branch || !upstream,
         onSelect: () => {
           props.onPullModeChange(mode);
           props.onPull(mode);
         },
       })),
+      "separator",
+      { label: upstream ? "Push" : "Publish branch", disabled: !branch, onSelect: props.onPush },
     ]);
   }
 
@@ -169,97 +221,88 @@ export function Toolbar(props: Props) {
 
   return (
     <header className="toolbar">
-      <div className="brand-mark">
+      <span className="brand-mark" role="img" aria-label="NachoGit">
         <Logo />
-        <span className="brand">NachoGit</span>
-      </div>
+      </span>
 
       <div className="pickers">
         <button
           className="picker"
           onClick={openRepoMenu}
           disabled={props.opening}
+          aria-label={repo ? `Repository: ${repo.name}` : undefined}
           title={repo?.path ?? "Open a repository"}
         >
-          <span className="picker-label">Repository</span>
-          <span className="picker-value">{repo ? repo.name : "None"}</span>
+          <Icon name="folder" size={15} />
+          <span className="picker-value">{repo ? repo.name : "No repository"}</span>
           <Icon name="chevron" size={12} strokeWidth={2} />
         </button>
         {repo && (
-          <button className="picker" onClick={openBranchMenu} title="Switch branch">
-            <span className="picker-label">Branch</span>
-            <span className="picker-value">{branch ?? "detached HEAD"}</span>
+          <button
+            className="picker"
+            onClick={openBranchMenu}
+            aria-label={`Branch: ${branch ?? "detached HEAD"}`}
+            title={
+              props.fetchProblem ? `The last fetch in the background failed:\n${props.fetchProblem}` : "Switch branch"
+            }
+          >
+            <Icon name="branch" size={15} />
+            <span className="picker-lines">
+              <span className="picker-value">{branch ?? "detached HEAD"}</span>
+              {follows && <span className="picker-upstream">{follows}</span>}
+            </span>
             <Icon name="chevron" size={12} strokeWidth={2} />
           </button>
         )}
       </div>
 
-      {busy && (
-        <span className="busy" role="status">
-          <span className="spinner" aria-hidden />
+      <nav className="actions" aria-label="Repository actions">
+        <span className={`sync${quiet ? " quiet" : ""}${busy ? " busy" : ""}`}>
+          <button
+            className="sync-main"
+            onClick={next.run}
+            disabled={!idle || blocked !== null}
+            aria-label={busy ?? next.name}
+            title={busy ?? blocked ?? next.title}
+          >
+            {/* Stays while busy, unseen, so the button keeps its width and nothing beside it moves. */}
+            <span className="sync-step">
+              <Icon name={step.kind} strokeWidth={2} />
+              <span>{SYNC_WORDS[step.kind]}</span>
+              {next.count && <span className="sync-count">{next.count}</span>}
+            </span>
+            {busy && (
+              <span className="sync-busy">
+                <span className="spinner" />
+                <span>{busy}</span>
+              </span>
+            )}
+          </button>
+          <button
+            className="sync-caret"
+            onClick={openSyncMenu}
+            disabled={!idle}
+            aria-label="Fetch, pull or push another way"
+            title="Fetch, pull or push another way"
+          >
+            <Icon name="chevron" size={12} strokeWidth={2.2} />
+          </button>
+        </span>
+        <span className="sr-only" role="status">
           {busy}
         </span>
-      )}
-
-      <nav className="actions" aria-label="Repository actions">
-        <button
-          className="tool"
-          onClick={props.onUndo}
-          disabled={!idle || !props.nextUndo}
-          title={historyTitle("undo", props.nextUndo)}
-        >
-          <Icon name="undo" />
-          <span>Undo</span>
-        </button>
-        <button
-          className="tool"
-          onClick={props.onRedo}
-          disabled={!idle || !props.nextRedo}
-          title={historyTitle("redo", props.nextRedo)}
-        >
-          <Icon name="redo" />
-          <span>Redo</span>
-        </button>
-        <span className="divider" />
-        <span className="split">
-          <button
-            className="tool"
-            onClick={() => props.onPull(props.pullMode)}
-            disabled={!idle || !branch || !upstream}
-            title={pullTitle}
-          >
-            <Icon name="pull" />
-            <span>Pull</span>
-            {behind > 0 && <span className="count-badge">↓{behind}</span>}
-          </button>
-          <button
-            className="tool caret"
-            onClick={openPullMenu}
-            disabled={!idle}
-            aria-label="Fetch, or pull another way"
-            title="Fetch, or pull another way"
-          >
-            <Icon name="chevron" size={12} strokeWidth={2} />
-          </button>
-        </span>
-        <button className="tool" onClick={props.onPush} disabled={!idle || !branch} title={pushTitle}>
-          <Icon name="push" />
-          <span>Push</span>
-          {ahead > 0 && <span className="count-badge">↑{ahead}</span>}
-        </button>
         <button
           className="tool"
           onClick={props.onBranch}
           disabled={!idle || !repo || repo.commits.length === 0}
+          aria-label="Branch"
           title="Create a branch at the selected commit"
         >
-          <Icon name="branch" />
-          <span>Branch</span>
+          <Icon name="branch" size={17} />
         </button>
         <span className="split">
-          <button className="tool" onClick={props.onStash} disabled={!canStash} title={stashTitle}>
-            <Icon name="stash" />
-            <span>Stash</span>
+          <button className="tool" onClick={props.onStash} disabled={!canStash} aria-label="Stash" title={stashTitle}>
+            <Icon name="stash" size={17} />
           </button>
           <button
             className="tool caret"
@@ -268,27 +311,38 @@ export function Toolbar(props: Props) {
             aria-label="Stash, or bring a stash back"
             title="Stash, or bring a stash back"
           >
-            <Icon name="chevron" size={12} strokeWidth={2} />
+            <Icon name="chevron" size={10} strokeWidth={2.4} />
           </button>
         </span>
-        <span className="divider" />
+        {/* After this space is room for what isn't about the branch, such as panel toggles. */}
+        <span className="actions-space" />
         <button
-          className="tool icon-only"
-          onClick={props.onRefresh}
-          disabled={!idle}
-          aria-label="Reload the repository"
-          title="Reload the repository"
+          className="tool"
+          onClick={props.onUndo}
+          disabled={!idle || !props.nextUndo}
+          aria-label="Undo"
+          title={historyTitle("undo", props.nextUndo)}
         >
-          <Icon name="refresh" />
+          <Icon name="undo" size={17} />
         </button>
         <button
-          className="tool icon-only"
+          className="tool"
+          onClick={props.onRedo}
+          disabled={!idle || !props.nextRedo}
+          aria-label="Redo"
+          title={historyTitle("redo", props.nextRedo)}
+        >
+          <Icon name="redo" size={17} />
+        </button>
+        <span className="divider" />
+        <button
+          className="tool"
           onClick={props.onPalette}
           disabled={props.opening}
           aria-label="Command palette"
           title={`Find a command, branch, file or commit (${MOD}K)`}
         >
-          <Icon name="command" />
+          <Icon name="command" size={17} />
         </button>
       </nav>
 

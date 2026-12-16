@@ -562,6 +562,7 @@ export function ConflictResolver({
               />
             ) : (
               <ConflictWhole
+                repoPath={repoPath}
                 key={`${at} ${state.version}`}
                 data={state.data}
                 names={names}
