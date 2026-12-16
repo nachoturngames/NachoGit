@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RepoSnapshot, UndoStep, WorkingStatus } from "./types";
+import type { ConflictFile, RepoSnapshot, UndoStep, WorkingStatus } from "./types";
 
 const origin = { name: "origin", url: "https://example.com/a.git", pushUrl: null };
 const snapshot: RepoSnapshot = {
@@ -36,6 +36,19 @@ const clean: WorkingStatus = {
 type Call<T = void> = (...args: unknown[]) => Promise<T>;
 const openRepo = vi.fn(() => Promise.resolve(snapshot));
 const workingStatus = vi.fn(() => Promise.resolve(clean));
+const conflictFile = vi.fn((): Promise<ConflictFile> =>
+  Promise.resolve({
+    path: "a.txt",
+    inOurs: true,
+    inTheirs: true,
+    submodule: false,
+    regions: [{ kind: "conflict", ours: ["x"], base: null, theirs: ["y"], oursLabel: "HEAD", theirsLabel: "feature" }],
+    reason: null,
+    crlf: false,
+    finalNewline: true,
+    fingerprint: "a",
+  }),
+);
 const deleteTag = vi.fn<Call<UndoStep>>(() => Promise.resolve({ kind: "deleteTag", name: "v1", id: "c1" }));
 const undoStep = vi.fn<Call>(() => Promise.resolve());
 const pushTag = vi.fn<Call>(() => Promise.resolve());
@@ -51,7 +64,7 @@ vi.mock("./api", async () => ({
   STALE_UNDO: "The repository has changed since",
   openRepo,
   workingStatus,
-  workingFileDiff: () => new Promise(() => {}),
+  conflictFile,
   deleteTag,
   undoStep,
   pushTag,
@@ -107,17 +120,33 @@ describe("tags", () => {
     expect(await screen.findByText("Pushed the tag v1 to origin.")).toBeInTheDocument();
   });
 
-  it("leaves what's open on screen, such as a file being looked at", async () => {
-    const dirty: WorkingStatus = { ...clean, unstaged: [{ path: "a.txt", oldPath: null, status: "modified" }] };
-    workingStatus.mockResolvedValue(dirty);
+  it("keeps unsaved choices in a conflict", async () => {
+    workingStatus.mockResolvedValue({
+      ...clean,
+      conflicted: [{ path: "a.txt", oldPath: null, status: "conflicted" }],
+      operation: { kind: "merge", branch: null, message: "Merge branch 'feature'", step: null, total: null },
+    });
     const user = await openTab();
-    await user.click(screen.getByRole("button", { name: /1 unstaged/ }));
-    await user.click(await screen.findByText("a.txt"));
-    expect(await screen.findByRole("button", { name: /Graph/ })).toBeInTheDocument();
+    const banner = await screen.findByRole("status", { name: "merge in progress" });
+    await user.click(within(banner).getByRole("button", { name: "a.txt" }));
+    const conflict = await screen.findByRole("region", { name: "Conflict 1" });
+    await user.click(within(conflict).getByRole("button", { name: "Theirs" }));
+    const kept = () =>
+      expect(
+        within(screen.getByRole("region", { name: "Conflict 1" })).getByRole("button", { name: "Theirs" }),
+      ).toHaveAttribute("aria-pressed", "true");
+
     await tagMenu(user, "Push to origin");
     expect(await screen.findByText("Pushed the tag v1 to origin.")).toBeInTheDocument();
     await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stage file" })).toBeEnabled());
+    kept();
+
+    await tagMenu(user, "Delete…");
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    kept();
+    expect(conflictFile).toHaveBeenCalledTimes(1);
     workingStatus.mockResolvedValue(clean);
   });
 
