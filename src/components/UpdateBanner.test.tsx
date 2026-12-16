@@ -6,6 +6,10 @@ const check = vi.fn();
 const relaunch = vi.fn();
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: () => check() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: () => relaunch() }));
+const ask = vi.fn();
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: (message: string) => ask(message) }));
+const busyTerminals = vi.fn(() => Promise.resolve<{ id: number; name: string }[]>([]));
+vi.mock("../api", () => ({ busyTerminals }));
 
 const { UpdateBanner } = await import("./UpdateBanner");
 
@@ -60,6 +64,24 @@ describe("UpdateBanner", () => {
 
     finish();
     await vi.waitFor(() => expect(relaunch).toHaveBeenCalled());
+  });
+
+  it("asks before a restart that would stop what runs in terminals", async () => {
+    const user = userEvent.setup();
+    const update = { version: "0.2.0", downloadAndInstall: vi.fn(() => Promise.resolve()) };
+    check.mockResolvedValueOnce(update);
+    busyTerminals.mockResolvedValue([{ id: 1, name: "web" }]);
+    render(<UpdateBanner />);
+
+    ask.mockResolvedValueOnce(false);
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining("web")));
+    expect(update.downloadAndInstall).not.toHaveBeenCalled();
+
+    ask.mockResolvedValueOnce(true);
+    await user.click(screen.getByRole("button", { name: "Install and restart" }));
+    await vi.waitFor(() => expect(relaunch).toHaveBeenCalled());
+    busyTerminals.mockResolvedValue([]);
   });
 
   it("offers to try again when installing fails", async () => {
