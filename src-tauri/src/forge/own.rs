@@ -198,6 +198,20 @@ impl Vault for Keychain {
     }
 }
 
+/// Why something can't be done without a [`Vault::turn`].
+const BUSY: &str = "another NachoGit is busy with the keychain";
+
+/// Whether two sign-ins have the same tokens.
+fn same(one: &Option<SignIn>, other: &Option<SignIn>) -> bool {
+    match (one, other) {
+        (Some(a), Some(b)) => {
+            a.grant.access == b.grant.access && a.grant.refresh == b.grant.refresh
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// The account signed in to from NachoGit at one forge, if there is one.
 pub struct Own {
     app: &'static App,
@@ -251,16 +265,23 @@ impl Own {
     pub fn sign_in(&self, login: Option<String>, grant: Grant) -> bool {
         let mut state = self.lock();
         state.read = true;
-        let _turn = self.vault.turn();
-        self.keep(&mut state, SignIn { login, grant });
+        let sign_in = SignIn { login, grant };
+        if let Some(_turn) = self.vault.turn() {
+            self.keep(&mut state, sign_in);
+        } else {
+            // Another NachoGit could still write over it.
+            log::warn!("{BUSY}, so the sign-in isn't kept");
+            state.unsaved = true;
+            state.sign_in = Some(sign_in);
+        }
         !state.unsaved
     }
 
     /// Forgets the account. Err says why the keychain still has it.
     pub fn sign_out(&self) -> Result<(), String> {
-        let mut state = self.lock();
-        state.read = true;
-        let _turn = self.vault.turn();
+        let mut state = self.state();
+        // Without a turn, another NachoGit could bring it back.
+        let _turn = self.vault.turn().ok_or(BUSY)?;
         self.vault.clear()?;
         state.sign_in = None;
         state.unsaved = false;
@@ -285,7 +306,7 @@ impl Own {
         // A refresh token works once, so another NachoGit that's using it has
         // to be done, and to have kept what it got, before this one looks.
         let Some(_turn) = self.vault.turn() else {
-            log::info!("another NachoGit is busy with {}", self.app.host);
+            log::info!("{BUSY}, so the token isn't renewed");
             return;
         };
         if self.adopt(state) {
@@ -308,8 +329,18 @@ impl Own {
             Renewal::Unknown(why) => log::info!("couldn't renew the sign-in to {host}: {why}"),
             Renewal::Refused(why) => {
                 log::warn!("the sign-in to {host} is over: {why}");
-                state.sign_in = None;
-                if let Err(e) = self.vault.clear() {
+                let over = state.sign_in.take();
+                state.unsaved = false;
+                // The vault may have another, if this one couldn't be kept.
+                let cleared = self.vault.read().and_then(|kept| {
+                    let kept = kept.and_then(|text| SignIn::from_text(&text));
+                    if same(&kept, &over) {
+                        self.vault.clear()
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(e) = cleared {
                     log::warn!("couldn't remove it from the keychain: {e}");
                 }
             }
@@ -325,8 +356,7 @@ impl Own {
             return false;
         };
         let kept = kept.and_then(|text| SignIn::from_text(&text));
-        let access = |s: &Option<SignIn>| s.as_ref().map(|s| s.grant.access.clone());
-        if access(&kept) == access(&state.sign_in) {
+        if same(&kept, &state.sign_in) {
             return false;
         }
         state.sign_in = kept;
@@ -432,6 +462,8 @@ pub mod tests {
         pub stuck: bool,
         /// The file to take turns with.
         pub lock: Option<std::path::PathBuf>,
+        /// Whether another one never finishes its turn.
+        pub busy: bool,
     }
 
     impl Vault for Drawer {
@@ -454,6 +486,7 @@ pub mod tests {
         }
         fn turn(&self) -> Option<Turn> {
             match &self.lock {
+                _ if self.busy => None,
                 Some(path) => Turn::wait(path),
                 None => Some(Turn { _file: None }),
             }
@@ -701,6 +734,54 @@ pub mod tests {
                 .contains("refresh-2")
         );
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn leaves_the_keychain_alone_while_another_nachogit_is_at_it() {
+        let drawer = Drawer {
+            busy: true,
+            ..Drawer::default()
+        };
+        *drawer.text.lock().unwrap() = Some(kept(1, 60));
+        // Nothing is asked either, as the answer couldn't be kept.
+        let own = Arc::new(Own::new(&GITHUB, Box::new(drawer.clone()), Script::new([])));
+        assert_eq!(get(&own).as_deref(), Some("access-1"));
+        assert_eq!(own.sign_out(), Err(BUSY.to_owned()));
+        assert!(own.signed_in());
+        let grant = Grant::read(&renewed(2).unwrap()).unwrap();
+        assert!(!own.sign_in(None, grant));
+        assert_eq!(get(&own).as_deref(), Some("access-2"));
+        assert_eq!(drawer.text.lock().unwrap().as_ref(), Some(&kept(1, 60)));
+    }
+
+    #[test]
+    fn an_end_to_one_sign_in_leaves_another_in_the_keychain() {
+        let stuck = Drawer {
+            stuck: true,
+            ..Drawer::default()
+        };
+        let refusal = Ok(json!({ "error": "bad_refresh_token" }));
+        let script = Script::new([refusal]);
+        let own = Arc::new(Own::new(&GITHUB, Box::new(stuck.clone()), script));
+        let grant = Grant::read(&renewed(2).unwrap()).unwrap();
+        assert!(!own.sign_in(None, grant));
+        // Another NachoGit signs in, and its keychain does work.
+        *stuck.text.lock().unwrap() = Some(kept(5, HOUR));
+        own.renew(Kind::GitHub, "github.com", &Token::new("access-2").unwrap());
+        assert!(!own.signed_in());
+        assert_eq!(stuck.text.lock().unwrap().as_ref(), Some(&kept(5, HOUR)));
+    }
+
+    #[test]
+    fn still_knows_of_the_account_when_signing_out_fails_first_thing() {
+        let drawer = Drawer {
+            stuck: true,
+            ..Drawer::default()
+        };
+        *drawer.text.lock().unwrap() = Some(kept(1, HOUR));
+        let own = Own::new(&GITHUB, Box::new(drawer), Script::new([]));
+        assert!(own.sign_out().is_err());
+        assert!(own.signed_in());
     }
 
     #[test]

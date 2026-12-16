@@ -11,6 +11,8 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
   const [account, setAccount] = useState<GitHubAccount | null>(null);
   /** Set while signing in, with the code to show once it's there. */
   const [waiting, setWaiting] = useState<{ prompt: SignInPrompt | null } | null>(null);
+  /** A second sign-out could end a sign-in made after the first. */
+  const [signingOut, setSigningOut] = useState(false);
   /** How the last try went, if there's something to say about it. */
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
   async function signOut() {
     setNote(null);
     setError(null);
+    setSigningOut(true);
     try {
       await signOutOfGitHub();
       accountChanged();
@@ -64,6 +67,7 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
       setError(String(e));
     }
     await lookUp();
+    setSigningOut(false);
   }
 
   const open = (url: string) => openUrl(url).catch((e) => setError(`Couldn't open ${url}: ${e}`));
@@ -125,7 +129,7 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
         )}
         <div className="dialog-buttons">
           {!waiting && account?.kind === "own" ? (
-            <button type="button" className="secondary" onClick={() => void signOut()}>
+            <button type="button" className="secondary" disabled={signingOut} onClick={() => void signOut()}>
               Sign out
             </button>
           ) : (

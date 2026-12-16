@@ -44,6 +44,7 @@ const tauri = () =>
 
 /** Whose account GitHub is asked with, as far as the mock goes. */
 let githubAccount: GitHubAccount = { kind: "gh" };
+let cancelSignIn = () => {};
 
 /** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
 function ciOf(id: string) {
@@ -116,12 +117,19 @@ mockIPC(
           message: { code: "WDJB-MJHT", url: "https://github.com/login/device" },
         });
         return new Promise((done) => {
-          setTimeout(() => {
+          const timer = setTimeout(() => {
             githubAccount = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/applications" };
             done({ kind: "done", kept: true });
           }, 6000);
+          cancelSignIn = () => {
+            clearTimeout(timer);
+            done({ kind: "cancelled" });
+          };
         });
       }
+      case "cancel_sign_in":
+        cancelSignIn();
+        return null;
       case "sign_out_of_github":
         githubAccount = { kind: "gh" };
         return null;
