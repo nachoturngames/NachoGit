@@ -47,6 +47,7 @@ function context(): CommandContext {
     "open",
     "openPath",
     "clone",
+    "create",
     "checkout",
   ];
   return {

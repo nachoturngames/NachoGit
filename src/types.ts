@@ -441,6 +441,15 @@ export type DiffTarget =
     }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
 
+/** What making a folder a repository would come to. Mirrors src-tauri/src/git/create.rs. */
+export interface NewRepo {
+  /** The branch it starts on. */
+  branch: string;
+  hasFiles: boolean;
+  /** The repository the folder is inside, if it is. */
+  inside: string | null;
+}
+
 /** What git last reported while cloning. */
 export interface CloneProgress {
   /** Git's progress line, such as "Receiving objects:  45% (450/1000)". */

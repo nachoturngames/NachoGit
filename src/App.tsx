@@ -189,7 +189,7 @@ function App() {
     }
   }, []);
 
-  // The macOS menu's New Tab and Close Tab, whose shortcuts the menu takes.
+  // The macOS menu's New Tab and Close Tab, whose shortcuts the menu takes. The tab on screen has the rest.
   useEffect(() => {
     const stop = listen<string>("menu", (e) => {
       if (!tabsRef.current || modalOpen()) return;

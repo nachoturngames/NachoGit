@@ -4,6 +4,7 @@ pub mod branch;
 pub mod cli;
 pub mod clone;
 pub mod conflict;
+pub mod create;
 pub mod diff;
 pub mod graph;
 pub mod history;

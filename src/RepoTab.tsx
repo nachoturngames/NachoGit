@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ALREADY_REPO,
   addWorktree,
+  checkNewRepo,
   listRefs,
   listSubmodules,
   listWorktrees,
@@ -11,6 +13,7 @@ import {
   cloneRepo,
   commitDetails,
   createBranch,
+  createRepo,
   createTag,
   deleteBranch,
   fetchAll,
@@ -23,6 +26,7 @@ import {
   mergeBranch,
   openLogFolder,
   openRepo,
+  pickNewRepoFolder,
   pickRepoFolder,
   pruneWorktrees,
   pull,
@@ -61,6 +65,7 @@ import { ConflictView } from "./components/ConflictView";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { LfsBanner } from "./components/LfsBanner";
+import { NewRepoMessage } from "./components/NewRepoMessage";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
@@ -87,6 +92,7 @@ import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/work
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import { useAutoFetch } from "./useAutoFetch";
+import { useMenuCommands } from "./useMenuCommands";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -96,6 +102,7 @@ import type {
   DiffTarget,
   FileView,
   Integration,
+  NewRepo,
   NewWorktree,
   OperationStep,
   PullMode,
@@ -673,6 +680,35 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const path = await pickRepoFolder();
     if (path) void openPath(path);
   }
+
+  /** Asks for a folder, says what will happen, and starts a repository in it. */
+  async function newRepo() {
+    setMenu(null);
+    const path = await pickNewRepoFolder();
+    if (!path) return;
+    let plan: NewRepo;
+    try {
+      plan = await checkNewRepo(path);
+    } catch (e) {
+      setError(e, String(e).includes(ALREADY_REPO) ? { label: "Open it", run: () => void openPath(path) } : undefined);
+      return;
+    }
+    openDialog({
+      title: `Create a repository in ${baseName(path)}?`,
+      message: <NewRepoMessage path={path} plan={plan} />,
+      confirmLabel: "Create",
+      onConfirm: async () => {
+        await createRepo(path);
+        void openPath(path);
+      },
+    });
+  }
+
+  useMenuCommands(active && opening === null, {
+    "new-repository": () => void newRepo(),
+    "open-repository": () => void chooseRepo(),
+    "clone-repository": () => openCloneDialog(),
+  });
 
   // ---------- Cloning ----------
 
@@ -2049,6 +2085,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         open: chooseRepo,
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
+        create: () => void newRepo(),
         checkout: checkoutRef,
         autoFetch: autoFetchEvery,
         setAutoFetch: setAutoFetchMinutes,
@@ -2329,6 +2366,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   </button>
                   <button className="secondary" onClick={() => openCloneDialog()} disabled={opening !== null}>
                     Clone a repository
+                  </button>
+                  <button className="secondary" onClick={() => void newRepo()} disabled={opening !== null}>
+                    Create a repository
                   </button>
                 </div>
                 {recent.length > 0 && (
