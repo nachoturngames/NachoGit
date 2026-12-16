@@ -2,7 +2,8 @@ import { operationTitle } from "../lib/operation";
 import type { OperationStep, RepoOperation } from "../types";
 
 interface Props {
-  operation: RepoOperation;
+  /** None for conflicts left by applying a stash, which only need resolving. */
+  operation: RepoOperation | null;
   /** Files still in conflict. */
   conflicted: string[];
   /** A git operation is running; the buttons wait for it. */
@@ -15,19 +16,20 @@ interface Props {
 /**
  * Shown while a merge, rebase, cherry-pick or revert is stopped halfway: what's
  * in conflict, and buttons to continue, skip the commit (not for a merge) or abort.
+ * Conflicts without an operation get only the way to resolve them.
  */
 export function OperationBanner({ operation, conflicted, busy, onStep, onResolve }: Props) {
   const n = conflicted.length;
-  const noun = operation.kind;
+  const noun = operation?.kind;
   return (
-    <div className="operation-banner" role="status" aria-label={`${noun} in progress`}>
+    <div className="operation-banner" role="status" aria-label={noun ? `${noun} in progress` : "Conflicts"}>
       <div className="operation-body">
-        <strong>{operationTitle(operation)}</strong>
+        <strong>{operation ? operationTitle(operation) : "Conflicts to resolve"}</strong>
         {n > 0 ? (
           <>
             <span>
               {n === 1 ? "1 file has" : `${n} files have`} conflicts. Resolve {n === 1 ? "it" : "them"} here or in your
-              editor, then continue.
+              editor{operation && ", then continue"}.
             </span>
             <ul className="operation-files">
               {conflicted.map((f) => (
@@ -51,22 +53,26 @@ export function OperationBanner({ operation, conflicted, busy, onStep, onResolve
             Resolve conflicts
           </button>
         )}
-        <button className={n > 0 ? "secondary" : "primary"} disabled={busy} onClick={() => onStep("continue")}>
-          Continue
-        </button>
-        {noun !== "merge" && (
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => onStep("skip")}
-            title={`Leave out the commit the ${noun} stopped on`}
-          >
-            Skip commit
-          </button>
+        {operation && (
+          <>
+            <button className={n > 0 ? "secondary" : "primary"} disabled={busy} onClick={() => onStep("continue")}>
+              Continue
+            </button>
+            {noun !== "merge" && (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => onStep("skip")}
+                title={`Leave out the commit the ${noun} stopped on`}
+              >
+                Skip commit
+              </button>
+            )}
+            <button className="secondary" disabled={busy} onClick={() => onStep("abort")}>
+              Abort {noun}
+            </button>
+          </>
         )}
-        <button className="secondary" disabled={busy} onClick={() => onStep("abort")}>
-          Abort {noun}
-        </button>
       </div>
     </div>
   );

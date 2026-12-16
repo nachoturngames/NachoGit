@@ -235,7 +235,7 @@ export function ConflictResolver({
   };
   const undo = () => {
     typedAt.current = null;
-    if (!at || locked) return;
+    if (!at) return;
     update(at, (s) =>
       s.past.length === 0
         ? s
@@ -244,7 +244,7 @@ export function ConflictResolver({
   };
   const redo = () => {
     typedAt.current = null;
-    if (!at || locked) return;
+    if (!at) return;
     update(at, (s) =>
       s.future.length === 0 ? s : { ...s, choice: s.future[0], past: [...s.past, s.choice], future: s.future.slice(1) },
     );
@@ -257,6 +257,8 @@ export function ConflictResolver({
 
   /** Runs a change to the file on screen, then opens the next one to settle. */
   async function settle(path: string, label: string, change: () => Promise<string | null>) {
+    // What's saved, whatever is chosen while that runs.
+    const choice = statesRef.current[path]?.choice;
     setSaving(true);
     try {
       const problem = await withLock(label, async () => {
@@ -267,7 +269,7 @@ export function ConflictResolver({
           update(path, (s) => ({
             ...s,
             data: fingerprint === null ? s.data : { ...s.data, fingerprint },
-            saved: s.choice,
+            saved: choice ?? s.choice,
             newer: null,
             error: null,
           }));
@@ -293,7 +295,7 @@ export function ConflictResolver({
   const others = at ? files.some((f) => f !== at && !done(f)) : false;
 
   function save() {
-    if (!at || !state || locked || left > 0) return;
+    if (!at || !state || state.newer || locked || left > 0) return;
     const { data, choice } = state;
     if (done(at)) return setAt(firstLeft(at, at));
     if ("lines" in choice) {
@@ -488,7 +490,7 @@ export function ConflictResolver({
               <button
                 className="resolve-btn icon-only"
                 onClick={undo}
-                disabled={!state?.past.length || locked}
+                disabled={!state?.past.length}
                 aria-label="Undo"
                 title={`Undo (${MOD}Z)`}
               >
@@ -497,7 +499,7 @@ export function ConflictResolver({
               <button
                 className="resolve-btn icon-only"
                 onClick={redo}
-                disabled={!state?.future.length || locked}
+                disabled={!state?.future.length}
                 aria-label="Redo"
                 title={`Redo (${IS_MAC ? "⇧⌘" : "Ctrl+Shift+"}Z)`}
               >
@@ -506,7 +508,7 @@ export function ConflictResolver({
               <button
                 className="resolve-btn go"
                 onClick={save}
-                disabled={!state || left > 0 || locked}
+                disabled={!state || state.newer !== null || left > 0 || locked}
                 title={
                   left > 0
                     ? regions
@@ -557,7 +559,6 @@ export function ConflictResolver({
                 onShare={setShare}
                 jumpRef={jumpRef}
                 active={active}
-                disabled={locked}
               />
             ) : (
               <ConflictWhole
@@ -567,7 +568,7 @@ export function ConflictResolver({
                 chosen={"whole" in state.choice ? state.choice.whole : null}
                 onChoose={(whole) => choose({ whole })}
                 onMarkResolved={conflicted.has(at) ? markResolved : undefined}
-                disabled={locked}
+                busy={locked}
               />
             )}
           </>

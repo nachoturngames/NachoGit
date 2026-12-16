@@ -56,7 +56,6 @@ interface Props {
   jumpRef: React.Ref<(conflict: number) => void>;
   /** Keys go to this view: its tab is on screen and no dialog is open. */
   active: boolean;
-  disabled: boolean;
 }
 
 const LETTER: Record<ConflictSide, string> = { ours: "A", theirs: "B" };
@@ -113,7 +112,6 @@ export function ConflictMerge({
   onShare,
   jumpRef,
   active,
-  disabled,
 }: Props) {
   const conflicts = useMemo(() => conflictIndexes(regions), [regions]);
   const beside = useMemo(() => sideTops(regions), [regions]);
@@ -306,7 +304,6 @@ export function ConflictMerge({
                     state={tickedInFile(regions, resolution, side)}
                     label={`Take ${names[side].name} in every conflict`}
                     onTick={() => tickFile(side)}
-                    disabled={disabled}
                   />
                 )}
                 <Badge side={side} />
@@ -324,7 +321,6 @@ export function ConflictMerge({
                 tops={beside}
                 view={sideView}
                 current={region}
-                disabled={disabled}
                 onLine={tickLine}
                 onSide={tickSide}
               />
@@ -365,26 +361,17 @@ export function ConflictMerge({
             <span className="resolve-space" />
             <Original key={region} lines={(regions[region] as Conflict).base} />
             {hasBoth(resolution[region]) && (
-              <button
-                className="resolve-btn"
-                onClick={() => set(region, swapped(resolution[region]))}
-                disabled={disabled}
-              >
+              <button className="resolve-btn" onClick={() => set(region, swapped(resolution[region]))}>
                 <Icon name="swap" size={12} />
                 Swap order
               </button>
             )}
             {isSettled(resolution[region]) ? (
-              <button className="resolve-btn" onClick={() => set(region, CLEARED)} disabled={disabled}>
+              <button className="resolve-btn" onClick={() => set(region, CLEARED)}>
                 Clear
               </button>
             ) : (
-              <button
-                className="resolve-btn"
-                onClick={() => set(region, LEFT_OUT)}
-                disabled={disabled}
-                title="Take neither side's lines"
-              >
+              <button className="resolve-btn" onClick={() => set(region, LEFT_OUT)} title="Take neither side's lines">
                 Leave both out
               </button>
             )}
@@ -400,7 +387,6 @@ export function ConflictMerge({
           names={names}
           view={resultView}
           current={region}
-          disabled={disabled}
           onCurrent={onCurrent}
           onType={(next) => {
             typing.current = true;
@@ -421,17 +407,7 @@ export function Badge({ side, title }: { side: ConflictSide; title?: string }) {
 }
 
 /** A checkbox that can also be half ticked. */
-function Tick({
-  state,
-  label,
-  onTick,
-  disabled,
-}: {
-  state: Ticked;
-  label: string;
-  onTick: () => void;
-  disabled: boolean;
-}) {
+function Tick({ state, label, onTick }: { state: Ticked; label: string; onTick: () => void }) {
   return (
     <input
       type="checkbox"
@@ -440,7 +416,6 @@ function Tick({
       }}
       checked={state === "all"}
       onChange={onTick}
-      disabled={disabled}
       aria-label={label}
     />
   );
@@ -534,7 +509,6 @@ const SideFile = memo(function SideFile({
   tops,
   view,
   current,
-  disabled,
   onLine,
   onSide,
 }: {
@@ -547,7 +521,6 @@ const SideFile = memo(function SideFile({
   view: { top: number; height: number };
   /** The region of the current conflict. */
   current: number | undefined;
-  disabled: boolean;
   onLine: (region: number, side: ConflictSide, at: number, shift: boolean) => void;
   onSide: (region: number, side: ConflictSide) => void;
 }) {
@@ -596,7 +569,7 @@ const SideFile = memo(function SideFile({
         {conflict && (
           <label className={`resolve-line head${all === "all" ? " on" : ""}`}>
             <span className="resolve-gutter">
-              <Tick state={all} label={what} onTick={() => onSide(i, side)} disabled={disabled} />
+              <Tick state={all} label={what} onTick={() => onSide(i, side)} />
             </span>
             <span className="resolve-text">{what}</span>
           </label>
@@ -625,18 +598,12 @@ const SideFile = memo(function SideFile({
               onMouseDown={(e) => e.shiftKey && e.preventDefault()}
               onClick={(e) => {
                 // Selecting text to copy it isn't a click on the line.
-                if (disabled || (window.getSelection()?.isCollapsed === false && !e.shiftKey)) return;
+                if (window.getSelection()?.isCollapsed === false && !e.shiftKey) return;
                 onLine(i, side, at, e.shiftKey);
               }}
             >
               <span className="resolve-gutter">
-                <input
-                  type="checkbox"
-                  checked={on}
-                  readOnly
-                  disabled={disabled}
-                  aria-label={`Line ${number} of ${name}`}
-                />
+                <input type="checkbox" checked={on} readOnly aria-label={`Line ${number} of ${name}`} />
                 <i>{number}</i>
               </span>
               <span className="resolve-text">
@@ -673,7 +640,6 @@ function Result({
   names,
   view,
   current,
-  disabled,
   onCurrent,
   onType,
 }: {
@@ -683,7 +649,6 @@ function Result({
   names: SideNames;
   view: { top: number; height: number };
   current: number | undefined;
-  disabled: boolean;
   onCurrent: (conflict: number) => void;
   onType: (next: Resolution) => void;
 }) {
@@ -760,7 +725,6 @@ function Result({
           ref={box}
           value={text}
           aria-label="Result"
-          disabled={disabled}
           wrap="off"
           spellCheck={false}
           autoCorrect="off"

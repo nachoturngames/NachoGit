@@ -12,14 +12,15 @@ interface Props {
   onChoose: (side: ConflictSide) => void;
   /** Stages the file as it is. Left out once it isn't in conflict. */
   onMarkResolved?: () => void;
-  disabled: boolean;
+  /** Another git operation is running. */
+  busy: boolean;
 }
 
 /** Lines shown of a file that's kept or deleted whole. */
 const PREVIEW = 2000;
 
 /** Chooses one side's version of a file whole, when its lines can't be mixed or one side doesn't have it. */
-export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, disabled }: Props) {
+export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, busy }: Props) {
   const has = { ours: data.inOurs, theirs: data.inTheirs };
   const name = (side: ConflictSide) => <strong className={`resolve-name ${side}`}>{inSentence(names[side])}</strong>;
   const both = has.ours && has.theirs;
@@ -49,13 +50,7 @@ export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, d
           {(neither ? (["ours"] as const) : SIDES).map((side) => (
             <label key={side} className={`resolve-card ${side}${chosen === side ? " on" : ""}`}>
               <header>
-                <input
-                  type="radio"
-                  name="resolve-whole"
-                  checked={chosen === side}
-                  onChange={() => onChoose(side)}
-                  disabled={disabled}
-                />
+                <input type="radio" name="resolve-whole" checked={chosen === side} onChange={() => onChoose(side)} />
                 {!neither && (
                   <>
                     <Badge side={side} />
@@ -78,7 +73,7 @@ export function ConflictWhole({ data, names, chosen, onChoose, onMarkResolved, d
       {data.reason && onMarkResolved && !neither && (
         <div className="resolve-editor-way">
           <span className="muted">Or sort it out in your editor, then</span>
-          <button className="resolve-btn" onClick={onMarkResolved} disabled={disabled}>
+          <button className="resolve-btn" onClick={onMarkResolved} disabled={busy}>
             Mark resolved as it is
           </button>
         </div>

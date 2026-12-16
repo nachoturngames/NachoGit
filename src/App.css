@@ -1814,6 +1814,7 @@ kbd {
 }
 
 .resolve-side-head .muted {
+  flex-shrink: 4;
   font-size: 12px;
 }
 

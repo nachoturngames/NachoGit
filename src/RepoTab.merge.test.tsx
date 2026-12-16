@@ -285,6 +285,20 @@ describe("a stopped merge", () => {
     expect(screen.getByRole("textbox", { name: "Result" })).toHaveValue("y");
   });
 
+  it("offers to resolve a stash's conflicts, with no operation to finish", async () => {
+    const user = userEvent.setup();
+    workingStatus.mockResolvedValue({ ...merging, operation: null });
+    await openTab();
+    const banner = await screen.findByRole("status", { name: "Conflicts" });
+    expect(within(banner).queryByRole("button", { name: "Continue" })).toBeNull();
+    await user.click(within(banner).getByRole("button", { name: "Resolve conflicts" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Take feature in every conflict" }));
+    workingStatus.mockResolvedValue(clean);
+    await user.click(screen.getByRole("button", { name: "Save and finish" }));
+    await user.click(await screen.findByRole("button", { name: "Back to the graph" }));
+    expect(screen.queryByRole("region", { name: "Conflict resolver" })).toBeNull();
+  });
+
   it("asks before aborting", async () => {
     const user = userEvent.setup();
     workingStatus.mockResolvedValue(merging);

@@ -2082,7 +2082,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         />
 
         <div className="banners">
-          {status?.operation && !resolving && (
+          {status && (status.operation || status.conflicted.length > 0) && !resolving && (
             <OperationBanner
               operation={status.operation}
               conflicted={status.conflicted.map((e) => e.path)}
