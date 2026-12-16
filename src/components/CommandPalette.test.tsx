@@ -43,6 +43,7 @@ function context(): CommandContext {
     "redo",
     "showChanges",
     "searchCommits",
+    "searchCode",
     "reload",
     "open",
     "openPath",

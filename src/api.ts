@@ -24,6 +24,7 @@ import type {
   RepoChange,
   RepoSnapshot,
   ResetMode,
+  SearchKind,
   SubmoduleInfo,
   TodoItem,
   TrackedFiles,
@@ -456,6 +457,26 @@ export function fetchInBackground(path: string): { done: Promise<void>; cancel: 
   const id = nextFetchId++;
   const done = invoke<void>("fetch_in_background", { id, path });
   const cancel = () => void invoke("cancel_fetch", { id }).catch((e) => logError(`Couldn't stop a fetch: ${e}`));
+  return { done, cancel };
+}
+
+let nextSearchId = 1;
+
+/**
+ * Searches every commit the graph shows for `query`, calling `onFound` with the ids of those that match
+ * as git finds them. `cancel` stops it, and `done` then resolves.
+ */
+export function searchCommits(
+  path: string,
+  query: string,
+  kind: SearchKind,
+  onFound: (ids: string[]) => void,
+): { done: Promise<void>; cancel: () => void } {
+  const id = nextSearchId++;
+  const channel = new Channel<string[]>();
+  channel.onmessage = onFound;
+  const done = invoke<void>("search_commits", { id, path, query, kind, onFound: channel });
+  const cancel = () => void invoke("cancel_search", { id }).catch((e) => logError(`Couldn't stop a search: ${e}`));
   return { done, cancel };
 }
 

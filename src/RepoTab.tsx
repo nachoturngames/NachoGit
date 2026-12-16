@@ -66,6 +66,7 @@ import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
+import { SearchStrip } from "./components/SearchStrip";
 import { StagingPanel } from "./components/StagingPanel";
 import { SubmoduleDialog } from "./components/SubmoduleDialog";
 import { TabActive } from "./components/TabActive";
@@ -80,13 +81,14 @@ import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
 import type { CommandContext } from "./lib/palette";
 import { IS_MAC } from "./lib/platform";
-import { findCommits, stepMatch } from "./lib/search";
+import { stepMatch } from "./lib/search";
 import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import { useAutoFetch } from "./useAutoFetch";
+import { useCommitSearch } from "./useCommitSearch";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -225,8 +227,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // The running git operation, read live: callbacks kept from an earlier
   // render (a dialog's confirm, an error's follow-up) see a stale `busy`.
   const operation = useRef<symbol | null>(null);
-  const [query, setQuery] = useState("");
-  const [matchPos, setMatchPos] = useState(-1);
+  /** The commit the search last stepped to. */
+  const [matchId, setMatchId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -609,22 +611,31 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     [rowById],
   );
 
-  // Commit search: matches a message or author, or the start of an id.
-  const matches = useMemo(() => (repo ? findCommits(repo.commits, query) : []), [repo, query]);
+  const search = useCommitSearch(repo, rowById);
+  const { matches } = search;
+  // By id, since matches above it can still turn up.
+  const matchPos = useMemo(() => {
+    const row = matchId === null ? undefined : rowById.get(matchId);
+    return row === undefined ? -1 : matches.indexOf(row);
+  }, [matchId, rowById, matches]);
 
   function searchFor(q: string) {
-    setQuery(q);
-    setMatchPos(-1);
+    search.setQuery(q);
+    setMatchId(null);
+  }
+
+  function searchCode(q: string) {
+    search.searchCode(q);
+    setMatchId(null);
   }
 
   function stepToMatch(direction: 1 | -1) {
     const next = stepMatch(matchPos, direction, matches.length);
     if (!repo || next < 0) return;
-    setMatchPos(next);
-    jumpTo(repo.commits[matches[next]].id, false);
+    const { id } = repo.commits[matches[next]];
+    setMatchId(id);
+    jumpTo(id, false);
   }
-
-  useEffect(() => searchFor(""), [repoPath]);
 
   const offset = dirty ? 1 : 0;
   const displaySelected = wipSelected ? 0 : selected >= 0 ? selected + offset : -1;
@@ -2045,6 +2056,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           input?.focus();
           input?.select();
         },
+        searchCode: () =>
+          openDialog({
+            title: "Search changed code",
+            message: "Finds commits that added or removed this text, matching case. It can take a while.",
+            input: { value: search.query.trim(), placeholder: "Text in the code" },
+            confirmLabel: "Search",
+            onConfirm: searchCode,
+          }),
         reload: () => repo && void load(repo.path, true),
         open: chooseRepo,
         openPath: (p) => void openPath(p),
@@ -2073,7 +2092,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           opening={opening !== null}
           pullMode={pullMode}
           recent={recent}
-          search={{ query, onQuery: searchFor, onStep: stepToMatch, matches: matches.length, current: matchPos }}
+          search={{
+            query: search.query,
+            onQuery: searchFor,
+            onStep: stepToMatch,
+            matches: matches.length,
+            current: matchPos,
+          }}
           nextUndo={nextStep(history, repo?.path ?? null, "undo")}
           nextRedo={nextStep(history, repo?.path ?? null, "redo")}
           onUndo={() => undoOrRedo("undo")}
@@ -2098,6 +2123,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         />
 
         <div className="banners">
+          {repo && search.query.trim() && (
+            <SearchStrip
+              query={search.query}
+              run={search.run}
+              matches={matches.length}
+              onSearchCode={() => searchCode(search.query)}
+              onSearchMessages={search.searchMessages}
+              onStop={search.stop}
+            />
+          )}
           {status?.operation && (
             <OperationBanner
               operation={status.operation}
