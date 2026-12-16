@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef } from "react";
+import type { CiFeed } from "../lib/ci";
 import { PULL_MODES } from "../lib/palette";
 import { IS_MAC, MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
@@ -6,6 +7,7 @@ import { syncStep, upstreamLine, type SyncStep } from "../lib/sync";
 import { historyTitle } from "../lib/undo";
 import { useMinuteTick } from "../useMinuteTick";
 import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
+import { CiMark } from "./CiMark";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
 import { TOGGLE_KEYS } from "../lib/terminalKeys";
 import { Icon, Logo } from "./Icon";
@@ -34,6 +36,8 @@ interface Props {
   pullMode: PullMode;
   recent: string[];
   search: CommitSearch;
+  /** How CI went, for a mark on the commit checked out. */
+  ci?: CiFeed | null;
   /** The steps Undo and Redo would take back or make again, if any. */
   nextUndo: UndoStep | null;
   nextRedo: UndoStep | null;
@@ -319,6 +323,7 @@ export function Toolbar(props: Props) {
             <Icon name="chevron" size={10} strokeWidth={2.4} />
           </button>
         </span>
+        {props.ci && repo?.headId && <CiMark ci={props.ci} id={repo.headId} />}
         {/* After this space is room for what isn't about the branch, such as panel toggles. */}
         <span className="actions-space" />
         <button
