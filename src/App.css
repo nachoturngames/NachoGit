@@ -1224,7 +1224,8 @@ body.ref-dragging * {
 }
 
 .file-section {
-  min-height: 0;
+  /* The panel scrolls instead. */
+  flex-shrink: 0;
 }
 
 .file-section-head {
@@ -3091,6 +3092,13 @@ body.resizing-rows {
 
 .terminal-screen {
   height: 100%;
+}
+
+/* As thin as the app's other scrollbars; xterm sets its size inline. */
+.terminal-screen .scrollbar.vertical > .slider {
+  left: 4px !important;
+  width: 8px !important;
+  border-radius: 4px;
 }
 
 .terminal-empty {

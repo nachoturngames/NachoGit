@@ -22,28 +22,32 @@ pub fn quit(app: &AppHandle) {
         return;
     }
     let app = app.clone();
-    app.dialog()
+    let mut dialog = app
+        .dialog()
         .message(question(&busy))
         .title("Quit NachoGit?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
             "Stop and Quit".to_owned(),
             "Cancel".to_owned(),
-        ))
-        .show({
-            let app = app.clone();
-            move |confirmed| {
-                if !confirmed {
-                    ASKED.store(false, Ordering::Release);
-                    return;
-                }
-                // Not here: this may be the thread that draws the window.
-                std::thread::spawn(move || {
-                    app.state::<Terminals>().stop_all(Patience::QUIT);
-                    app.exit(0);
-                });
-            }
+        ));
+    // Without one, macOS puts it on the screen apart from the app, where it can end up behind other windows.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(move |confirmed| {
+        if !confirmed {
+            ASKED.store(false, Ordering::Release);
+            return;
+        }
+        // Not here: this may be the thread that draws the window.
+        std::thread::spawn(move || {
+            app.state::<Terminals>().stop_all(Patience::QUIT);
+            app.exit(0);
         });
+    });
 }
 
 /// Whether closing the window has to wait for an answer.

@@ -41,8 +41,8 @@ const REPORT_AFTER = 64 * 1024;
 /** An exit this soon after Ctrl+C is the user stopping it, whatever code it gives. */
 const INTERRUPT_WINDOW = 10_000;
 
-/** Puts back what a program may have left changed: a hidden cursor, the mouse, colors, and so on. */
-const RESTORE = "\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[0m";
+/** Puts back what a program may have left changed: the mouse, colors, and so on. Hides the cursor, as nothing takes input now. */
+const RESTORE = "\x1b[?25l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[0m";
 
 const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
 
@@ -300,6 +300,8 @@ export class TerminalSession {
   start() {
     if (this.disposed || isRunning(this.status)) return;
     this.startOnceShown = false;
+    // In a callback, as it has to come after what `say` wrote about the last run.
+    if (this.exit) this.term.write("", () => this.term.write("\x1b[?25h"));
     this.exit = null;
     this.interruptedAt = -Infinity;
     this.takenIn = 0;
