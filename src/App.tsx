@@ -210,7 +210,7 @@ function App() {
       void busyIn(info.path)
         .catch((e) => {
           logError(`Couldn't tell what runs in ${info.path}: ${e}`);
-          return [];
+          return ["something in its terminals (NachoGit couldn't tell what)"];
         })
         .then((running) => {
           if (running.length === 0) closeNow(id);

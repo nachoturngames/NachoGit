@@ -7,6 +7,9 @@ export function TerminalStatus({ terminals }: { terminals: Terminals }) {
   if (started.length === 0) return null;
   return (
     <span className="terminal-status">
+      <span className="sr-only" role="status">
+        {started.map((s) => `${s.command.name} ${statusText(s)}`).join(", ")}
+      </span>
       {started.map((s) => (
         <button
           key={s.command.id}

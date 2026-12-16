@@ -67,6 +67,13 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onNew }: Props) {
           );
         })}
       </div>
+      {/* The tab on screen says so itself, in its status bar. */}
+      <span className="sr-only" role="status">
+        {tabs
+          .filter((tab) => tab.id !== activeId && tab.services === "crashed")
+          .map((tab) => `A command crashed in ${tab.label}`)
+          .join(", ")}
+      </span>
       <button className="tab-new" aria-label="New tab" title={`New tab (${MOD}T)`} onClick={onNew}>
         +
       </button>

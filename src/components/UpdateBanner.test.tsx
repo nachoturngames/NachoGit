@@ -9,9 +9,15 @@ vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: () => relaunch() }));
 const ask = vi.fn();
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: (message: string) => ask(message) }));
 const busyTerminals = vi.fn(() => Promise.resolve<{ id: number; name: string }[]>([]));
-vi.mock("../api", () => ({ busyTerminals }));
+vi.mock("../api", () => ({ busyTerminals, logError: vi.fn() }));
 
 const { UpdateBanner } = await import("./UpdateBanner");
+
+const available = () => ({
+  version: "0.2.0",
+  download: vi.fn(() => Promise.resolve()),
+  install: vi.fn(() => Promise.resolve()),
+});
 
 describe("UpdateBanner", () => {
   beforeEach(() => {
@@ -19,6 +25,8 @@ describe("UpdateBanner", () => {
     vi.stubEnv("DEV", false);
     check.mockReset();
     relaunch.mockReset();
+    ask.mockReset();
+    busyTerminals.mockResolvedValue([]);
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -48,7 +56,8 @@ describe("UpdateBanner", () => {
     let finish!: () => void;
     const update = {
       version: "0.2.0",
-      downloadAndInstall: vi.fn((onEvent: (event: unknown) => void) => {
+      install: vi.fn(() => Promise.resolve()),
+      download: vi.fn((onEvent: (event: unknown) => void) => {
         progress = onEvent;
         return new Promise<void>((resolve) => (finish = resolve));
       }),
@@ -68,7 +77,7 @@ describe("UpdateBanner", () => {
 
   it("asks before a restart that would stop what runs in terminals", async () => {
     const user = userEvent.setup();
-    const update = { version: "0.2.0", downloadAndInstall: vi.fn(() => Promise.resolve()) };
+    const update = available();
     check.mockResolvedValueOnce(update);
     busyTerminals.mockResolvedValue([{ id: 1, name: "web" }]);
     render(<UpdateBanner />);
@@ -76,17 +85,53 @@ describe("UpdateBanner", () => {
     ask.mockResolvedValueOnce(false);
     await user.click(await screen.findByRole("button", { name: "Install and restart" }));
     await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining("web")));
-    expect(update.downloadAndInstall).not.toHaveBeenCalled();
+    expect(update.download).not.toHaveBeenCalled();
 
     ask.mockResolvedValueOnce(true);
     await user.click(screen.getByRole("button", { name: "Install and restart" }));
     await vi.waitFor(() => expect(relaunch).toHaveBeenCalled());
-    busyTerminals.mockResolvedValue([]);
+    // Once is enough for the same programs.
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again about what was started during the download", async () => {
+    const user = userEvent.setup();
+    const update = available();
+    check.mockResolvedValueOnce(update);
+    update.download.mockImplementationOnce(() => {
+      busyTerminals.mockResolvedValue([{ id: 7, name: "api" }]);
+      return Promise.resolve();
+    });
+    render(<UpdateBanner />);
+
+    ask.mockResolvedValueOnce(false);
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining("api")));
+    expect(update.install).not.toHaveBeenCalled();
+
+    // What's downloaded is kept for the next try.
+    ask.mockResolvedValueOnce(true);
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await vi.waitFor(() => expect(relaunch).toHaveBeenCalled());
+    expect(update.download).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks when it can't tell what's running", async () => {
+    const user = userEvent.setup();
+    const update = available();
+    check.mockResolvedValueOnce(update);
+    busyTerminals.mockRejectedValue("no answer");
+    render(<UpdateBanner />);
+
+    ask.mockResolvedValueOnce(false);
+    await user.click(await screen.findByRole("button", { name: "Install and restart" }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining("couldn't check")));
+    expect(update.download).not.toHaveBeenCalled();
   });
 
   it("offers to try again when installing fails", async () => {
     const user = userEvent.setup();
-    const update = { version: "0.2.0", downloadAndInstall: vi.fn().mockRejectedValue("signature mismatch") };
+    const update = { version: "0.2.0", download: vi.fn().mockRejectedValue("signature mismatch") };
     check.mockResolvedValueOnce(update);
     render(<UpdateBanner />);
 
@@ -97,7 +142,7 @@ describe("UpdateBanner", () => {
   });
 
   it("hides while asked to, without losing what it found", async () => {
-    check.mockResolvedValueOnce({ version: "0.2.0", downloadAndInstall: vi.fn() });
+    check.mockResolvedValueOnce(available());
     const { container, rerender } = render(<UpdateBanner hidden />);
     await vi.waitFor(() => expect(check).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
@@ -108,7 +153,7 @@ describe("UpdateBanner", () => {
 
   it("goes away on Later", async () => {
     const user = userEvent.setup();
-    check.mockResolvedValueOnce({ version: "0.2.0", downloadAndInstall: vi.fn() });
+    check.mockResolvedValueOnce(available());
     const { container } = render(<UpdateBanner />);
     await user.click(await screen.findByRole("button", { name: "Later" }));
     expect(container).toBeEmptyDOMElement();

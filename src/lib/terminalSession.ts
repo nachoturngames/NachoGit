@@ -84,6 +84,19 @@ function openLink(uri: string) {
   if (/^https?:\/\//i.test(uri)) void openUrl(uri).catch((e) => logError(`Couldn't open ${uri}: ${e}`));
 }
 
+/** One start of a program, until it has ended. */
+interface Run {
+  /** The id the backend knows it by. */
+  id: number;
+  /** Never rejects. */
+  started: Promise<void>;
+  /** Never rejects. Resolves once its last output has come and it has said how it ended. */
+  over: Promise<void>;
+  /** What's typed and not sent yet. Its own, so it can't end up in a later run. */
+  typed: string;
+  typing: boolean;
+}
+
 /** The size of the last terminal shown, for those started out of sight. */
 let lastSize = { cols: 120, rows: 24 };
 
@@ -127,12 +140,9 @@ export class TerminalSession {
 
   private startOnceShown = false;
 
-  /** `started` and `over` never reject. `over` resolves once its last output has come and it has said how it ended. */
-  private run: { id: number; started: Promise<void>; over: Promise<void> } | null = null;
+  private run: Run | null = null;
   private startedAt = 0;
   private interruptedAt = -Infinity;
-  private typed = "";
-  private typing = false;
   private takenIn = 0;
   private reportTimer: number | undefined;
   private resizeTimer: number | undefined;
@@ -277,29 +287,28 @@ export class TerminalSession {
 
   /** Sends what's typed, in order: one message at a time, with what came meanwhile in the next. */
   private type(data: string) {
-    if (!this.run) return;
+    const run = this.run;
+    if (!run) return;
     if (data.includes("\x03")) this.interruptedAt = performance.now();
-    this.typed += data;
-    if (!this.typing) void this.sendTyped();
+    run.typed += data;
+    if (!run.typing) void this.sendTyped(run);
   }
 
-  private async sendTyped() {
-    this.typing = true;
+  private async sendTyped(run: Run) {
+    run.typing = true;
     try {
-      while (this.typed && this.run) {
-        const run = this.run;
-        // The backend drops what's typed into a terminal it doesn't have yet.
-        await run.started;
-        if (this.run !== run) break;
-        const data = this.typed;
-        this.typed = "";
+      // The backend drops what's typed into a terminal it doesn't have yet.
+      await run.started;
+      while (run.typed && this.run === run) {
+        const data = run.typed;
+        run.typed = "";
         await writeTerminal(run.id, data);
       }
     } catch (e) {
       logError(`Couldn't write to a terminal: ${e}`);
+      run.typed = "";
     } finally {
-      this.typed = "";
-      this.typing = false;
+      run.typing = false;
     }
   }
 
@@ -328,10 +337,12 @@ export class TerminalSession {
       },
       (exit) => {
         if (!mine()) return;
+        const stopping = this.status === "stopping";
         this.ended(exit);
         finished();
-        // It's over, and so is the backend's need to keep track of it.
-        void stopTerminal(id, false).catch(() => {});
+        // `stop` sees to the rest itself. Otherwise the backend still has to
+        // let go of it, and says so if something it started is left.
+        if (!stopping) void stopTerminal(id, false).catch((e) => this.couldntStop(e));
       },
     );
     const ready = started.catch((e) => {
@@ -341,15 +352,18 @@ export class TerminalSession {
       this.setStatus("crashed");
       finished();
     });
-    this.run = { id, started: ready, over };
+    this.run = { id, started: ready, over, typed: "", typing: false };
     this.startedAt = performance.now();
     this.setStatus("running");
   }
 
-  /** Ends the program and everything it started. Resolves once it's gone. A second call doesn't wait for it to clean up. */
-  async stop(): Promise<void> {
+  /**
+   * Ends the program and everything it started. Resolves once it's gone, or to false if some of it
+   * won't end. A second call doesn't wait for it to clean up.
+   */
+  async stop(): Promise<boolean> {
     const run = this.run;
-    if (!run) return;
+    if (!run) return true;
     const now = this.status === "stopping";
     this.setStatus("stopping");
     try {
@@ -359,15 +373,24 @@ export class TerminalSession {
       // It's gone, but the last it printed may still be on its way.
       if (this.run === run) await Promise.race([run.over, new Promise((r) => setTimeout(r, LAST_WORDS))]);
     } catch (e) {
-      logError(`Couldn't stop ${this.name}: ${e}`);
+      // Still there, so it can be stopped again.
+      if (this.run === run) this.setStatus("running");
+      this.couldntStop(e);
+      return false;
     }
     if (this.run === run) this.ended({ code: 0, signal: null });
+    return true;
+  }
+
+  private couldntStop(e: unknown) {
+    logError(`Couldn't stop ${this.name}: ${e}`);
+    if (!this.disposed) this.term.write(`\r\n\x1b[31mCouldn't stop everything. ${e}\x1b[0m\r\n`);
   }
 
   async restart(): Promise<void> {
     if (this.status === "stopping") return;
-    await this.stop();
-    this.start();
+    // With some of it left, the port may well be taken.
+    if (await this.stop()) this.start();
   }
 
   private ended(exit: TerminalExit) {

@@ -270,6 +270,48 @@ describe("run commands", () => {
     act(() => latest()?.end({ code: 130, signal: null }));
     expect(repo.getByRole("tab", { name: "web, stopped" })).toBeVisible();
   });
+
+  it("don't restart while something of them won't end, and say so", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("nachogit.runCommands", JSON.stringify({ "/code/a": [web] }));
+    render(<App />);
+    const repo = await shown();
+    await user.click(await repo.findByRole("button", { name: "Terminal" }));
+    await user.click(repo.getByRole("tab", { name: "web, not started" }));
+    await user.click(repo.getByRole("button", { name: "Start web" }));
+    const first = latest()!;
+    stopTerminal.mockRejectedValueOnce("These processes won't end: [42]");
+    await user.click(repo.getByRole("button", { name: "Restart" }));
+    expect(await repo.findByText(/Couldn't stop everything.*\[42\]/)).toBeVisible();
+    expect(latest()).toBe(first);
+    // Still there, to be stopped again.
+    await user.click(repo.getByRole("button", { name: "Stop" }));
+    expect(await repo.findByRole("tab", { name: "web, stopped" })).toBeVisible();
+  });
+
+  it("never get what was typed into an earlier run", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("nachogit.runCommands", JSON.stringify({ "/code/a": [web] }));
+    render(<App />);
+    const repo = await shown();
+    await user.click(await repo.findByRole("button", { name: "Terminal" }));
+    await user.click(repo.getByRole("tab", { name: "web, not started" }));
+    await user.click(repo.getByRole("button", { name: "Start web" }));
+    const input = repo.getByRole("textbox", { name: "Terminal input" });
+    let written = () => {};
+    writeTerminal.mockReturnValueOnce(new Promise((resolve) => (written = resolve)));
+    fireEvent.input(input, { target: { value: "one" } });
+    await waitFor(() => expect(writeTerminal).toHaveBeenCalledTimes(1));
+    fireEvent.input(input, { target: { value: "two" } });
+
+    act(() => latest()?.end({ code: 0, signal: null }));
+    await user.click(repo.getByRole("button", { name: "Start" }));
+    const second = latest()!;
+    written();
+    fireEvent.input(input, { target: { value: "three" } });
+    await waitFor(() => expect(writeTerminal).toHaveBeenLastCalledWith(second.id, "three"));
+    expect(writeTerminal).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("closing a tab", () => {
@@ -293,7 +335,7 @@ describe("closing a tab", () => {
     await user.click(screen.getByRole("button", { name: "Close a" }));
     await user.click(await screen.findByRole("button", { name: "Stop and close" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: /^a/ })).toBeNull());
-    await waitFor(() => expect(stopTerminal.mock.calls.map(([id]) => id).sort()).toEqual(ids));
+    await waitFor(() => expect(stopTerminal.mock.calls.map(([id]) => id).sort((a, b) => a - b)).toEqual(ids));
   });
 
   it("doesn't ask about a shell that waits for input", async () => {
