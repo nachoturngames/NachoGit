@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use notify::event::ModifyKind;
 use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 
@@ -168,8 +169,17 @@ impl Batch {
             self.everything();
             return;
         }
+        // Adding, removing and renaming are told apart from this.
+        let modified =
+            matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
         for path in &event.paths {
-            match places.classify(path) {
+            let meaning = places.classify(path);
+            // Windows also reports the folder something changed in, even when
+            // that something is ignored. It gets an event of its own.
+            if modified && meaning != Meaning::Nothing && is_folder(path) {
+                continue;
+            }
+            match meaning {
                 Meaning::Nothing => {}
                 Meaning::Git => self.change.git = true,
                 Meaning::Files => self.change.files = true,
@@ -396,6 +406,11 @@ impl Places {
     }
 }
 
+/// Whether `path` is a folder itself, rather than a link to one.
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
 /// What a change to `path` in the git directory can mean. `own` says whether
 /// it's this worktree's own git directory, or the one it shares with others.
 fn classify_git(path: &Path, own: bool) -> Meaning {
@@ -512,6 +527,38 @@ mod tests {
     #[test]
     fn sees_what_matters_watching_folder_by_folder() {
         sees_what_matters("watch-folders", true);
+    }
+
+    #[test]
+    fn a_folder_matters_when_it_comes_or_goes_not_when_modified() {
+        use notify::event::{CreateKind, RenameMode};
+        let dir = temp_repo("watch-modified-folder");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        commit(&dir, "src/a.txt", "1\n", "one", 1_000);
+        let places = Places::find(&dir).unwrap();
+        let root = places.worktree.clone().unwrap();
+        let change = |kind: EventKind, path: &str| {
+            let mut batch = Batch::default();
+            let event = notify::Event::new(kind).add_path(root.join(path));
+            batch.add(Ok(event), &places);
+            batch.change(&places)
+        };
+        let files = Change {
+            git: false,
+            files: true,
+        };
+
+        // As Windows reports a folder when something in it was written.
+        let modified = EventKind::Modify(ModifyKind::Any);
+        assert_eq!(change(modified, "src"), Change::default());
+        assert_eq!(change(modified, ".git/refs/heads"), Change::default());
+        assert_eq!(change(modified, "src/a.txt"), files);
+        assert_eq!(change(modified, ".git/refs/heads/main"), GIT);
+
+        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::To));
+        assert_eq!(change(renamed, "src"), files);
+        assert_eq!(change(EventKind::Create(CreateKind::Folder), "src"), files);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
