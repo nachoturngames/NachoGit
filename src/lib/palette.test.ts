@@ -64,6 +64,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     open: vi.fn(),
     openPath: vi.fn(),
     clone: vi.fn(),
+    create: vi.fn(),
     checkout: vi.fn(),
     autoFetch: 2,
     setAutoFetch: vi.fn(),
@@ -119,12 +120,13 @@ describe("buildCommands", () => {
     expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
   });
 
-  it("offers only opening, cloning and settings without a repository", () => {
+  it("offers only opening, cloning, creating and settings without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
     expect(buildCommands(ctx).map((c) => c.label)).toEqual([
       "Open other",
       "Open a repository…",
       "Clone a repository…",
+      "Create a repository…",
       "Fetch in the background: Every minute",
       "Fetch in the background: Every 2 minutes",
       "Fetch in the background: Every 5 minutes",

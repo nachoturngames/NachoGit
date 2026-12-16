@@ -617,6 +617,19 @@ async fn push(path: PathBuf, force: bool, branch: Option<String>) -> Result<(), 
     blocking(move || git::remote::push(&path, force, branch.as_deref())).await
 }
 
+/// What making the folder at `path` a repository would come to. Fails with the
+/// reason if it can't be one.
+#[tauri::command]
+async fn check_new_repo(path: PathBuf) -> Result<git::create::NewRepo, String> {
+    blocking(move || git::create::check(&path)).await
+}
+
+/// Makes the folder at `path` a repository.
+#[tauri::command]
+async fn create_repo(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::create::create(&path)).await
+}
+
 /// Clones in progress, by the id the frontend gave each, with the flag that
 /// cancels it.
 #[derive(Default)]
@@ -737,6 +750,7 @@ fn launch_path() -> Option<String> {
 
 /// The macOS menu bar. Tauri's default binds ⌘W to Close Window, which
 /// would close every tab; here ⌘W closes a tab and ⇧⌘W the window. Tab
+/// and repository
 /// commands go to the frontend as a "menu" event carrying the item's id.
 #[cfg(target_os = "macos")]
 fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -760,6 +774,19 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new-tab", "New Tab", "CmdOrCtrl+T")?)
+        .separator()
+        .item(&item(
+            "new-repository",
+            "New Repository…",
+            "CmdOrCtrl+Shift+N",
+        )?)
+        .item(&item("open-repository", "Open Repository…", "CmdOrCtrl+O")?)
+        .item(&item(
+            "clone-repository",
+            "Clone Repository…",
+            "CmdOrCtrl+Shift+O",
+        )?)
+        .separator()
         .item(&item("close-tab", "Close Tab", "CmdOrCtrl+W")?)
         .build()?;
     // Text fields need these for their shortcuts to work.
@@ -816,7 +843,8 @@ pub fn run() {
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
-                id @ ("new-tab" | "close-tab") => {
+                id @ ("new-tab" | "close-tab" | "new-repository" | "open-repository"
+                | "clone-repository") => {
                     let _ = app.emit("menu", id);
                 }
                 "close-window" => {
@@ -923,6 +951,8 @@ pub fn run() {
             unwatch_repo,
             pull,
             push,
+            check_new_repo,
+            create_repo,
             clone_repo,
             check_clone_target,
             cancel_clone,

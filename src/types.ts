@@ -480,6 +480,15 @@ export type DiffTarget =
     }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
 
+/** What making a folder a repository would come to. Mirrors src-tauri/src/git/create.rs. */
+export interface NewRepo {
+  /** The branch it starts on. */
+  branch: string;
+  hasFiles: boolean;
+  /** The repository the folder is inside, if it is. */
+  inside: string | null;
+}
+
 /** One side of an image's diff. `size` is in bytes, of the large file when it's stored with Git LFS. */
 export type ImageVersion = { size: number } & (
   { state: "ready"; /** In base64. */ data: string } | { state: "tooLarge" } | { state: "notDownloaded" }

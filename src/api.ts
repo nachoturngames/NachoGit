@@ -18,6 +18,7 @@ import type {
   HunkPick,
   ImageVersions,
   LfsInfo,
+  NewRepo,
   NewWorktree,
   Integration,
   OperationKind,
@@ -93,6 +94,30 @@ export async function pickRepoFolder(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: "Open a Git repository" });
   return typeof picked === "string" ? picked : null;
 }
+
+/** Shows a folder picker for where to start a repository. Resolves to null if the user cancels. */
+export async function pickNewRepoFolder(): Promise<string | null> {
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    canCreateDirectories: true,
+    title: "Choose a folder for the new repository",
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** What making the folder at `path` a repository would come to. Rejects if it can't be one; see ALREADY_REPO. */
+export function checkNewRepo(path: string): Promise<NewRepo> {
+  return invoke("check_new_repo", { path });
+}
+
+/** Makes the folder at `path` a repository with no commits. Files in it stay as they are. */
+export function createRepo(path: string): Promise<void> {
+  return invoke("create_repo", { path });
+}
+
+/** In the error when a folder that's to become a repository is one. Mirrors `check` in create.rs. */
+export const ALREADY_REPO = "is already a repository";
 
 /** Shows a folder picker for where to clone. Resolves to null if the user cancels. */
 export async function pickCloneFolder(start: string | null): Promise<string | null> {
