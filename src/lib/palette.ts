@@ -58,6 +58,7 @@ export interface CommandContext {
   push: () => void;
   newBranch: () => void;
   newWorktree: () => void;
+  addRemote: () => void;
   /** Sets up the submodules given if needed and checks out their recorded commits. */
   updateSubmodules: (subs: SubmoduleInfo[]) => void;
   addSubmodule: () => void;
@@ -181,6 +182,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         disabled: repo.commits.length === 0 ? "Make a first commit first" : notIdle,
         run: ctx.newWorktree,
       },
+      { key: "remote:add", kind: "command", label: "Add remote…", disabled: notIdle, run: ctx.addRemote },
       // Other worktrees open in a tab of their own, like other repositories.
       ...repo.worktrees
         .filter((w) => cantOpen(w) === null)

@@ -153,6 +153,31 @@ pub fn push(dir: &Path, force: bool, branch: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Pushes tag `name` to `remote`, under the same name, and nothing else.
+/// Git refuses if the remote has another tag of that name.
+pub fn push_tag(dir: &Path, remote: &str, name: &str) -> Result<()> {
+    let full = format!("refs/tags/{name}");
+    let spec = format!("{full}:{full}");
+    // push.followTags would send other tags along with it.
+    let args = ["push", "--no-follow-tags", "--", remote, &spec];
+    cli::network(dir, Access::Write, &args)?;
+    Ok(())
+}
+
+/// Deletes tag `name` on `remote`, whether or not it's here too.
+pub fn delete_remote_tag(dir: &Path, remote: &str, name: &str) -> Result<()> {
+    let full = format!("refs/tags/{name}");
+    // Deleting a tag that isn't there counts as done to some servers, which
+    // would look like it had been.
+    if !remote_has(dir, remote, &full)? {
+        bail!("{remote} has no tag named '{name}'. Nothing was deleted.");
+    }
+    let spec = format!(":{full}");
+    let args = ["push", "--no-follow-tags", "--", remote, &spec];
+    cli::network(dir, Access::Write, &args)?;
+    Ok(())
+}
+
 /// Every destination `remote.<remote>.push` gives `branch`, as git would
 /// push it. Destinations are passed on as written, so git resolves an
 /// abbreviated one (`review`) against the remote's refs as it always does.
@@ -741,6 +766,40 @@ mod tests {
             "{err}"
         );
         assert_eq!(head(&s.server, "main"), bo_head);
+    }
+
+    #[test]
+    fn a_tag_is_pushed_alone_and_deleted_on_the_remote() {
+        let s = Setup::new("remote-tag");
+        git(&s.ana, &["config", "push.followTags", "true"]);
+        git(&s.ana, &["tag", "-a", "-m", "one", "v1"]);
+        git(&s.ana, &["tag", "-a", "-m", "two", "v2"]);
+        // A branch of the same name mustn't be pushed or deleted instead.
+        git(&s.ana, &["branch", "v1"]);
+        git(
+            &s.ana,
+            &["push", "-q", "--no-follow-tags", "origin", "refs/heads/v1"],
+        );
+        push_tag(&s.ana, "origin", "v1").unwrap();
+        assert_eq!(git(&s.server, &["tag"]), "v1");
+        assert_eq!(
+            head(&s.server, "refs/tags/v1"),
+            head(&s.ana, "refs/tags/v1")
+        );
+
+        // Moved here since: the remote's stays.
+        git(&s.ana, &["tag", "-f", "-a", "-m", "again", "v1"]);
+        let err = push_tag(&s.ana, "origin", "v1").unwrap_err().to_string();
+        assert!(err.contains("already exists"), "{err}");
+
+        delete_remote_tag(&s.ana, "origin", "v1").unwrap();
+        assert_eq!(git(&s.server, &["tag"]), "");
+        assert_eq!(git(&s.ana, &["tag"]), "v1\nv2");
+        assert!(git(&s.server, &["branch"]).contains("v1"));
+        let err = delete_remote_tag(&s.ana, "origin", "v1")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("has no tag named 'v1'"), "{err}");
     }
 
     #[test]

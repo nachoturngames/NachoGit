@@ -2069,6 +2069,15 @@ kbd {
   color: var(--text);
 }
 
+.dialog-message ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.dialog-message li + li {
+  margin-top: 4px;
+}
+
 .dialog input:not([type="checkbox"]) {
   width: 100%;
   padding: 7px 9px;

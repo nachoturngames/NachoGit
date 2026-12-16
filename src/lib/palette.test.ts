@@ -47,6 +47,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     push: vi.fn(),
     newBranch: vi.fn(),
     newWorktree: vi.fn(),
+    addRemote: vi.fn(),
     updateSubmodules: vi.fn(),
     addSubmodule: vi.fn(),
     trackWithLfs: vi.fn(),

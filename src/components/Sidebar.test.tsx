@@ -254,3 +254,39 @@ describe("Sidebar submodules", () => {
     expect(screen.getByRole("button", { name: "Add submodule…" })).toBeDisabled();
   });
 });
+
+describe("Sidebar remotes", () => {
+  const origin = { name: "origin", url: "https://me:secret@example.com/a.git", pushUrl: null };
+
+  it("lists a remote without branches, and opens a remote's menu on right-click", async () => {
+    const user = userEvent.setup();
+    const onRemoteMenu = vi.fn();
+    const onAddRemote = vi.fn();
+    render(
+      <Sidebar
+        repo={{
+          ...repo,
+          refs: [ref("remote", "gone/main")],
+          remotes: [origin, { name: "fork", url: null, pushUrl: null }],
+        }}
+        headBranch="main"
+        ahead={0}
+        onJump={vi.fn()}
+        onCheckout={vi.fn()}
+        onRefMenu={vi.fn()}
+        onStashMenu={vi.fn()}
+        onRemoteMenu={onRemoteMenu}
+        onAddRemote={onAddRemote}
+      />,
+    );
+    const head = screen.getByRole("button", { name: /^.origin0$/ });
+    expect(head).toHaveAttribute("title", "https://***@example.com/a.git");
+    await user.pointer({ keys: "[MouseRight]", target: head });
+    expect(onRemoteMenu).toHaveBeenCalledWith(expect.anything(), origin);
+    // Left from a remote that's gone, so there's nothing to change.
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("button", { name: /^.gone1$/ }) });
+    expect(onRemoteMenu).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Add remote…" }));
+    expect(onAddRemote).toHaveBeenCalled();
+  });
+});

@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  addRemote,
   addWorktree,
   listRefs,
   listSubmodules,
@@ -64,6 +65,7 @@ import { LfsBanner } from "./components/LfsBanner";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
+import { RemoteDialog } from "./components/RemoteDialog";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { StagingPanel } from "./components/StagingPanel";
@@ -86,6 +88,7 @@ import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
+import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
 import type {
   CheckoutTarget,
@@ -101,6 +104,7 @@ import type {
   PullMode,
   RebasePlan,
   RefInfo,
+  RemoteInfo,
   RepoSnapshot,
   ResetMode,
   StashInfo,
@@ -235,6 +239,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
+  const [remoteDialog, setRemoteDialog] = useState(false);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
@@ -465,7 +470,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (seq !== loadSeq.current || current?.path !== path) return;
     // A commit made in another worktree may be one history doesn't have yet.
     const heads = (list: WorktreeInfo[]) => list.map((w) => w.head);
-    const moved = refs && (!same(refs.refs, current.refs) || !same(refs.stashes, current.stashes));
+    const moved =
+      refs &&
+      (!same(refs.refs, current.refs) || !same(refs.stashes, current.stashes) || !same(refs.remotes, current.remotes));
     if (
       moved ||
       (worktrees &&
@@ -1220,6 +1227,48 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  /** What the menus of tags and remotes can do here; see remoteActions.tsx. */
+  function actionHost(current: RepoSnapshot): ActionHost {
+    return {
+      repo: current,
+      idle: busy === null,
+      openDialog,
+      change: (label, op) =>
+        withLock(label, async () => {
+          try {
+            record(current.path, await online(op)(current.path));
+          } catch (e) {
+            return String(e);
+          } finally {
+            await load(current.path, true, true);
+          }
+        }),
+      run: (label, op, done) => {
+        if (operation.current) return BUSY_MESSAGE;
+        setNotice(null);
+        void runGit(label, online(op), { onSuccess: () => setNotice(done) });
+      },
+    };
+  }
+
+  function remoteMenu(e: React.MouseEvent, remote: RemoteInfo) {
+    e.preventDefault();
+    if (repo) setMenu({ x: e.clientX, y: e.clientY, items: remoteItems(actionHost(repo), remote) });
+  }
+
+  function openRemoteDialog() {
+    setMenu(null);
+    setRemoteDialog(true);
+  }
+
+  /** Adds a remote, then fetches so its branches show. */
+  async function createRemote(name: string, url: string): Promise<string | void> {
+    if (!repo) return;
+    const problem = await actionHost(repo).change("Adding remote…", (path) => addRemote(path, name, url));
+    if (problem) return problem;
+    doFetch();
+  }
+
   /** Continues, skips a commit of, or (after asking) aborts the stopped operation. */
   function stepOperation(step: OperationStep) {
     const op = status?.operation;
@@ -1784,6 +1833,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         onSelect: () => deleteRef(ref),
       });
     }
+    if (ref.kind === "tag" && repo) items.push("separator", ...tagItems(actionHost(repo), ref));
     setMenu({ x: e.clientX, y: e.clientY, items });
   }
 
@@ -1925,6 +1975,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     // One branch's actions are right here; several get a menu each.
     if (refs.length === 1) items.push(...branchOnCommitItems(refs[0], true));
     else items.push(...refs.map((r) => ({ label: r.short, items: branchOnCommitItems(r, false) })));
+    const host = actionHost(repo);
+    const tags = repo.refs.filter((r) => r.target === c.id && r.kind === "tag");
+    items.push(...tags.map((t) => ({ label: `Tag ${t.short}`, items: tagItems(host, t) })));
     if (items.length > 0) items.push("separator");
     items.push(
       { label: "Create branch here…", onSelect: () => newBranch({ id: c.id, label: shortId(c.id) }) },
@@ -2031,6 +2084,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         push: () => doPush(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
+        addRemote: openRemoteDialog,
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
@@ -2182,6 +2236,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onWorktreeMenu={worktreeMenu}
               onNewWorktree={repo.commits.length > 0 ? () => openWorktreeDialog() : undefined}
               onSubmoduleMenu={submoduleMenu}
+              onRemoteMenu={remoteMenu}
+              onAddRemote={openRemoteDialog}
               onAddSubmodule={repo.headId !== null ? openSubmoduleDialog : undefined}
             />
             <main className="graph">
@@ -2369,6 +2425,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             initial={worktreeDialog}
             onCreate={createWorktree}
             onClose={() => setWorktreeDialog(null)}
+          />
+        )}
+        {remoteDialog && repo && (
+          <RemoteDialog
+            initialName={repo.remotes?.length ? "" : "origin"}
+            onAdd={createRemote}
+            onClose={() => setRemoteDialog(false)}
           />
         )}
         {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}

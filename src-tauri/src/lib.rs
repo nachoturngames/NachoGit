@@ -53,7 +53,7 @@ async fn repo_root(path: PathBuf) -> Result<String, String> {
     blocking(move || git::repo::root(&path).map(|p| p.to_string_lossy().into_owned())).await
 }
 
-/// The refs and stashes alone, to see whether anything moved.
+/// The refs, stashes and remotes alone, to see whether anything moved.
 #[tauri::command]
 async fn list_refs(path: PathBuf) -> Result<RefList, String> {
     blocking(move || git::repo::list_refs(&path)).await
@@ -202,6 +202,43 @@ async fn pull_branch(path: PathBuf, name: String) -> Result<Updated, String> {
 #[tauri::command]
 async fn create_tag(path: PathBuf, name: String, id: String) -> Result<Option<Step>, String> {
     blocking(move || git::undo::create_tag(&path, &name, &id)).await
+}
+
+/// Deletes a tag here, leaving any copy on a remote.
+#[tauri::command]
+async fn delete_tag(path: PathBuf, name: String) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::delete_tag(&path, &name)).await
+}
+
+#[tauri::command]
+async fn push_tag(path: PathBuf, remote: String, name: String) -> Result<(), String> {
+    blocking(move || git::remote::push_tag(&path, &remote, &name)).await
+}
+
+#[tauri::command]
+async fn delete_remote_tag(path: PathBuf, remote: String, name: String) -> Result<(), String> {
+    blocking(move || git::remote::delete_remote_tag(&path, &remote, &name)).await
+}
+
+#[tauri::command]
+async fn add_remote(path: PathBuf, name: String, url: String) -> Result<(), String> {
+    blocking(move || git::remotes::add(&path, &name, &url)).await
+}
+
+#[tauri::command]
+async fn rename_remote(path: PathBuf, old: String, new: String) -> Result<(), String> {
+    blocking(move || git::remotes::rename(&path, &old, &new)).await
+}
+
+#[tauri::command]
+async fn set_remote_url(path: PathBuf, name: String, url: String) -> Result<(), String> {
+    blocking(move || git::remotes::set_url(&path, &name, &url)).await
+}
+
+/// Removes a remote along with its remote-tracking branches.
+#[tauri::command]
+async fn remove_remote(path: PathBuf, name: String) -> Result<(), String> {
+    blocking(move || git::remotes::remove(&path, &name)).await
 }
 
 /// Copies the commit `id` onto `branch`, the one checked out (None: detached).
@@ -769,6 +806,13 @@ pub fn run() {
             checkout_remote,
             pull_branch,
             create_tag,
+            delete_tag,
+            push_tag,
+            delete_remote_tag,
+            add_remote,
+            rename_remote,
+            set_remote_url,
+            remove_remote,
             cherry_pick,
             revert_commit,
             reset_branch,
