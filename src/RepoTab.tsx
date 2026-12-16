@@ -58,7 +58,7 @@ import { CommitGraph } from "./components/CommitGraph";
 import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
-import { ConflictView } from "./components/ConflictView";
+import { ConflictResolver, type ResolveRequest } from "./components/ConflictResolver";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { LfsBanner } from "./components/LfsBanner";
@@ -271,6 +271,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Counts the times files may have changed, so an open diff is read again.
   const [filesVersion, setFilesVersion] = useState(0);
   const [diffTarget, setDiffTarget] = useState<DiffTarget | null>(null);
+  /** The conflict resolver's file, while it's open in place of everything else. */
+  const [resolving, setResolving] = useState<ResolveRequest | null>(null);
   /** A file's history or blame, shown in place of the graph when no diff is open. */
   const [fileView, setFileView] = useState<FileView | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
@@ -1420,54 +1422,41 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
-  /** Whether the conflict editor on screen has choices not saved yet. */
-  const conflictEdited = useRef(false);
-  const setConflictEdited = useCallback((edited: boolean) => {
-    conflictEdited.current = edited;
-  }, []);
+  // ---------- Conflicts ----------
 
-  /** Runs `go`, which leaves the conflict editor, asking first if that would lose unsaved choices. */
-  function leaveConflict(go: () => void) {
-    if (!conflictEdited.current) return go();
-    openDialog({
-      title: "Leave without saving?",
-      message: "Your choices in the conflict editor aren't saved yet.",
-      confirmLabel: "Leave",
-      danger: true,
-      onConfirm: () => go(),
-    });
-  }
-
-  /** Opens a file in the diff view or the conflict editor, asking first if that loses unsaved choices. */
+  /** Opens a file in the diff view, or in the conflict resolver if it's in conflict. */
   function openWorkingFile(target: DiffTarget) {
-    const same = diffTarget?.kind === "working" && target.kind === "working" && diffTarget.file === target.file;
-    if (same) openDiff(target);
-    else leaveConflict(() => openDiff(target));
+    if (target.kind === "working" && status?.conflicted.some((e) => e.path === target.file)) {
+      setResolving({ file: target.file });
+    } else openDiff(target);
   }
 
-  /** Opens a conflicted file in the conflict editor, with the working changes alongside. */
-  function showConflict(file: string) {
-    openWorkingFile({ kind: "working", file, oldFile: null, source: "unstaged" });
+  /** Opens the conflict resolver, with the working changes ready behind it. */
+  function showConflicts(file: string | null) {
+    setResolving({ file });
     setWipSelected(true);
   }
 
-  /**
-   * After `resolved` is saved: opens the next file still in conflict, or goes
-   * back to the graph. Only if its editor is still open; a save that finishes
-   * after the user went elsewhere leaves them there.
-   */
-  function showNextConflict(resolved: string) {
-    conflictEdited.current = false;
-    const left = status?.conflicted.map((e) => e.path).filter((p) => p !== resolved) ?? [];
-    const after = left.find((p) => p > resolved) ?? left[0];
-    setDiffTarget((t) =>
-      t?.kind === "working" && t.file === resolved
-        ? after
-          ? { kind: "working", file: after, oldFile: null, source: "unstaged" }
-          : null
-        : t,
-    );
-  }
+  // Each stop of an operation gets a resolver of its own.
+  const stopped = status?.operation;
+  const stopKey = stopped ? [repo?.path, stopped.kind, stopped.commit, stopped.step].join(" ") : (repo?.path ?? "");
+  const conflicts = status?.conflicted.length ?? 0;
+  /** The last stop that had conflicts; its resolver still has the files. */
+  const [conflictsAt, setConflictsAt] = useState<string | null>(null);
+  if (conflicts > 0 && conflictsAt !== stopKey) setConflictsAt(stopKey);
+  const stoppedAt = useRef(stopKey);
+  useEffect(() => {
+    if (stoppedAt.current === stopKey) return;
+    stoppedAt.current = stopKey;
+    // Finished, aborted, or on to a commit that has no conflicts.
+    if (conflicts === 0) setResolving(null);
+    else setResolving((open) => open && { file: null });
+  }, [stopKey, conflicts]);
+
+  // A diff that was open when its file came into conflict has nothing to show.
+  useEffect(() => {
+    setDiffTarget((t) => (t?.kind === "working" && status?.conflicted.some((e) => e.path === t.file) ? null : t));
+  }, [status?.conflicted]);
 
   // ---------- Stashes ----------
 
@@ -1766,10 +1755,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // ---------- File history and blame ----------
 
   function showFileView(view: FileView) {
-    leaveConflict(() => {
-      setDiffTarget(null);
-      setFileView(view);
-    });
+    setDiffTarget(null);
+    setFileView(view);
   }
 
   /** Opens a file's diff from a panel, leaving any history or blame behind. */
@@ -2132,7 +2119,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
   // ⌘K (Ctrl+K elsewhere) in the tab on screen.
   useEffect(() => {
-    if (!active || opening) return;
+    if (!active || opening || resolving) return;
     const onKey = (e: KeyboardEvent) => {
       const mod = IS_MAC ? e.metaKey : e.ctrlKey;
       if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
@@ -2143,7 +2130,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, opening]);
+  }, [active, opening, resolving]);
 
   const themeState = useContext(ThemeContext);
   const paletteContext: CommandContext | null = paletteOpen
@@ -2207,8 +2194,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   return (
-    <TabActive.Provider value={active}>
-      <div className={`shell${repo ? "" : " no-repo"}`} hidden={!active}>
+    <TabActive.Provider value={active && !resolving}>
+      <div className={`shell${repo ? "" : " no-repo"}${resolving ? " resolving" : ""}`} hidden={!active}>
         <Toolbar
           repo={repo}
           status={status}
@@ -2259,13 +2246,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onStop={search.stop}
             />
           )}
-          {status?.operation && (
+          {status && (status.operation || status.conflicted.length > 0) && !resolving && (
             <OperationBanner
               operation={status.operation}
               conflicted={status.conflicted.map((e) => e.path)}
               busy={busy !== null}
               onStep={stepOperation}
-              onShowFile={showConflict}
+              resolved={conflictsAt === stopKey}
+              onResolve={showConflicts}
             />
           )}
           {repo &&
@@ -2332,7 +2320,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               repo={repo}
               headBranch={status?.headBranch ?? repo.headBranch}
               ahead={status?.ahead ?? 0}
-              onJump={(id) => leaveConflict(() => jumpTo(id))}
+              onJump={jumpTo}
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
@@ -2349,21 +2337,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               ci={ci}
             />
             <main className="graph">
-              {diffTarget?.kind === "working" && status?.conflicted.some((e) => e.path === diffTarget.file) ? (
-                <ConflictView
-                  key={diffTarget.file}
-                  repoPath={repo.path}
-                  file={diffTarget.file}
-                  operation={status.operation?.kind ?? null}
-                  onClose={() => setDiffTarget(null)}
-                  onResolved={showNextConflict}
-                  onChanged={refreshStatus}
-                  gitBusy={busy !== null}
-                  withLock={withLock}
-                  onConfirm={openDialog}
-                  onEditedChange={setConflictEdited}
-                />
-              ) : diffTarget ? (
+              {diffTarget ? (
                 <DiffView
                   repoPath={repo.path}
                   target={diffTarget}
@@ -2471,6 +2445,23 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onShowChanges={showChanges}
               onFetchMenu={fetchMenu}
             />
+            {status && (stopped || conflicts > 0 || resolving) && (
+              <ConflictResolver
+                key={stopKey}
+                repoPath={repo.path}
+                status={status}
+                refs={repo.refs}
+                request={resolving}
+                onClose={() => setResolving(null)}
+                onChanged={refreshStatus}
+                onStep={stepOperation}
+                gitBusy={busy !== null}
+                withLock={withLock}
+                onConfirm={openDialog}
+                filesVersion={filesVersion}
+                active={active}
+              />
+            )}
           </>
         ) : (
           <main className="welcome">
