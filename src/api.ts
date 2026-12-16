@@ -26,6 +26,7 @@ import type {
   RepoChange,
   RepoSnapshot,
   ResetMode,
+  SearchKind,
   SubmoduleInfo,
   TodoItem,
   TrackedFiles,
@@ -39,7 +40,7 @@ export function openRepo(path: string): Promise<RepoSnapshot> {
   return invoke("open_repo", { path });
 }
 
-/** Just the refs and stashes, to see whether anything moved. */
+/** Just the refs, stashes and remotes, to see whether anything moved. */
 export function listRefs(path: string): Promise<RefList> {
   return invoke("list_refs", { path });
 }
@@ -359,6 +360,39 @@ export function createTag(path: string, name: string, id: string): Promise<UndoS
   return invoke("create_tag", { path, name, id });
 }
 
+/** Deletes a tag here, leaving any copy on a remote. */
+export function deleteTag(path: string, name: string): Promise<UndoStep | null> {
+  return invoke("delete_tag", { path, name });
+}
+
+/** Pushes one tag. Git refuses if the remote has another tag of that name. */
+export function pushTag(path: string, remote: string, name: string): Promise<void> {
+  return invoke("push_tag", { path, remote, name });
+}
+
+/** Deletes a tag on `remote`. Fails if it has no such tag. */
+export function deleteRemoteTag(path: string, remote: string, name: string): Promise<void> {
+  return invoke("delete_remote_tag", { path, remote, name });
+}
+
+/** Adds a remote without fetching from it. */
+export function addRemote(path: string, name: string, url: string): Promise<void> {
+  return invoke("add_remote", { path, name, url });
+}
+
+export function renameRemote(path: string, old: string, name: string): Promise<void> {
+  return invoke("rename_remote", { path, old, new: name });
+}
+
+export function setRemoteUrl(path: string, name: string, url: string): Promise<void> {
+  return invoke("set_remote_url", { path, name, url });
+}
+
+/** Removes a remote with its remote branches. Local branches that tracked it stay, without an upstream. */
+export function removeRemote(path: string, name: string): Promise<void> {
+  return invoke("remove_remote", { path, name });
+}
+
 /** Copies the commit `id` onto `branch`, which must be the one checked out (null: a detached HEAD). */
 export function cherryPick(path: string, id: string, branch: string | null): Promise<Integration> {
   return invoke("cherry_pick", { path, id, branch });
@@ -471,6 +505,26 @@ export function fetchInBackground(path: string): { done: Promise<void>; cancel: 
   const id = nextFetchId++;
   const done = invoke<void>("fetch_in_background", { id, path });
   const cancel = () => void invoke("cancel_fetch", { id }).catch((e) => logError(`Couldn't stop a fetch: ${e}`));
+  return { done, cancel };
+}
+
+let nextSearchId = 1;
+
+/**
+ * Searches every commit the graph shows for `query`, calling `onFound` with the ids of those that match
+ * as git finds them. `cancel` stops it, and `done` then resolves.
+ */
+export function searchCommits(
+  path: string,
+  query: string,
+  kind: SearchKind,
+  onFound: (ids: string[]) => void,
+): { done: Promise<void>; cancel: () => void } {
+  const id = nextSearchId++;
+  const channel = new Channel<string[]>();
+  channel.onmessage = onFound;
+  const done = invoke<void>("search_commits", { id, path, query, kind, onFound: channel });
+  const cancel = () => void invoke("cancel_search", { id }).catch((e) => logError(`Couldn't stop a search: ${e}`));
   return { done, cancel };
 }
 

@@ -19,6 +19,15 @@ export interface StashInfo {
   message: string;
 }
 
+/** A remote, as the repository's config has it. Mirrors src-tauri/src/git/remotes.rs. */
+export interface RemoteInfo {
+  name: string;
+  /** Where it fetches from; null when it has settings but no URL. */
+  url: string | null;
+  /** Where it pushes to, when that's set apart from `url`. */
+  pushUrl: string | null;
+}
+
 /** Mirrors `WorktreeInfo` in src-tauri/src/git/worktree.rs. */
 export interface WorktreeInfo {
   /** Absolute path of the worktree's folder, as git records it. */
@@ -87,10 +96,11 @@ export interface LfsObject {
   size: number;
 }
 
-/** The refs and stashes alone, as the snapshot has them. */
+/** The refs, stashes and remotes alone, as the snapshot has them. */
 export interface RefList {
   refs: RefInfo[];
   stashes: StashInfo[];
+  remotes?: RemoteInfo[];
 }
 
 /** What changed in a repository being watched. Mirrors `Change` in src-tauri/src/git/watch.rs. */
@@ -100,6 +110,9 @@ export interface RepoChange {
   /** The index, files, or a merge or rebase in progress. */
   files: boolean;
 }
+
+/** Where git looks when searching commits: in whole messages, or in the code they added or removed. */
+export type SearchKind = "message" | "code";
 
 export interface CommitRow {
   id: string;
@@ -126,6 +139,7 @@ export interface RepoSnapshot {
   headId: string | null;
   refs: RefInfo[];
   stashes: StashInfo[];
+  remotes?: RemoteInfo[];
   /** Every worktree of the repository, the main one first. */
   worktrees: WorktreeInfo[];
   /** The repository's submodules, by path. Nested ones aren't listed. */
@@ -543,4 +557,5 @@ export type UndoStep =
       /** The tree that was staged, if a mixed reset unstaged changes. */
       index?: string | null;
     }
-  | { kind: "createTag"; name: string; id: string };
+  | { kind: "createTag"; name: string; id: string }
+  | { kind: "deleteTag"; name: string; id: string };

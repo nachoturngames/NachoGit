@@ -3,6 +3,7 @@ import { blame, fileHistory } from "../api";
 import { fullDate, relativeTime, shortId } from "../lib/format";
 import type { Blame, FileHistory, FileView, HistoryEntry } from "../types";
 import type { DialogSpec } from "./Dialog";
+import { DiffLayoutButton } from "./DiffLayoutButton";
 import { DiffView } from "./DiffView";
 import { Icon } from "./Icon";
 import { TabActive } from "./TabActive";
@@ -61,6 +62,7 @@ export function FileHistoryView(props: Props) {
                 : "Blame, with changes not committed yet"}
           </span>
         </div>
+        {view.mode === "history" && <DiffLayoutButton />}
         <div className="view-switch" role="group" aria-label="Show">
           <button
             aria-pressed={view.mode === "history"}

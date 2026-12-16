@@ -271,6 +271,25 @@ pub fn network_unattended(
     )
 }
 
+/// Runs a read-only git command that may take long, handing `follow` what it
+/// writes to stdout as it goes, in pieces that can end anywhere, and nothing
+/// when there's nothing new. It's called about every 50 ms. When it returns
+/// false, git is stopped and the result is a [`Cancelled`] error. Returns the
+/// whole output, which can have more at the end than `follow` was shown.
+pub fn read_followed(dir: &Path, args: &[&str], follow: Watch<'_>) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Read,
+        args,
+        Opts {
+            // It may well be quiet for long.
+            idle: Some(Duration::MAX),
+            follow: Some(follow),
+            ..Opts::default()
+        },
+    )
+}
+
 /// Whether the installed git is at least version `major.minor`. False when
 /// its version can't be read.
 pub fn git_at_least(major: u32, minor: u32) -> bool {
@@ -322,6 +341,9 @@ struct Opts<'a> {
     untranslated: bool,
     /// Needs `idle`.
     watch: Option<Watch<'a>>,
+    /// Sees stdout as it's written; see [`read_followed`]. Needs `idle`, and
+    /// doesn't go with `watch`.
+    follow: Option<Watch<'a>>,
     /// Keeps git from opening an editor; see [`write_no_editor`].
     no_editor: bool,
     /// The command git runs to edit a rebase's todo list.
@@ -340,6 +362,7 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         idle,
         untranslated,
         watch,
+        follow,
         no_editor,
         sequence_editor,
         editor,
@@ -409,7 +432,19 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
             Ended::Exited
         }
         Some(idle) => {
-            let watched = watch.zip(stderr.as_ref().map(|r| Arc::clone(&r.out)));
+            let pipe = |r: &Option<Reader>| r.as_ref().map(|r| Arc::clone(&r.out));
+            let watched = match follow {
+                Some(follow) => Some(follow).zip(pipe(&stdout)).map(|(see, out)| Watched {
+                    see,
+                    out,
+                    whole: true,
+                }),
+                None => watch.zip(pipe(&stderr)).map(|(see, out)| Watched {
+                    see,
+                    out,
+                    whole: false,
+                }),
+            };
             wait_or_stop(&mut child, idle, &last_output, started, watched)?
         }
     };
@@ -561,32 +596,45 @@ enum Ended {
 /// How much of the end of stderr a watcher is shown.
 const WATCHED_TAIL: usize = 4096;
 
+/// One of git's pipes and who watches it.
+struct Watched<'a> {
+    see: Watch<'a>,
+    out: Arc<Mutex<Vec<u8>>>,
+    /// Shows everything new, once, rather than the end of it all.
+    whole: bool,
+}
+
 /// Waits for `child`, stopping it and everything it started once it has been
-/// quiet for `idle`, or once `watched`'s watcher, shown the end of stderr as
-/// it grows, returns false.
+/// quiet for `idle`, or once `watched`'s watcher, shown the pipe as it grows,
+/// returns false.
 fn wait_or_stop(
     child: &mut Child,
     idle: Duration,
     last_output: &AtomicU64,
     started: Instant,
-    mut watched: Option<(Watch<'_>, Arc<Mutex<Vec<u8>>>)>,
+    mut watched: Option<Watched<'_>>,
 ) -> Result<Ended> {
-    let mut seen = usize::MAX;
+    let mut seen = 0;
     loop {
         if child.try_wait().context("git didn't finish")?.is_some() {
             return Ok(Ended::Exited);
         }
-        if let Some((watch, stderr)) = watched.as_mut() {
-            let tail = {
-                let out = lock(stderr);
+        if let Some(Watched { see, out, whole }) = watched.as_mut() {
+            let new = {
+                let out = lock(out);
+                let from = if *whole {
+                    seen
+                } else {
+                    out.len().saturating_sub(WATCHED_TAIL)
+                };
                 (out.len() != seen).then(|| {
                     seen = out.len();
-                    out[out.len().saturating_sub(WATCHED_TAIL)..].to_vec()
+                    out[from..].to_vec()
                 })
             };
             // Asked even when nothing new was written, so cancelling works
             // while git is quiet.
-            if !watch(tail.as_deref().unwrap_or_default()) {
+            if !see(new.as_deref().unwrap_or_default()) {
                 stop_tree(child);
                 return Ok(Ended::Stopped);
             }
