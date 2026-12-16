@@ -49,6 +49,7 @@ function context(): CommandContext {
     "open",
     "openPath",
     "clone",
+    "githubAccount",
     "checkout",
   ];
   return {

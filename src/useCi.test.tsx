@@ -1,6 +1,7 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { RepoSnapshot } from "./types";
+import { accountChanged } from "./lib/account";
 import { useCi } from "./useCi";
 
 const repo = (url: string) =>
@@ -11,7 +12,7 @@ const repo = (url: string) =>
     remotes: [{ name: "origin", url, pushUrl: null }],
   }) as unknown as RepoSnapshot;
 
-it("forgets what it knew when a remote changes, and only then", () => {
+it("forgets what it knew when a remote or the account changes, and only then", () => {
   const { result, rerender } = renderHook(({ repo }) => useCi(repo, false, new Map()), {
     initialProps: { repo: repo("https://github.com/a/b") },
   });
@@ -19,5 +20,8 @@ it("forgets what it knew when a remote changes, and only then", () => {
   rerender({ repo: repo("https://github.com/a/b") });
   expect(result.current).toBe(first);
   rerender({ repo: repo("https://github.com/a/c") });
-  expect(result.current).not.toBe(first);
+  const second = result.current;
+  expect(second).not.toBe(first);
+  act(() => accountChanged());
+  expect(result.current).not.toBe(second);
 });

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::accounts::{Host, Source, Token};
 use super::http::Reply;
+use super::own::tests::Drawer;
 use super::*;
 use crate::git::test_support::{bare_remote, clone_of, commit, git, temp_repo};
 
@@ -51,6 +52,16 @@ impl Transport for Server {
             body,
         })
     }
+    fn post(&self, url: &str, fields: &[(&str, &str)]) -> Result<Reply, String> {
+        let form = format!("{url} {fields:?}");
+        self.asked.lock().unwrap().push(form);
+        let (status, body) = (self.answer)(url, "", &Value::Null)?;
+        Ok(Reply {
+            status,
+            limits: HashMap::new(),
+            body,
+        })
+    }
 }
 
 const GITHUB: &[(Kind, &str)] = &[(Kind::GitHub, "github.com")];
@@ -64,7 +75,8 @@ fn forge(
         answer: Box::new(answer),
         asked: Arc::clone(&asked),
     };
-    let forge = Forge::new(vec![Box::new(Account(hosts))], Box::new(server));
+    let vault = Box::new(Drawer::default());
+    let forge = Forge::new(vault, vec![Box::new(Account(hosts))], Arc::new(server));
     (forge, asked)
 }
 
@@ -388,4 +400,77 @@ fn doesnt_leave_a_whole_host_alone_over_one_project() {
         // The one that had trouble isn't asked again yet; the other is.
         assert_eq!(asked.lock().unwrap().len(), asks);
     }
+}
+
+#[test]
+fn signs_in_to_github_and_out_again() {
+    let (dir, pushed, _) = repo("forge-sign-in", "git@github.com:me/repo.git");
+    let ids = [pushed.clone()];
+    let (forge, asked) = forge(&[], |url, query, _| {
+        Ok((
+            200,
+            match url {
+                "https://github.com/login/device/code" => json!({
+                    "device_code": "made-up-code", "user_code": "WDJB-MJHT",
+                    "expires_in": 900, "interval": 0,
+                }),
+                "https://github.com/login/oauth/access_token" => json!({
+                    "access_token": "made-up-for-github.com", "expires_in": 28800,
+                    "refresh_token": "made-up-too",
+                }),
+                _ if query.contains("viewer") => {
+                    json!({ "data": { "viewer": { "login": "octo" } } })
+                }
+                _ => rollup("SUCCESS"),
+            },
+        ))
+    });
+    let before = forge.ci_states(&dir, &ids).unwrap();
+    assert!(before.sign_in && !before.available);
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(forge.github_account(), GitHubAccount::None);
+
+    // Called off while it was being approved.
+    let calls = std::cell::Cell::new(0);
+    let late = |_| calls.replace(calls.get() + 1) == 0;
+    assert_eq!(forge.sign_in(|_| {}, late).unwrap(), SignIn::Cancelled);
+    assert_eq!(forge.github_account(), GitHubAccount::None);
+
+    let shown = std::cell::RefCell::new(None);
+    let show = |prompt| *shown.borrow_mut() = Some(prompt);
+    let done = forge.sign_in(show, |_| true).unwrap();
+    assert_eq!(done, SignIn::Done { kept: true });
+    assert!(shown.borrow().is_some());
+    // As the frontend gets it.
+    assert_eq!(
+        serde_json::to_value(forge.github_account()).unwrap(),
+        json!({
+            "kind": "own", "login": "octo",
+            "manageUrl": "https://github.com/settings/connections/applications/Ov23liAareqnPNbj8UKn",
+        })
+    );
+    // At once, though there was no account a moment ago.
+    let after = forge.ci_states(&dir, &ids).unwrap();
+    assert!(!after.sign_in && after.available);
+    assert_eq!(after.states[&pushed], CiState::Passed);
+
+    forge.sign_out().unwrap();
+    assert_eq!(forge.github_account(), GitHubAccount::None);
+    assert!(forge.ci_states(&dir, &ids).unwrap().sign_in);
+}
+
+#[test]
+fn offers_to_sign_in_only_where_it_would_help() {
+    let (dir, pushed, _) = repo("forge-no-offer", "https://gitlab.com/me/repo.git");
+    let (nobody, _) = forge(&[], |_, _, _| unreachable!());
+    let ids = [pushed];
+    assert_eq!(nobody.ci_states(&dir, &ids).unwrap(), CiStates::default());
+    git(
+        &dir,
+        &["remote", "set-url", "origin", "https://github.com/me/repo"],
+    );
+    assert!(nobody.ci_states(&dir, &ids).unwrap().sign_in);
+    let (gh, _) = forge(GITHUB, |_, _, _| Ok((200, rollup("SUCCESS"))));
+    assert!(!gh.ci_states(&dir, &ids).unwrap().sign_in);
+    assert_eq!(gh.github_account(), GitHubAccount::Gh);
 }

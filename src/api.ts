@@ -15,6 +15,7 @@ import type {
   DiffTarget,
   FileDiff,
   FileHistory,
+  GitHubAccount,
   HunkPick,
   ImageVersions,
   LfsInfo,
@@ -28,6 +29,8 @@ import type {
   RepoChange,
   RepoSnapshot,
   ResetMode,
+  SignInPrompt,
+  SignInResult,
   SearchKind,
   SubmoduleInfo,
   TodoItem,
@@ -546,6 +549,34 @@ export function ciStates(path: string, ids: string[]): Promise<CiStates> {
 /** What ran on the commit `id`, or null when there's no one to ask. */
 export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
   return invoke("ci_jobs", { path, id });
+}
+
+/** Whose account GitHub is asked with. */
+export function githubAccount(): Promise<GitHubAccount> {
+  return invoke("github_account");
+}
+
+let nextSignInId = 1;
+
+/**
+ * Signs in to GitHub, calling `onCode` with the code the user has to approve it with. `done` resolves
+ * once they have, or it ended some other way, and `cancel` calls it off.
+ */
+export function signInToGitHub(onCode: (prompt: SignInPrompt) => void): {
+  done: Promise<SignInResult>;
+  cancel: () => void;
+} {
+  const id = nextSignInId++;
+  const channel = new Channel<SignInPrompt>();
+  channel.onmessage = onCode;
+  const done = invoke<SignInResult>("sign_in_to_github", { id, onCode: channel });
+  const cancel = () => void invoke("cancel_sign_in", { id }).catch((e) => logError(`Couldn't stop a sign-in: ${e}`));
+  return { done, cancel };
+}
+
+/** Signs out of the account signed in to from NachoGit. */
+export function signOutOfGitHub(): Promise<void> {
+  return invoke("sign_out_of_github");
 }
 
 /** Opens the folder with NachoGit's log files, for attaching one to a bug report. */

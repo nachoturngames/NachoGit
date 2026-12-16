@@ -1138,6 +1138,10 @@ body.ref-dragging * {
   margin: 0;
 }
 
+.ci-jobs p .link {
+  padding: 0;
+}
+
 .file-list .ci-job {
   display: flex;
   align-items: center;
@@ -1184,6 +1188,17 @@ body.ref-dragging * {
 
 .ci-more {
   padding: 2px 0 0 20px;
+}
+
+/* The code to approve a sign-in with, as large as it needs to be to copy by eye. */
+.sign-in-code {
+  display: block;
+  margin: 14px 0;
+  font-family: var(--mono);
+  font-size: 28px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: text;
 }
 
 /* ---------- WIP row ---------- */
@@ -2488,6 +2503,10 @@ kbd {
 
 .dialog-message code {
   color: var(--text);
+}
+
+.dialog-message .link {
+  padding: 0;
 }
 
 .dialog-message ul {

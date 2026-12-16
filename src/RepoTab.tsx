@@ -65,6 +65,7 @@ import { LfsBanner } from "./components/LfsBanner";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
+import { GitHubDialog } from "./components/GitHubDialog";
 import { RemoteDialog } from "./components/RemoteDialog";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -244,6 +245,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
+  const [githubDialog, setGitHubDialog] = useState(false);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
@@ -2189,6 +2191,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         open: chooseRepo,
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
+        githubAccount: () => setGitHubDialog(true),
         checkout: checkoutRef,
         autoFetch: autoFetchEvery,
         setAutoFetch: setAutoFetchMinutes,
@@ -2451,6 +2454,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 onJump={jumpTo}
                 openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
                 ci={ci}
+                onSignIn={() => setGitHubDialog(true)}
                 onOpenFile={(f) =>
                   details && openDiff({ kind: "commit", id: details.id, file: f.path, oldFile: f.oldPath })
                 }
@@ -2542,6 +2546,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           />
         )}
         {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}
+        {githubDialog && <GitHubDialog onClose={() => setGitHubDialog(false)} />}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
         {paletteContext && (

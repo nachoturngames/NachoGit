@@ -1,5 +1,6 @@
 // Runs the UI in a plain browser on recorded git data, for screenshots and design work.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type { GitHubAccount } from "../types";
 import fixture from "./fixture.json";
 
 const data = fixture as Record<string, unknown>;
@@ -36,6 +37,13 @@ function trackedFiles() {
   }
   return { files: [...files].sort(), truncated: false };
 }
+
+const tauri = () =>
+  (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } })
+    .__TAURI_INTERNALS__;
+
+/** Whose account GitHub is asked with, as far as the mock goes. */
+let githubAccount: GitHubAccount = { kind: "gh" };
 
 /** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
 function ciOf(id: string) {
@@ -95,10 +103,28 @@ mockIPC(
       case "ci_states": {
         const ids = args.ids as unknown as string[];
         const states = Object.fromEntries(ids.map((id) => [id, ciOf(id)]));
-        return { available: true, states, incomplete: [], retryIn: null };
+        return { available: true, signIn: false, states, incomplete: [], retryIn: null };
       }
       case "ci_jobs":
         return ciJobsOf(args.id);
+      case "github_account":
+        return githubAccount;
+      case "sign_in_to_github": {
+        const channel = args.onCode as unknown as { id: number };
+        tauri().runCallback(channel.id, {
+          index: 0,
+          message: { code: "WDJB-MJHT", url: "https://github.com/login/device" },
+        });
+        return new Promise((done) => {
+          setTimeout(() => {
+            githubAccount = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/applications" };
+            done({ kind: "done", kept: true });
+          }, 6000);
+        });
+      }
+      case "sign_out_of_github":
+        githubAccount = { kind: "gh" };
+        return null;
       default:
         return null;
     }

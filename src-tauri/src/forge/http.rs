@@ -27,10 +27,12 @@ pub struct Reply {
     pub body: Value,
 }
 
-/// Sends GraphQL queries. Tests have one that answers from recordings.
+/// Sends questions to a forge. Tests have one that answers from recordings.
 pub trait Transport: Send + Sync {
-    /// Err says why there's no answer at all.
+    /// Sends a GraphQL query. Err says why there's no answer at all.
     fn send(&self, url: &str, token: &Token, query: &Value) -> Result<Reply, String>;
+    /// Sends a form, as signing in does, with no account.
+    fn post(&self, url: &str, fields: &[(&str, &str)]) -> Result<Reply, String>;
 }
 
 /// Why a question went unanswered.
@@ -76,27 +78,31 @@ impl Web {
 
 impl Transport for Web {
     fn send(&self, url: &str, token: &Token, query: &Value) -> Result<Reply, String> {
-        let reply = self
-            .client()?
-            .post(url)
-            .bearer_auth(token.reveal())
-            .json(query)
-            .send()
-            .map_err(|e| describe(&e))?;
-        let status = reply.status().as_u16();
-        let limits = reply
-            .headers()
-            .iter()
-            .filter(|(name, _)| name.as_str().contains("ratelimit") || *name == "retry-after")
-            .filter_map(|(name, v)| Some((name.as_str().to_owned(), v.to_str().ok()?.to_owned())))
-            .collect();
-        let text = reply.text().map_err(|e| describe(&e))?;
-        Ok(Reply {
-            status,
-            limits,
-            body: serde_json::from_str(&text).unwrap_or_default(),
-        })
+        let request = self.client()?.post(url);
+        read(request.bearer_auth(token.reveal()).json(query))
     }
+
+    fn post(&self, url: &str, fields: &[(&str, &str)]) -> Result<Reply, String> {
+        let request = self.client()?.post(url);
+        read(request.header("accept", "application/json").form(fields))
+    }
+}
+
+fn read(request: reqwest::blocking::RequestBuilder) -> Result<Reply, String> {
+    let reply = request.send().map_err(|e| describe(&e))?;
+    let status = reply.status().as_u16();
+    let limits = reply
+        .headers()
+        .iter()
+        .filter(|(name, _)| name.as_str().contains("ratelimit") || *name == "retry-after")
+        .filter_map(|(name, v)| Some((name.as_str().to_owned(), v.to_str().ok()?.to_owned())))
+        .collect();
+    let text = reply.text().map_err(|e| describe(&e))?;
+    Ok(Reply {
+        status,
+        limits,
+        body: serde_json::from_str(&text).unwrap_or_default(),
+    })
 }
 
 /// An error with what caused it, which is where the useful part is.

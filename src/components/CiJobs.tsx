@@ -1,6 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { logError } from "../api";
+import { hideSignIn, useSignInHidden } from "../lib/account";
 import { JOB_LABEL, jobCounts, jobDuration, type CiFeed } from "../lib/ci";
 import type { CiJob, CiJobs as Jobs, JobState } from "../types";
 import { Icon } from "./Icon";
@@ -8,13 +9,40 @@ import { Icon } from "./Icon";
 /** How many jobs to list before the rest wait behind a button. */
 const SHORT_LIST = 6;
 
-/** The CI jobs that ran on a commit, with links to their logs. Shows nothing if none did. */
-export function CiJobs({ ci, id }: { ci: CiFeed; id: string }) {
+interface Props {
+  ci: CiFeed;
+  id: string;
+  onSignIn: () => void;
+}
+
+/**
+ * The CI jobs that ran on a commit, with links to their logs. Shows nothing if none did, or an offer to sign in
+ * if that's what it takes to know.
+ */
+export function CiJobs({ ci, id, onSignIn }: Props) {
   const state = useSyncExternalStore(ci.subscribe, () => ci.state(id));
   const list = useSyncExternalStore(ci.subscribe, () => ci.jobs(id));
+  const wantsSignIn = useSyncExternalStore(ci.subscribe, () => ci.wantsSignIn());
+  const signInHidden = useSignInHidden();
   const [showAll, setShowAll] = useState(false);
   useEffect(() => ci.openJobs(id), [ci, id]);
 
+  if (state === undefined && wantsSignIn && !signInHidden) {
+    return (
+      <section className="ci-jobs" aria-label="CI jobs">
+        <h2>CI</h2>
+        <p className="muted">
+          <button className="link" onClick={onSignIn}>
+            Sign in to GitHub
+          </button>{" "}
+          to see how CI went ·{" "}
+          <button className="link" onClick={hideSignIn} title="You can still sign in from the command palette">
+            Hide
+          </button>
+        </p>
+      </section>
+    );
+  }
   if (state !== "passed" && state !== "pending" && state !== "failed") return null;
   const jobs = list?.jobs ?? [];
   // Not a button for just one more.

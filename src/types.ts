@@ -549,6 +549,8 @@ export type CiState = "none" | "passed" | "pending" | "failed" | "local";
 export interface CiStates {
   /** Whether the repository is on GitHub or GitLab, with an account to ask there. */
   available: boolean;
+  /** Whether it has a remote on GitHub, and signing in there would help. */
+  signIn: boolean;
   /** By commit id. */
   states: Record<string, CiState>;
   /** The commits not every remote has answered for. What `states` says about one, if anything, may change. */
@@ -556,6 +558,23 @@ export interface CiStates {
   /** In how many seconds to ask about those again. */
   retryIn: number | null;
 }
+
+/** Whose account GitHub is asked with. Mirrors `GitHubAccount` in src-tauri/src/forge/mod.rs. */
+export type GitHubAccount =
+  /** One signed in to from NachoGit, and the page on GitHub to take its access back on. */
+  | { kind: "own"; login: string | null; manageUrl: string }
+  /** The one the `gh` command-line tool is signed in to. */
+  | { kind: "gh" }
+  | { kind: "none" };
+
+/** The code to approve a sign-in with, and where. Mirrors `Prompt` in src-tauri/src/forge/device.rs. */
+export interface SignInPrompt {
+  code: string;
+  url: string;
+}
+
+/** Mirrors `SignIn` in src-tauri/src/forge/mod.rs. `kept` is whether it will last after NachoGit closes. */
+export type SignInResult = { kind: "done"; kept: boolean } | { kind: "denied" | "expired" | "cancelled" };
 
 /** Mirrors `CiJobs` in src-tauri/src/forge/mod.rs. */
 export interface CiJobs {

@@ -5,13 +5,16 @@
 //! account there, there's simply nothing to show.
 
 mod accounts;
+mod device;
 mod github;
 mod gitlab;
 mod http;
+mod own;
 mod remotes;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -19,8 +22,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::git::cli;
-use accounts::{Accounts, Gh, Glab};
+use accounts::{Accounts, Gh, Glab, Host};
+use device::Answer;
+pub use device::Prompt;
 use http::{Gates, Transport, Trouble, Web};
+use own::{GITHUB, Keychain, Own};
 
 /// How many pages of a commit's jobs to read, at 100 to a page.
 const MAX_JOB_PAGES: usize = 3;
@@ -66,6 +72,8 @@ pub enum CiState {
 pub struct CiStates {
     /// Whether the repository is on a forge some account can ask.
     available: bool,
+    /// Whether it has a remote on GitHub, and signing in there would help.
+    sign_in: bool,
     /// By commit id.
     states: HashMap<String, CiState>,
     /// The commits some project hasn't answered for yet. What `states` says
@@ -129,34 +137,140 @@ struct JobPage {
     next: Option<String>,
 }
 
+/// Whose account NachoGit asks GitHub with.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum GitHubAccount {
+    /// One signed in to from NachoGit.
+    #[serde(rename_all = "camelCase")]
+    Own {
+        login: Option<String>,
+        /// Where on GitHub to take NachoGit's access back.
+        manage_url: String,
+    },
+    /// The one `gh` is signed in to.
+    Gh,
+    None,
+}
+
+/// How signing in went.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum SignIn {
+    /// `kept` is whether it will last after NachoGit closes.
+    Done {
+        kept: bool,
+    },
+    Denied,
+    Expired,
+    Cancelled,
+}
+
 /// The way to GitHub and GitLab, shared by every tab.
 pub struct Forge {
+    /// The account signed in to from NachoGit. GitLab's will go beside it.
+    github: Arc<Own>,
     accounts: Accounts,
-    transport: Box<dyn Transport>,
+    transport: Arc<dyn Transport>,
     gates: Gates,
 }
 
-impl Default for Forge {
-    fn default() -> Self {
-        // An account signed in to from NachoGit itself will go first here.
-        Self::new(vec![Box::new(Gh), Box::new(Glab)], Box::<Web>::default())
-    }
-}
-
 impl Forge {
-    fn new(sources: Vec<Box<dyn accounts::Source>>, transport: Box<dyn Transport>) -> Self {
+    /// `service` is what to keep sign-ins under in the keychain.
+    pub fn open(service: &str) -> Self {
+        let keychain = Keychain {
+            service: service.to_owned(),
+            name: GITHUB.host,
+        };
+        let others: Vec<Box<dyn accounts::Source>> = vec![Box::new(Gh), Box::new(Glab)];
+        Self::new(Box::new(keychain), others, Arc::new(Web::default()))
+    }
+
+    fn new(
+        vault: Box<dyn own::Vault>,
+        others: Vec<Box<dyn accounts::Source>>,
+        transport: Arc<dyn Transport>,
+    ) -> Self {
+        let github = Arc::new(Own::new(&GITHUB, vault, Arc::clone(&transport)));
+        // The first with a token for a host is used, so these go in order.
+        let mut sources: Vec<Box<dyn accounts::Source>> = vec![Box::new(Arc::clone(&github))];
+        sources.extend(others);
         Self {
+            github,
             accounts: Accounts::new(sources),
             transport,
             gates: Gates::default(),
         }
     }
 
+    /// Whose account GitHub is asked with.
+    pub fn github_account(&self) -> GitHubAccount {
+        if self.github.signed_in() {
+            return GitHubAccount::Own {
+                login: self.github.login(),
+                manage_url: format!(
+                    "https://github.com/settings/connections/applications/{}",
+                    GITHUB.client_id
+                ),
+            };
+        }
+        match self.accounts.token(GITHUB.kind, GITHUB.host) {
+            Some(_) => GitHubAccount::Gh,
+            None => GitHubAccount::None,
+        }
+    }
+
+    /// Signs in to GitHub. `show` gets the code for the user to approve it
+    /// with, and `pause` waits, returning false to call it off.
+    pub fn sign_in(
+        &self,
+        show: impl FnOnce(Prompt),
+        pause: impl Fn(Duration) -> bool,
+    ) -> Result<SignIn> {
+        let web = self.transport.as_ref();
+        let failed = |why| anyhow::anyhow!("Couldn't sign in to GitHub: {why}");
+        let request = device::start(web, &GITHUB).map_err(failed)?;
+        show(request.prompt.clone());
+        let grant = match device::wait(web, &GITHUB, &request, &pause).map_err(failed)? {
+            Answer::Granted(grant) => grant,
+            Answer::Denied => return Ok(SignIn::Denied),
+            Answer::Expired => return Ok(SignIn::Expired),
+            Answer::Cancelled => return Ok(SignIn::Cancelled),
+        };
+        // Only for show, so it's no matter if this doesn't work.
+        let who = http::ask(
+            web,
+            &github::api_url(GITHUB.host),
+            grant.access(),
+            "{ viewer { login } }",
+            Value::Null,
+        );
+        let login = who.ok().and_then(|a| text(&a["data"]["viewer"]["login"]));
+        if !pause(Duration::ZERO) {
+            return Ok(SignIn::Cancelled);
+        }
+        let kept = self.github.sign_in(login, grant);
+        self.accounts.forget();
+        log::info!("signed in to {}", GITHUB.host);
+        Ok(SignIn::Done { kept })
+    }
+
+    /// Signs out of the GitHub account signed in to from NachoGit. GitHub
+    /// isn't told, as that takes a client secret.
+    pub fn sign_out(&self) -> Result<()> {
+        let done = self.github.sign_out();
+        self.accounts.forget();
+        done.map_err(|why| anyhow::anyhow!("Couldn't remove the sign-in from the keychain: {why}"))
+    }
+
     /// How CI went for the commits `ids` of the repository at `dir`.
     pub fn ci_states(&self, dir: &Path, ids: &[String]) -> Result<CiStates> {
-        let projects = self.projects(dir)?;
+        let (projects, sign_in) = self.projects(dir)?;
         if projects.is_empty() {
-            return Ok(CiStates::default());
+            return Ok(CiStates {
+                sign_in,
+                ..CiStates::default()
+            });
         }
         let unpushed = Unpushed::read(dir)?;
         let (local, pushed): (Vec<&str>, Vec<&str>) = ids
@@ -166,6 +280,7 @@ impl Forge {
             .partition(|id| unpushed.has(id));
         let mut answer = CiStates {
             available: pushed.is_empty(),
+            sign_in,
             ..CiStates::default()
         };
         for project in &projects {
@@ -202,7 +317,7 @@ impl Forge {
         if !is_full_id(id) {
             return Ok(answer);
         }
-        for project in self.projects(dir)? {
+        for project in self.projects(dir)?.0 {
             let Ok((page, wait)) = self.project_jobs(&project, id) else {
                 continue;
             };
@@ -227,11 +342,22 @@ impl Forge {
         Ok(answer)
     }
 
-    /// The repository's projects that some account can be used for.
-    fn projects(&self, dir: &Path) -> Result<Vec<Project>> {
-        let mut projects = remotes::projects(dir, &self.accounts.hosts())?;
-        projects.retain(|p| self.accounts.token(p.kind, &p.host).is_some());
-        Ok(projects)
+    /// The repository's projects that some account can be used for, and
+    /// whether there are others that signing in to GitHub would do for.
+    fn projects(&self, dir: &Path) -> Result<(Vec<Project>, bool)> {
+        let mut hosts = self.accounts.hosts();
+        if !hosts.iter().any(|h| h.name == GITHUB.host) {
+            hosts.push(Host {
+                kind: GITHUB.kind,
+                name: GITHUB.host.to_owned(),
+                ssh_name: None,
+            });
+        }
+        let (projects, others): (Vec<_>, Vec<_>) = remotes::projects(dir, &hosts)?
+            .into_iter()
+            .partition(|p| self.accounts.token(p.kind, &p.host).is_some());
+        let sign_in = others.iter().any(|p| p.host == GITHUB.host);
+        Ok((projects, sign_in))
     }
 
     /// What `project` says about the commits `ids`. If it stops answering
