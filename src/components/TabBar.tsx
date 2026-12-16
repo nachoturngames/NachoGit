@@ -1,4 +1,5 @@
 import { MOD } from "../lib/platform";
+import type { ServicesState } from "../useTerminals";
 
 export interface TabSummary {
   id: number;
@@ -7,6 +8,8 @@ export interface TabSummary {
   path: string | null;
   /** What the tab is busy with; a busy tab can't be closed. */
   busy: string | null;
+  /** How the commands started in its terminal are doing; null when there are none. */
+  services: ServicesState;
 }
 
 interface Props {
@@ -42,6 +45,14 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onNew }: Props) {
               >
                 {tab.busy && <span className="tab-busy" aria-label={tab.busy} />}
                 <span className="tab-label">{tab.label}</span>
+                {tab.services && (
+                  <span
+                    className={`run-dot run-${tab.services}`}
+                    role="img"
+                    aria-label={tab.services === "crashed" ? "A command crashed" : "Commands are running"}
+                    title={tab.services === "crashed" ? "A command crashed" : "Commands are running"}
+                  />
+                )}
               </button>
               <button
                 className="tab-close"
@@ -56,6 +67,13 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onNew }: Props) {
           );
         })}
       </div>
+      {/* The tab on screen says so itself, in its status bar. */}
+      <span className="sr-only" role="status">
+        {tabs
+          .filter((tab) => tab.id !== activeId && tab.services === "crashed")
+          .map((tab) => `A command crashed in ${tab.label}`)
+          .join(", ")}
+      </span>
       <button className="tab-new" aria-label="New tab" title={`New tab (${MOD}T)`} onClick={onNew}>
         +
       </button>

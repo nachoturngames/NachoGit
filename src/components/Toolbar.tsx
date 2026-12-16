@@ -7,6 +7,7 @@ import { historyTitle } from "../lib/undo";
 import { useMinuteTick } from "../useMinuteTick";
 import type { PullMode, RepoSnapshot, StashInfo, UndoStep, WorkingStatus } from "../types";
 import type { MenuItem, MenuSpec } from "./ContextMenu";
+import { TOGGLE_KEYS } from "../lib/terminalKeys";
 import { Icon, Logo } from "./Icon";
 import { TabActive } from "./TabActive";
 
@@ -57,6 +58,7 @@ interface Props {
   onMenu: (menu: MenuSpec) => void;
   /** Opens the command palette. */
   onPalette: () => void;
+  terminal?: { open: boolean; onToggle: () => void };
 }
 
 /** ⌘F (Ctrl+F elsewhere) in the tab on screen puts the cursor in commit search. */
@@ -347,6 +349,17 @@ export function Toolbar(props: Props) {
         >
           <Icon name="command" size={17} />
         </button>
+        {repo && props.terminal && (
+          <button
+            className="tool"
+            onClick={props.terminal.onToggle}
+            aria-label="Terminal"
+            aria-pressed={props.terminal.open}
+            title={`${props.terminal.open ? "Hide" : "Show"} the terminal (${TOGGLE_KEYS})`}
+          >
+            <Icon name="terminal" size={17} />
+          </button>
+        )}
       </nav>
 
       {repo && (

@@ -77,6 +77,8 @@ import { SearchStrip } from "./components/SearchStrip";
 import { StagingPanel } from "./components/StagingPanel";
 import { SubmoduleDialog } from "./components/SubmoduleDialog";
 import { TabActive } from "./components/TabActive";
+import { TerminalPanel } from "./components/TerminalPanel";
+import { TerminalStatus } from "./components/TerminalStatus";
 import { Toolbar } from "./components/Toolbar";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
@@ -88,6 +90,7 @@ import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
 import type { CommandContext } from "./lib/palette";
 import { IS_MAC } from "./lib/platform";
+import { commandsKey } from "./lib/runCommands";
 import { stepMatch } from "./lib/search";
 import { ThemeContext } from "./lib/theme";
 import { changeCount, changeKinds } from "./lib/status";
@@ -99,6 +102,7 @@ import { useAutoFetch } from "./useAutoFetch";
 import { useCi } from "./useCi";
 import { useCommitSearch } from "./useCommitSearch";
 import { useMenuCommands } from "./useMenuCommands";
+import { useTerminals, type ServicesState } from "./useTerminals";
 import type {
   CheckoutTarget,
   CloneJob,
@@ -201,6 +205,7 @@ export interface TabInfo {
   label: string;
   /** What the tab is busy with, such as "Pulling…"; a busy tab can't be closed. */
   busy: string | null;
+  services: ServicesState;
 }
 
 interface RepoTabProps {
@@ -572,6 +577,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     wasActive.current = active;
   }, [active, catchUp]);
 
+  const terminals = useTerminals(repoPath ?? null, repo && commandsKey(repo), active && !resolving);
+
   // Tell the tab bar what this tab shows. Through a ref, so a new callback
   // from the host on each render doesn't report again.
   const onInfoRef = useRef(onInfo);
@@ -585,7 +592,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         : "New tab";
   const tabBusy = cloning ? "Cloning…" : busy;
   const shownPath = opening ?? repo?.path ?? null;
-  useEffect(() => onInfoRef.current({ path: shownPath, label, busy: tabBusy }), [shownPath, label, tabBusy]);
+  const services = terminals.state;
+  useEffect(
+    () => onInfoRef.current({ path: shownPath, label, busy: tabBusy, services }),
+    [shownPath, label, tabBusy, services],
+  );
 
   const dirty = changeCount(status) > 0;
   // Once everything is committed or discarded, the WIP row goes away.
@@ -2218,6 +2229,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         setAutoFetch: setAutoFetchMinutes,
         theme: themeState.choice,
         setTheme: themeState.setChoice,
+        terminals,
       }
     : null;
 
@@ -2268,6 +2280,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onApplyStash={applyStash}
           onMenu={setMenu}
           onPalette={openPalette}
+          terminal={{ open: terminals.open, onToggle: terminals.toggle }}
         />
 
         <div className="banners">
@@ -2471,6 +2484,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               />
             )}
             <PanelResizer />
+            {terminals.open && <TerminalPanel terminals={terminals} active={active} repoPath={repo.path} />}
             <StatusBar
               repo={repo}
               status={status}
@@ -2478,6 +2492,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               fetchProblem={autoFetch.problem}
               onShowChanges={showChanges}
               onFetchMenu={fetchMenu}
+              terminal={<TerminalStatus terminals={terminals} />}
             />
             {status && (stopped || conflicts > 0 || resolving) && (
               <ConflictResolver

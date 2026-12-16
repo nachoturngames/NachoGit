@@ -569,6 +569,33 @@ export type UndoStep =
   | { kind: "createTag"; name: string; id: string }
   | { kind: "deleteTag"; name: string; id: string };
 
+/** What to start in a terminal. Mirrors `Options` in src-tauri/src/terminal/mod.rs. */
+export interface TerminalOptions {
+  /** What to call it when asking whether to stop it. */
+  name: string;
+  cwd: string;
+  /** The command to run, or null for a shell to type in. */
+  command: string | null;
+  cols: number;
+  rows: number;
+}
+
+export interface TerminalExit {
+  code: number;
+  /** What ended it, if that was a signal. */
+  signal: string | null;
+}
+
+export interface BusyTerminal {
+  id: number;
+  name: string;
+}
+
+export interface SuggestedCommand {
+  name: string;
+  command: string;
+}
+
 /**
  * How CI went on a commit, all of it taken together. "none" if nothing ran, and "local" if the
  * commit isn't on a remote yet. Mirrors `CiState` in src-tauri/src/forge/mod.rs.
