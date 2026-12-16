@@ -16,11 +16,13 @@ import type {
   ConflictSide,
   DiffSource,
   DiffTarget,
+  Editor,
   FileDiff,
   FileHistory,
   ForgeKind,
   GitLabHost,
   HunkPick,
+  IgnoreWhat,
   ImageVersions,
   Integration,
   LfsInfo,
@@ -340,6 +342,31 @@ export function discardHunks(path: string, file: string, picks: HunkPick[]): Pro
 /** Stashes all changes, and untracked files if asked. An empty message lets git write one. */
 export function stashPush(path: string, message: string, includeUntracked: boolean): Promise<void> {
   return invoke("stash_push", { path, message, includeUntracked });
+}
+
+/** Stashes the changes to these files alone, new files included. */
+export function stashFiles(path: string, files: string[], message: string): Promise<void> {
+  return invoke("stash_files", { path, files, message });
+}
+
+/** The editors installed on this computer, best guess first. */
+export function listEditors(): Promise<Editor[]> {
+  return invoke("list_editors");
+}
+
+/** Opens the working copy of a file in an editor from `listEditors`, or the system's text editor when null. */
+export function openInEditor(path: string, file: string, editor: string | null): Promise<void> {
+  return invoke("open_in_editor", { path, file, editor });
+}
+
+/** Shows the working copy of a file in Finder, Explorer or the file manager. */
+export function revealFile(path: string, file: string): Promise<void> {
+  return invoke("reveal_file", { path, file });
+}
+
+/** Adds an untracked file, or others like it, to `.gitignore`. */
+export function ignoreFile(path: string, file: string, what: IgnoreWhat): Promise<void> {
+  return invoke("ignore_file", { path, file, what });
 }
 
 /** Applies a stash, and with `pop` drops it too. Fails if `name` no longer holds `id`. */

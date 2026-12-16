@@ -105,6 +105,26 @@ pub fn write(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>>
     run(dir, Access::Write, args, stdin, &[])
 }
 
+/// Runs a git command that changes the repository with the file at `index`
+/// as its index. The repository's own index is left as it is.
+pub fn write_with_index(
+    dir: &Path,
+    index: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            stdin,
+            index: Some(index),
+            ..Opts::default()
+        },
+    )
+}
+
 /// Characters of paths to give one git command. Windows caps a whole
 /// command line at 32,767 characters; this leaves room for the rest.
 const PATHS_PER_COMMAND: usize = 16_000;
@@ -353,6 +373,8 @@ struct Opts<'a> {
     /// Nobody is waiting on it, so no window may ask for credentials; see
     /// [`network_unattended`].
     unattended: bool,
+    /// The index file to use in place of the repository's own.
+    index: Option<&'a Path>,
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -367,10 +389,14 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         sequence_editor,
         editor,
         unattended,
+        index,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
     if untranslated {
         // The C locale turns off git's translations.
         cmd.env("LC_ALL", "C");
@@ -393,8 +419,8 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
     }
     // `git stash` runs git with pathspecs of its own, such as `:/` to remove
     // untracked files once they're stashed. Literal pathspecs break those:
-    // the files would be stashed and also left in place. NachoGit never
-    // passes it a user's path.
+    // the files would be stashed and also left in place. A user's path
+    // passed to it has to say it's literal itself, with `:(literal)`.
     // `git check-ignore` refuses to run with literal pathspecs at all.
     if matches!(args.first(), Some(&("stash" | "check-ignore"))) {
         cmd.env("GIT_LITERAL_PATHSPECS", "0");

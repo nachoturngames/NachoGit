@@ -7,6 +7,12 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: () => Promise.resolve() }
 const cancel = vi.fn();
 let prompt: (p: SignInPrompt) => void;
 vi.mock("../api", () => ({
+  listEditors: () =>
+    Promise.resolve([
+      { id: "vscode", name: "VS Code" },
+      { id: "zed", name: "Zed" },
+    ]),
+  logError: vi.fn(),
   forgeAccount: () => Promise.resolve({ kind: "none" }),
   gitlabHosts: () => Promise.resolve([]),
   signIn: (_kind: string, show: (p: SignInPrompt) => void) => {
@@ -46,6 +52,11 @@ describe("SettingsDialog", () => {
 
     await user.selectOptions(screen.getByLabelText("Theme"), "Daylight (light)");
     expect(setChoice).toHaveBeenCalledWith("daylight");
+    const editor = await screen.findByLabelText("Open files in");
+    expect(editor).toHaveDisplayValue("VS Code");
+    await user.selectOptions(editor, "Zed");
+    expect(editor).toHaveDisplayValue("Zed");
+    expect(localStorage.getItem("nachogit.editor")).toBe("zed");
     await user.selectOptions(screen.getByLabelText("Fetch in the background"), "Every 15 minutes");
     expect(autoFetchMinutes()).toBe(15);
     await user.selectOptions(screen.getByLabelText("Show diffs"), "Side by side");

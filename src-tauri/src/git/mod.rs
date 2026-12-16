@@ -7,6 +7,7 @@ pub mod clone;
 pub mod conflict;
 pub mod create;
 pub mod diff;
+pub mod files;
 pub mod graph;
 pub mod history;
 pub mod images;

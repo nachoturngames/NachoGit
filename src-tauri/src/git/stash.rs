@@ -1,8 +1,9 @@
 //! Stashing changes and bringing them back. All through the `git` CLI.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use super::cli::{self, Access};
 use super::index;
@@ -60,6 +61,110 @@ pub fn push(dir: &Path, message: &str, include_untracked: bool) -> Result<()> {
     }
     cli::write(dir, &args, None)?;
     Ok(())
+}
+
+/// Stashes the staged and unstaged changes to the files at `paths` alone,
+/// untracked ones too, and puts them back as they are in HEAD.
+///
+/// `git stash push -- <path>` by itself also saves what's staged in every
+/// other file, though it leaves those in place, so applying the stash later
+/// would bring back changes it was never meant to hold. Git is given an index
+/// with nothing but these files staged instead.
+pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
+    for path in paths {
+        index::refuse_lossy_name(path)?;
+    }
+    let st = status::read(dir)?;
+    if st.head_id.is_none() {
+        bail!("make a first commit before stashing");
+    }
+    if !st.conflicted.is_empty() {
+        bail!("resolve the conflicts before stashing a file");
+    }
+    let changed = |path: &String| {
+        st.staged
+            .iter()
+            .chain(&st.unstaged)
+            .any(|e| &e.path == path)
+    };
+    if !paths.iter().any(changed) {
+        bail!("there are no changes to stash in this file any more");
+    }
+    let gitlinks = index::gitlinks(dir)?;
+    if let Some(path) = paths.iter().find(|p| gitlinks.contains(p)) {
+        bail!("{path} is a submodule, and git can't stash which commit it has checked out");
+    }
+    if let Some(path) = paths.iter().find(|p| p.ends_with('/')) {
+        bail!("{path} is a separate Git repository, so it can't be stashed");
+    }
+
+    // Git has nothing to stash then: the file is as it was.
+    if let Some(e) = st.staged.iter().find(|e| {
+        e.status == ChangeKind::Deleted
+            && paths.contains(&e.path)
+            && std::fs::symlink_metadata(dir.join(&e.path)).is_ok()
+    }) {
+        bail!(
+            "{} was removed from Git but is still in the folder, which git can't stash",
+            e.path
+        );
+    }
+
+    let temporary = TemporaryIndex::new(dir)?;
+    let index = temporary.0.as_path();
+    cli::write_with_index(dir, index, &["read-tree", "HEAD"], None)?;
+    let names: Vec<&str> = paths.iter().map(String::as_str).collect();
+    // With what's staged of the files. One whose deletion is staged stays as
+    // it is in HEAD: git finds it missing from the folder all the same, and
+    // wouldn't know the name if it weren't in the index.
+    let mut list = vec!["ls-files", "-s", "-z", "--"];
+    list.extend(&names);
+    let entries = cli::read(dir, &list)?;
+    let args = ["update-index", "-z", "--index-info"];
+    cli::write_with_index(dir, index, &args, Some(&entries))?;
+
+    let mut args = vec!["stash", "push", "-q", "--include-untracked"];
+    let message = message.trim();
+    if !message.is_empty() {
+        args.extend(["-m", message]);
+    }
+    args.push("--");
+    let literal: Vec<String> = names.iter().map(|p| format!(":(literal){p}")).collect();
+    args.extend(literal.iter().map(String::as_str));
+    cli::write_with_index(dir, index, &args, None)?;
+
+    // The files are back as in HEAD; the real index doesn't know yet.
+    let mut args = vec!["reset", "-q", "--"];
+    args.extend(&names);
+    cli::write(dir, &args, None)
+        .context("The file was stashed, but is still marked as staged. Unstage it to finish")?;
+    Ok(())
+}
+
+/// An index file of NachoGit's own, next to the real one so git can write it
+/// the same way. Removed when dropped.
+struct TemporaryIndex(PathBuf);
+
+impl TemporaryIndex {
+    fn new(dir: &Path) -> Result<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "nachogit-index-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let out = cli::read(dir, &["rev-parse", "--absolute-git-dir"])?;
+        let git_dir = String::from_utf8_lossy(&out);
+        Ok(Self(
+            Path::new(git_dir.trim_end_matches(['\n', '\r'])).join(name),
+        ))
+    }
+}
+
+impl Drop for TemporaryIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Checks that `name` is a stash entry (`stash@{n}`) that still holds `id`,
@@ -471,5 +576,80 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "local\n");
         assert_eq!(stashes(&dir).len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn stashed(dir: &Path) -> String {
+        git(dir, &["diff", "--name-only", "HEAD", "stash@{0}"])
+    }
+
+    #[test]
+    fn stashes_one_file_and_nothing_staged_elsewhere() {
+        let dir = temp_repo("stash-file");
+        commit(&dir, "a.txt", "a\n", "a", 1);
+        commit(&dir, "b.txt", "b\n", "b", 2);
+        std::fs::write(dir.join("a.txt"), "a staged\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "b staged\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        std::fs::write(dir.join("a.txt"), "a edited\n").unwrap();
+
+        push_files(&dir, &["a.txt".into()], "just a").unwrap();
+        assert_eq!(stashed(&dir), "a.txt");
+        assert_eq!(git(&dir, &["show", "stash@{0}:a.txt"]), "a edited");
+        assert_eq!(git(&dir, &["show", "stash@{0}^2:a.txt"]), "a staged");
+        assert_eq!(git(&dir, &["status", "--short"]), "M  b.txt");
+        assert_eq!(
+            git(&dir, &["log", "-1", "--format=%gs", "-g", "refs/stash"]),
+            "On main: just a"
+        );
+        let left = std::fs::read_dir(dir.join(".git")).unwrap();
+        assert!(!left.flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("nachogit-index")
+        }));
+
+        git(&dir, &["commit", "-q", "-m", "b again"]);
+        let id = git(&dir, &["rev-parse", "stash@{0}"]);
+        apply(&dir, "stash@{0}", &id, true).unwrap();
+        assert_eq!(git(&dir, &["status", "--short"]), "M a.txt");
+    }
+
+    #[test]
+    fn stashes_new_renamed_and_deleted_files() {
+        let dir = temp_repo("stash-file-kinds");
+        commit(&dir, "old.txt", "one\ntwo\nthree\n", "a", 1);
+        commit(&dir, "gone.txt", "gone\n", "b", 2);
+        commit(&dir, "[ab].txt", "globbed\n", "c", 3);
+        commit(&dir, "a.txt", "a\n", "d", 4);
+
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "other\n").unwrap();
+        push_files(&dir, &["new.txt".into()], "").unwrap();
+        assert_eq!(git(&dir, &["show", "stash@{0}^3:new.txt"]), "new");
+        assert_eq!(git(&dir, &["status", "--short"]), "?? other.txt");
+        std::fs::remove_file(dir.join("other.txt")).unwrap();
+
+        git(&dir, &["mv", "old.txt", "moved.txt"]);
+        push_files(&dir, &["old.txt".into(), "moved.txt".into()], "").unwrap();
+        assert_eq!(git(&dir, &["status", "--short"]), "");
+        assert!(dir.join("old.txt").exists() && !dir.join("moved.txt").exists());
+
+        std::fs::remove_file(dir.join("gone.txt")).unwrap();
+        push_files(&dir, &["gone.txt".into()], "").unwrap();
+        assert!(dir.join("gone.txt").exists());
+        git(&dir, &["rm", "-q", "gone.txt"]);
+        push_files(&dir, &["gone.txt".into()], "").unwrap();
+        assert!(dir.join("gone.txt").exists());
+        git(&dir, &["rm", "-q", "--cached", "gone.txt"]);
+        assert!(push_files(&dir, &["gone.txt".into()], "").is_err());
+        git(&dir, &["reset", "-q"]);
+
+        std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+        std::fs::write(dir.join("[ab].txt"), "g2\n").unwrap();
+        push_files(&dir, &["[ab].txt".into()], "").unwrap();
+        assert_eq!(stashed(&dir), "[ab].txt");
+        assert_eq!(git(&dir, &["status", "--short"]), "M a.txt");
+        let error = push_files(&dir, &["[ab].txt".into()], "").unwrap_err();
+        assert!(error.to_string().contains("no changes"), "{error}");
     }
 }

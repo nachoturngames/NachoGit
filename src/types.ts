@@ -21,6 +21,15 @@ export interface StashInfo {
   message: string;
 }
 
+/** An editor installed on this computer. Mirrors src-tauri/src/git/files.rs. */
+export interface Editor {
+  id: string;
+  name: string;
+}
+
+/** What to ignore, going by one file: itself, its extension, or its folder. */
+export type IgnoreWhat = "file" | "extension" | "folder";
+
 /** A remote, as the repository's config has it. Mirrors src-tauri/src/git/remotes.rs. */
 export interface RemoteInfo {
   name: string;
