@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { RepoSnapshot, UndoStep, WorkingStatus } from "../types";
+import type { CiFeed } from "../lib/ci";
 import type { MenuItem } from "./ContextMenu";
 import { Toolbar, type CommitSearch } from "./Toolbar";
 
@@ -20,7 +21,7 @@ const repo: RepoSnapshot = {
   graph: { width: 1, runs: [], bends: [] },
 };
 
-function renderToolbar(search: Partial<CommitSearch> = {}) {
+function renderToolbar(search: Partial<CommitSearch> = {}, ci?: CiFeed) {
   const props = {
     status: null,
     busy: null,
@@ -59,6 +60,7 @@ function renderToolbar(search: Partial<CommitSearch> = {}) {
       <Toolbar
         {...props}
         repo={repo}
+        ci={ci}
         search={{
           matches: 0,
           current: -1,
@@ -171,6 +173,14 @@ function actions(onMenu: ReturnType<typeof vi.fn>) {
   const items: MenuItem[] = onMenu.mock.calls[0][0].items;
   return items.filter((i) => i !== "separator");
 }
+
+it("shows how CI went on the commit checked out", () => {
+  const want = vi.fn<CiFeed["want"]>(() => () => {});
+  const state = (id: string) => (id === "abc" ? "failed" : undefined);
+  renderToolbar({}, { state, want, subscribe: () => () => {} } as Partial<CiFeed> as CiFeed);
+  expect(screen.getByRole("img", { name: "CI failed" })).toBeInTheDocument();
+  expect(want).toHaveBeenCalledWith("abc");
+});
 
 describe("Toolbar stash", () => {
   const status = (dirty: boolean): WorkingStatus => ({
