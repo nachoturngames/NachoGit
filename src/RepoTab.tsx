@@ -627,7 +627,6 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Fetch details for the selected commit, ignoring responses that arrive
   // after the selection has moved on.
   const selectedId = repo && !wipSelected && selected >= 0 ? repo.commits[selected]?.id : undefined;
-  const stashSelected = repo?.stashes.some((s) => s.id === selectedId) ?? false;
   useEffect(() => {
     if (!repo || !selectedId) {
       setDetails(null);
@@ -1004,7 +1003,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const at =
       start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected] && !stashSelected
+      (!wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
         ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
         : repo.headId
           ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }

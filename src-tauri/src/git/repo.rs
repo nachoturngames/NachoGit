@@ -95,6 +95,10 @@ pub struct CommitRow {
     pub color: u16,
     /// Whether this commit has more than one parent.
     pub merge: bool,
+    /// Whether it's a stash put in beside the commits. One that a branch or
+    /// tag is on is a commit like any other.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stash: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -221,6 +225,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
     let rows: Vec<usize> = beside.iter().map(|(row, _)| *row).collect();
     graph::insert_beside(&mut layout, &rows);
     let graph_data = graph::compress(&layout);
+    let added: HashSet<ObjectId> = beside.iter().map(|(_, c)| c.id).collect();
 
     let commits = insert_at(history.commits, beside)
         .into_iter()
@@ -235,6 +240,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
             // Counted from the commit itself: at a shallow boundary its parents
             // aren't in the graph, but it's still a merge.
             merge: c.parent_count > 1,
+            stash: added.contains(&c.id),
         })
         .collect();
 
@@ -739,6 +745,8 @@ mod tests {
         );
         assert_eq!(snap.stashes[2].base, snap.commits[4].id);
         assert_eq!(snap.graph.runs, [0, 1, 4, 0]);
+        let stashes: Vec<_> = snap.commits.iter().map(|c| c.stash).collect();
+        assert_eq!(stashes, [true, false, true, true, false]);
 
         let details = commit_details(&dir, &snap.commits[3].id).unwrap();
         let new = format!("{}^3", snap.commits[3].id);
@@ -756,6 +764,17 @@ mod tests {
                 ("new.txt", FileStatus::Added, Some(&*new)),
             ]
         );
+
+        // With a tag on it, it's in the history already.
+        git(&dir, &["tag", "kept", &snap.commits[3].id]);
+        let again = load(&dir).unwrap();
+        let same: Vec<_> = again
+            .commits
+            .iter()
+            .filter(|c| c.id == snap.commits[3].id)
+            .map(|c| (c.stash, c.merge))
+            .collect();
+        assert_eq!(same, [(false, true)]);
         let _ = fs::remove_dir_all(&dir);
     }
 

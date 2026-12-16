@@ -81,7 +81,7 @@ export function CommitGraph(props: Props) {
     return new Map(
       repo.stashes.flatMap((s): [number, number][] => {
         const row = at.get(s.id);
-        return row === undefined ? [] : [[row, at.get(s.base) ?? -1]];
+        return row === undefined || !commits[row].stash ? [] : [[row, at.get(s.base) ?? -1]];
       }),
     );
   }, [commits, repo.stashes]);
@@ -305,7 +305,7 @@ export function CommitGraph(props: Props) {
     }
     const c = commits[i - offset];
     const refs = refsByCommit.get(c.id);
-    const stash = stashById.get(c.id);
+    const stash = c.stash ? stashById.get(c.id) : undefined;
     rows.push(
       <div
         key={c.id}

@@ -124,6 +124,8 @@ export interface CommitRow {
   col: number;
   color: number;
   merge: boolean;
+  /** Whether it's a stash put in beside the commits, rather than one of them. */
+  stash?: boolean;
 }
 
 export interface GraphData {
