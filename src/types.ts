@@ -483,8 +483,46 @@ export interface TrackedFiles {
   truncated: boolean;
 }
 
+/** One side of a comparison: what to give git, and what to call it. */
+export interface CompareSide {
+  rev: string;
+  label: string;
+}
+
+/** A comparison to show: what `head` has that `base` doesn't. */
+export interface CompareSpec {
+  base: CompareSide;
+  head: CompareSide;
+  /** Compares the files of the two as they are, rather than what `head` changed since they split. */
+  direct: boolean;
+}
+
+export interface ComparedCommit {
+  id: string;
+  summary: string;
+  author: string;
+  /** Author time, in seconds since the epoch. */
+  time: number;
+}
+
+/** Mirrors src-tauri/src/git/compare.rs. */
+export interface Comparison {
+  /** The commits whose files are compared: where the two split (or the base itself), and the head. */
+  from: string;
+  to: string;
+  /** The two have no commit in common. */
+  unrelated: boolean;
+  /** Commits only `head` has, newest first; the latest of them when there are many. */
+  commits: ComparedCommit[];
+  ahead: number;
+  behind: number;
+  files: FileChange[];
+}
+
 /** What the diff view is showing. */
 export type DiffTarget =
+  /** One commit against another, which needn't be its parent. */
+  | { kind: "range"; from: string; to: string; file: string; oldFile: string | null }
   | {
       kind: "working";
       file: string;

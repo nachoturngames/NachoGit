@@ -4,6 +4,7 @@ import {
   commitFileDiff,
   discardFiles,
   discardHunks,
+  rangeFileDiff,
   stageFiles,
   unstageFiles,
   workingFileDiff,
@@ -14,6 +15,7 @@ import { shortId } from "../lib/format";
 import { imageType } from "../lib/images";
 import { formatSize } from "../lib/lfs";
 import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
+import { useIgnoreWhitespace } from "../lib/whitespace";
 import { useHighlight } from "../useHighlight";
 import type { DialogSpec } from "./Dialog";
 import { DiffLayoutButton } from "./DiffLayoutButton";
@@ -21,6 +23,7 @@ import { HunkLines } from "./HunkLines";
 import { Icon } from "./Icon";
 import { ImageDiff } from "./ImageDiff";
 import { TabActive } from "./TabActive";
+import { WhitespaceButton } from "./WhitespaceButton";
 
 interface Props {
   repoPath: string;
@@ -67,12 +70,15 @@ export function DiffView({
   // Last clicked line, the anchor for shift-click ranges.
   const [anchor, setAnchor] = useState<{ hunk: string; line: number } | null>(null);
 
+  const ignoreSpace = useIgnoreWhitespace();
   const fetchDiff = useCallback(
     () =>
       target.kind === "working"
-        ? workingFileDiff(repoPath, target.file, target.oldFile, target.source)
-        : commitFileDiff(repoPath, target.id, target.file, target.oldFile),
-    [repoPath, target],
+        ? workingFileDiff(repoPath, target.file, target.oldFile, target.source, ignoreSpace)
+        : target.kind === "range"
+          ? rangeFileDiff(repoPath, target.from, target.to, target.file, target.oldFile, ignoreSpace)
+          : commitFileDiff(repoPath, target.id, target.file, target.oldFile, ignoreSpace),
+    [repoPath, target, ignoreSpace],
   );
 
   // The version of the files that's on screen, and the one there is now.
@@ -284,11 +290,13 @@ export function DiffView({
   const sourceLabel =
     target.kind === "commit"
       ? `commit ${shortId(target.id)}`
-      : target.source === "staged"
-        ? "Staged changes"
-        : target.source === "untracked"
-          ? "New file"
-          : "Unstaged changes";
+      : target.kind === "range"
+        ? `${shortId(target.from)} → ${shortId(target.to)}`
+        : target.source === "staged"
+          ? "Staged changes"
+          : target.source === "untracked"
+            ? "New file"
+            : "Unstaged changes";
   const verb = staging ? "Stage" : "Unstage";
   // A file new in the working folder has no past yet, and a renamed one has
   // its past under its old name. A deleted one, where every line is a removal,
@@ -297,7 +305,7 @@ export function DiffView({
   const isNew = working !== null && (working.source === "untracked" || status === "added");
   const hasHistory = !isNew;
   const historyFile = working && (status === "renamed" || status === "copied") ? working.oldFile : null;
-  const blameRev = target.kind === "commit" ? target.id : null;
+  const blameRev = target.kind === "commit" ? target.id : target.kind === "range" ? target.to : null;
   const deleted =
     status === "deleted" ||
     (diff !== null &&
@@ -323,6 +331,7 @@ export function DiffView({
             </span>
             <span className="muted">{sourceLabel}</span>
           </div>
+          <WhitespaceButton />
           <DiffLayoutButton />
           {onFileView && hasHistory && (
             <>
@@ -397,10 +406,16 @@ export function DiffView({
           />
         )}
         {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
-          <p className="diff-message muted">No changes left here.</p>
+          <p className="diff-message muted">
+            {ignoreSpace ? "No changes here other than in whitespace." : "No changes left here."}
+          </p>
         )}
         {diff && working && !diff.conflict && !diff.lineOps && diff.hunks.length > 0 && (
-          <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
+          <p className="diff-message muted">
+            {ignoreSpace
+              ? `To ${verb.toLowerCase()} hunks or lines, show changes in whitespace too.`
+              : `This file can only be ${staging ? "staged" : "unstaged"} as a whole.`}
+          </p>
         )}
         {!diff?.submodule &&
           hunks.map((hunk, n) => {

@@ -150,6 +150,23 @@ mockIPC(
         return blameOf(args.file);
       case "tracked_files":
         return trackedFiles();
+      case "compare": {
+        const details = snapshot.commits
+          .slice(0, 4)
+          .map((c) => data[`details:${c.id}`] as { files: { path: string }[] | null } | undefined);
+        const files = new Map(details.flatMap((d) => d?.files ?? []).map((f) => [f.path, f]));
+        return {
+          from: snapshot.commits[4].id,
+          to: snapshot.commits[0].id,
+          unrelated: false,
+          commits: snapshot.commits.slice(0, 4),
+          ahead: 4,
+          behind: 2,
+          files: [...files.values()],
+        };
+      }
+      case "range_file_diff":
+        return snapshot.commits.map((c) => data[`diff:${c.id}:${args.file}`]).find(Boolean);
       case "list_editors":
         return [
           { id: "vscode", name: "VS Code" },

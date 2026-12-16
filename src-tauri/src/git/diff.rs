@@ -142,6 +142,10 @@ const DIFF_FLAGS: &[&str] = &[
     "-U3",
 ];
 
+/// Leaves out changes in whitespace alone. What's left isn't a patch that
+/// applies, so it's only for looking at.
+const IGNORE_SPACE: &str = "--ignore-all-space";
+
 /// Diff of one file in the working tree or index.
 pub fn working_file(
     dir: &Path,
@@ -149,7 +153,21 @@ pub fn working_file(
     old_path: Option<&str>,
     source: DiffSource,
 ) -> Result<FileDiff> {
+    working_file_with(dir, path, old_path, source, false)
+}
+
+/// [`working_file`], without changes in whitespace alone if `ignore_space`.
+pub fn working_file_with(
+    dir: &Path,
+    path: &str,
+    old_path: Option<&str>,
+    source: DiffSource,
+    ignore_space: bool,
+) -> Result<FileDiff> {
     let mut args: Vec<&str> = DIFF_FLAGS.to_vec();
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
     let mut ok_codes: &[i32] = &[];
     match source {
         DiffSource::Staged => args.extend(["--cached", "-M", "--"]),
@@ -165,11 +183,40 @@ pub fn working_file(
     }
     args.push(path);
     let out = cli::run(dir, Access::Read, &args, None, ok_codes)?;
-    Ok(parse(path, &out))
+    let mut diff = parse(path, &out);
+    diff.line_ops &= !ignore_space;
+    Ok(diff)
+}
+
+/// Diff of one file between two commits, for looking at only.
+pub fn range_file(
+    dir: &Path,
+    from: &str,
+    to: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_space: bool,
+) -> Result<FileDiff> {
+    let mut args: Vec<&str> = DIFF_FLAGS.to_vec();
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
+    args.extend(["-M", "--end-of-options", from, to, "--"]);
+    args.extend(old_path);
+    args.push(path);
+    let mut diff = parse(path, &cli::read(dir, &args)?);
+    diff.line_ops = false;
+    Ok(diff)
 }
 
 /// Diff of one file in a commit, against its first parent.
-pub fn commit_file(dir: &Path, id: &str, path: &str, old_path: Option<&str>) -> Result<FileDiff> {
+pub fn commit_file(
+    dir: &Path,
+    id: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_space: bool,
+) -> Result<FileDiff> {
     let mut paths = vec![path];
     paths.extend(old_path);
     // `git show` handles root commits; `--first-parent` picks the same
@@ -186,9 +233,11 @@ pub fn commit_file(dir: &Path, id: &str, path: &str, old_path: Option<&str>) -> 
         "-M",
         "-m",
         "--first-parent",
-        id,
-        "--",
     ];
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
+    args.extend([id, "--"]);
     args.extend(paths);
     let out = cli::read(dir, &args)?;
     Ok(parse(path, &out))
@@ -833,7 +882,7 @@ index 1111111..2222222 100644
         commit(&dir, "big.bin", &pointer('a', 100), "add", 1_000);
         commit(&dir, "big.bin", &pointer('b', 200), "change", 2_000);
         let head = git(&dir, &["rev-parse", "HEAD"]);
-        let lfs = commit_file(&dir, &head, "big.bin", None)
+        let lfs = commit_file(&dir, &head, "big.bin", None, false)
             .unwrap()
             .lfs
             .unwrap();
@@ -1006,5 +1055,25 @@ index 1111111,2222222..0000000
         let d = parse("f.txt", b"* Unmerged path f.txt\n");
         assert!(d.conflict);
         assert!(d.hunks.is_empty());
+    }
+
+    #[test]
+    fn leaves_out_changes_in_whitespace_alone() {
+        let dir = temp_repo("ignore-space");
+        commit(&dir, "a.txt", "if x\ny\nz\n", "a", 1);
+        std::fs::write(dir.join("a.txt"), "if x\n    y\nz\n").unwrap();
+        let see =
+            |ignore| working_file_with(&dir, "a.txt", None, DiffSource::Unstaged, ignore).unwrap();
+        assert!(see(false).line_ops);
+        assert_eq!(see(false).hunks.len(), 1);
+        assert!(see(true).hunks.is_empty());
+        std::fs::write(dir.join("a.txt"), "if x\n    y\nnew\n").unwrap();
+        let diff = see(true);
+        assert!(!diff.line_ops);
+        let changed = diff.hunks[0]
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Context);
+        assert_eq!(changed.count(), 2);
     }
 }

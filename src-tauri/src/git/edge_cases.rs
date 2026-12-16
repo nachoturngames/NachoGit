@@ -154,7 +154,7 @@ fn submodules_show_as_changes_but_are_not_diffed_as_text() {
     files.sort();
     assert_eq!(files, [".gitmodules", "lib"]);
     // The submodule entry in a commit diffs as a commit id change, not file text.
-    let d = diff::commit_file(&dir, &snap.commits[0].id, "lib", None).unwrap();
+    let d = diff::commit_file(&dir, &snap.commits[0].id, "lib", None, false).unwrap();
     assert!(!d.line_ops);
 
     assert!(status::read(&dir).unwrap().is_clean());
@@ -573,7 +573,7 @@ fn paths_with_spaces_and_non_ascii_characters() {
     expected.sort();
     assert_eq!(files, expected);
     for name in &written {
-        let d = diff::commit_file(&dir, &snap.commits[0].id, name, None).unwrap();
+        let d = diff::commit_file(&dir, &snap.commits[0].id, name, None, false).unwrap();
         assert!(!d.hunks.is_empty(), "{name}");
     }
 

@@ -598,6 +598,16 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     })
 }
 
+/// Files that differ between two commits, given by their ids.
+pub fn changed_between(path: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
+    let repo = open(path)?;
+    let tree = |id: &str| -> Result<gix::Tree<'_>> {
+        let id = ObjectId::from_hex(id.as_bytes()).context("invalid commit id")?;
+        Ok(repo.find_commit(id)?.tree()?)
+    };
+    changed_files(&repo, Some(&tree(from)?), &tree(to)?)
+}
+
 /// Files that differ between two trees; a missing `old_tree` means everything was added.
 fn changed_files(
     repo: &gix::Repository,

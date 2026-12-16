@@ -1,6 +1,7 @@
-import type { AccountPage, CommitDetails, FileChange, FileStatus, StashInfo } from "../types";
+import type { AccountPage, CommitDetails, FileChange, StashInfo } from "../types";
 import type { CiFeed } from "../lib/ci";
 import { fullDate, shortId } from "../lib/format";
+import { ChangedFiles } from "./ChangedFiles";
 import { CiJobs } from "./CiJobs";
 
 interface Props {
@@ -20,14 +21,6 @@ interface Props {
   /** Opens the dialog for signing in to GitHub. */
   onSignIn: (page: AccountPage) => void;
 }
-
-const STATUS_LETTER: Record<FileStatus, string> = {
-  added: "A",
-  modified: "M",
-  deleted: "D",
-  renamed: "R",
-  copied: "C",
-};
 
 export function DetailsPanel({
   details,
@@ -111,34 +104,15 @@ export function DetailsPanel({
             {details.files.length} changed file{details.files.length === 1 ? "" : "s"}
             {parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
           </h2>
-          <ul className="file-list">
-            {details.files.map((f) => (
-              <li
-                key={f.path}
-                className={`file-row${f.path === openPath ? " active" : ""}`}
-                onClick={() => onOpenFile(f)}
-                onContextMenu={onFileMenu && ((e) => onFileMenu(e, f))}
-                title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
-              >
-                <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
-                <span className="file-path">
-                  <span className="file-dir">{dirname(f.path)}</span>
-                  {basename(f.path)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ChangedFiles
+            key={details.id}
+            files={details.files}
+            openPath={openPath}
+            onOpen={onOpenFile}
+            onMenu={onFileMenu}
+          />
         </>
       )}
     </aside>
   );
-}
-
-function dirname(path: string): string {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? "" : path.slice(0, i + 1);
-}
-
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }

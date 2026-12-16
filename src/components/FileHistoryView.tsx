@@ -7,6 +7,7 @@ import { DiffLayoutButton } from "./DiffLayoutButton";
 import { DiffView } from "./DiffView";
 import { Icon } from "./Icon";
 import { TabActive } from "./TabActive";
+import { WhitespaceButton } from "./WhitespaceButton";
 
 interface Props {
   repoPath: string;
@@ -62,6 +63,7 @@ export function FileHistoryView(props: Props) {
                 : "Blame, with changes not committed yet"}
           </span>
         </div>
+        {view.mode === "history" && <WhitespaceButton />}
         {view.mode === "history" && <DiffLayoutButton />}
         <div className="view-switch" role="group" aria-label="Show">
           <button

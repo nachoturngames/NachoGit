@@ -4,6 +4,7 @@ mod align;
 pub mod branch;
 pub mod cli;
 pub mod clone;
+pub mod compare;
 pub mod conflict;
 pub mod create;
 pub mod diff;
