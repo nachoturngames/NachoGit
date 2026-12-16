@@ -70,6 +70,12 @@ const PATHS = {
       <path d="M10 12h4" />
     </>
   ),
+  columns: (
+    <>
+      <path d="M4 5h16v14H4z" />
+      <path d="M12 5v14" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

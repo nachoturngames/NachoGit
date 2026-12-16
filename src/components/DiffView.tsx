@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyHunks,
   commitFileDiff,
@@ -8,12 +8,16 @@ import {
   unstageFiles,
   workingFileDiff,
 } from "../api";
+import { linesBetween, useDiffLayout } from "../lib/diffLayout";
 import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
 import { imageType } from "../lib/images";
 import { formatSize } from "../lib/lfs";
 import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
+import { useHighlight } from "../useHighlight";
 import type { DialogSpec } from "./Dialog";
+import { DiffLayoutButton } from "./DiffLayoutButton";
+import { HunkLines } from "./HunkLines";
 import { Icon } from "./Icon";
 import { ImageDiff } from "./ImageDiff";
 import { TabActive } from "./TabActive";
@@ -160,15 +164,24 @@ export function DiffView({
   // A pointer's lines aren't lines of the file it stands for, so they're left
   // out; when only one side is a pointer (a file moved into or out of LFS),
   // the other side's lines still show.
-  const pointerLines = diff?.lfs ? (diff.lfs.old ? (diff.lfs.new ? "all" : "del") : "add") : null;
-  const hunks =
-    pointerLines === "all"
-      ? []
-      : pointerLines
-        ? (diff?.hunks ?? [])
-            .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
-            .filter((h) => h.lines.length > 0)
-        : (diff?.hunks ?? []);
+  const hunks = useMemo(() => {
+    const all = diff?.hunks ?? [];
+    const pointerLines = diff?.lfs ? (diff.lfs.old ? (diff.lfs.new ? "all" : "del") : "add") : null;
+    if (!pointerLines) return all;
+    if (pointerLines === "all") return [];
+    return all
+      .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
+      .filter((h) => h.lines.length > 0);
+  }, [diff]);
+  const rowsBefore = useMemo(() => {
+    const before = [0];
+    for (const h of hunks) before.push(before[before.length - 1] + h.lines.length);
+    return before;
+  }, [hunks]);
+  const kinds = useHighlight(target.file, hunks);
+  // A conflict's diff has several old sides, which don't fit on one.
+  const chosenLayout = useDiffLayout();
+  const layout = diff?.conflict ? "unified" : chosenLayout;
 
   const isImage =
     (imageType(target.file) ?? imageType(target.oldFile ?? "")) !== null &&
@@ -253,8 +266,7 @@ export function DiffView({
     const next = new Map(selection);
     const set = new Set(next.get(hunk.id));
     if (shift && anchor?.hunk === hunk.id) {
-      const [a, b] = anchor.line < line ? [anchor.line, line] : [line, anchor.line];
-      for (let i = a; i <= b; i++) if (hunk.lines[i].kind !== "context") set.add(i);
+      for (const i of linesBetween(hunk.lines, anchor.line, line, layout)) set.add(i);
     } else if (set.has(line)) {
       set.delete(line);
     } else {
@@ -264,6 +276,10 @@ export function DiffView({
     setSelection(next);
     setAnchor({ hunk: hunk.id, line });
   }
+  // The same function every time, so picking a line redraws only its hunk.
+  const toggleRef = useRef(toggleLine);
+  toggleRef.current = toggleLine;
+  const onLine = useCallback((hunk: Hunk, line: number, shift: boolean) => toggleRef.current(hunk, line, shift), []);
 
   const sourceLabel =
     target.kind === "commit"
@@ -307,6 +323,7 @@ export function DiffView({
             </span>
             <span className="muted">{sourceLabel}</span>
           </div>
+          <DiffLayoutButton />
           {onFileView && hasHistory && (
             <>
               <button
@@ -343,7 +360,14 @@ export function DiffView({
         </header>
       )}
 
-      <div className="diff-body">
+      <div
+        className="diff-body"
+        // Dragging over one side of a side-by-side diff selects text on that side only.
+        onMouseDownCapture={(e) => {
+          const cell = (e.target as Element).closest(".split td");
+          e.currentTarget.dataset.side = cell?.classList.contains("left") ? "left" : cell ? "right" : "";
+        }}
+      >
         {error && <p className="diff-message error">{error}</p>}
         {!diff && !error && <p className="diff-message muted">Loading…</p>}
         {diff && diff.binary && !isImage && <p className="diff-message muted">Binary file; no text diff to show.</p>}
@@ -379,7 +403,7 @@ export function DiffView({
           <p className="diff-message muted">This file can only be {staging ? "staged" : "unstaged"} as a whole.</p>
         )}
         {!diff?.submodule &&
-          hunks.map((hunk) => {
+          hunks.map((hunk, n) => {
             const picked = selection.get(hunk.id);
             const count = picked?.size ?? 0;
             return (
@@ -403,30 +427,15 @@ export function DiffView({
                     </span>
                   )}
                 </div>
-                <table className="hunk-lines">
-                  <tbody>
-                    {hunk.lines.map((line, i) => (
-                      <tr
-                        key={i}
-                        className={`line ${line.kind}${picked?.has(i) ? " picked" : ""}${
-                          canPickLines && line.kind !== "context" ? " pickable" : ""
-                        }`}
-                        onMouseDown={(e) => {
-                          if (e.shiftKey) e.preventDefault();
-                          toggleLine(hunk, i, e.shiftKey);
-                        }}
-                      >
-                        <td className="ln">{line.oldNo ?? ""}</td>
-                        <td className="ln">{line.newNo ?? ""}</td>
-                        <td className="sign">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</td>
-                        <td className="text">
-                          {line.text}
-                          {line.noNewline && <span className="no-newline"> ⏎ no newline at end of file</span>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <HunkLines
+                  hunk={hunk}
+                  layout={layout}
+                  kinds={kinds.get(hunk.id)}
+                  picked={picked}
+                  pickable={canPickLines}
+                  onLine={onLine}
+                  rowsBefore={rowsBefore[n]}
+                />
               </section>
             );
           })}
