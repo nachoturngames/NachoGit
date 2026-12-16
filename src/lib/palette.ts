@@ -9,6 +9,7 @@ import type {
   WorkingStatus,
 } from "../types";
 import { AUTO_FETCH_CHOICES } from "./autoFetch";
+import { diffLayout, setDiffLayout } from "./diffLayout";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
@@ -264,6 +265,12 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       detail: minutes === ctx.autoFetch ? "Current" : undefined,
       run: () => ctx.setAutoFetch(minutes),
     })),
+    {
+      key: "diff-layout",
+      kind: "command",
+      label: diffLayout() === "split" ? "Show diffs in one column" : "Show diffs side by side",
+      run: () => setDiffLayout(diffLayout() === "split" ? "unified" : "split"),
+    },
     ...THEME_CHOICES.map(({ choice, label }) => ({
       key: `theme:${choice}`,
       kind: "command" as const,

@@ -118,6 +118,7 @@ describe("buildCommands", () => {
       "Fetch in the background: Every 5 minutes",
       "Fetch in the background: Every 15 minutes",
       "Fetch in the background: Never",
+      "Show diffs side by side",
       "Theme: Ember (dark)",
       "Theme: Daylight (light)",
       "Theme: Follow the system",
