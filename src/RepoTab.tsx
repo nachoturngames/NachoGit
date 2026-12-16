@@ -740,6 +740,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     op: (path: string) => Promise<UndoStep | null | void>,
     opts: {
       selectHead?: boolean;
+      /** Leaves everything on screen as it is, such as a conflict being edited. */
+      keepView?: boolean;
       followUp?: (message: string) => AppError["action"];
       onSuccess?: () => void;
       onError?: (message: string) => void;
@@ -760,7 +762,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     } finally {
       // Stay busy through the reload, so nothing acts on the old state.
       try {
-        await load(path, !opts.selectHead, true);
+        await (opts.keepView ? reloadInPlace(path) : load(path, !opts.selectHead, true));
       } finally {
         if (operation.current === token) {
           operation.current = null;
@@ -1005,7 +1007,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   function doFetch() {
-    void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
+    fetchRemotes(false);
+  }
+
+  function fetchRemotes(keepView: boolean) {
+    void runGit("Fetching…", online(fetchAll), { keepView, onSuccess: autoFetch.markFetched });
   }
 
   /** Pulls into the branch checked out; given a `branch`, only if that's still the one. */
@@ -1240,13 +1246,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           } catch (e) {
             return String(e);
           } finally {
-            await load(current.path, true, true);
+            await reloadInPlace(current.path);
           }
         }),
       run: (label, op, done) => {
         if (operation.current) return BUSY_MESSAGE;
         setNotice(null);
-        void runGit(label, online(op), { onSuccess: () => setNotice(done) });
+        void runGit(label, online(op), { keepView: true, onSuccess: () => setNotice(done) });
       },
     };
   }
@@ -1266,7 +1272,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const problem = await actionHost(repo).change("Adding remote…", (path) => addRemote(path, name, url));
     if (problem) return problem;
-    doFetch();
+    fetchRemotes(true);
   }
 
   /** Continues, skips a commit of, or (after asking) aborts the stopped operation. */

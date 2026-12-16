@@ -169,7 +169,15 @@ pub fn delete_remote_tag(dir: &Path, remote: &str, name: &str) -> Result<()> {
     let full = format!("refs/tags/{name}");
     // Deleting a tag that isn't there counts as done to some servers, which
     // would look like it had been.
-    if !remote_has(dir, remote, &full)? {
+    let mut found = false;
+    // A remote can push to several places, and the tag may be on just one.
+    for url in push_urls(dir, remote)? {
+        if url_has(dir, &url, &full)? {
+            found = true;
+            break;
+        }
+    }
+    if !found {
         bail!("{remote} has no tag named '{name}'. Nothing was deleted.");
     }
     let spec = format!(":{full}");
@@ -220,13 +228,23 @@ fn mapped_destinations(dir: &Path, remote: &str, branch: &str) -> Result<Option<
 /// Whether the place `remote` pushes to has the ref `full`. Asks its push
 /// URL, which can differ from the one it fetches from (`remote.<name>.pushurl`).
 fn remote_has(dir: &Path, remote: &str, full: &str) -> Result<bool> {
-    let out = cli::read(dir, &["remote", "get-url", "--push", "--", remote])?;
-    let url = String::from_utf8_lossy(&out)
+    let urls = push_urls(dir, remote)?;
+    url_has(dir, urls.first().map_or("", String::as_str), full)
+}
+
+/// Every URL a push to `remote` goes to.
+fn push_urls(dir: &Path, remote: &str) -> Result<Vec<String>> {
+    let args = ["remote", "get-url", "--push", "--all", "--", remote];
+    let out = cli::read(dir, &args)?;
+    Ok(String::from_utf8_lossy(&out)
         .lines()
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let out = cli::network(dir, Access::Read, &["ls-remote", "--", &url, full])?;
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Whether the repository at `url` has the ref `full`.
+fn url_has(dir: &Path, url: &str, full: &str) -> Result<bool> {
+    let out = cli::network(dir, Access::Read, &["ls-remote", "--", url, full])?;
     Ok(!out.is_empty())
 }
 
@@ -800,6 +818,23 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("has no tag named 'v1'"), "{err}");
+
+        // On the second of two places the remote pushes to, as when an
+        // earlier try only got as far as the first.
+        let mirror = crate::git::test_support::bare_remote("remote-tag-mirror");
+        for url in [&s.server, &mirror] {
+            let url = url.to_str().unwrap();
+            git(
+                &s.ana,
+                &["remote", "set-url", "--add", "--push", "origin", url],
+            );
+        }
+        let spec = "refs/tags/v2:refs/tags/v2";
+        let to = mirror.to_str().unwrap();
+        git(&s.ana, &["push", "-q", "--no-follow-tags", to, spec]);
+        delete_remote_tag(&s.ana, "origin", "v2").unwrap();
+        assert_eq!(git(&mirror, &["tag"]), "");
+        let _ = fs::remove_dir_all(&mirror);
     }
 
     #[test]

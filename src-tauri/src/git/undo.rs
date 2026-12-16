@@ -744,13 +744,29 @@ fn tag_object(dir: &Path, name: &str) -> Result<Option<String>> {
     Ok((!id.is_empty()).then_some(id))
 }
 
+/// Deletes the ref of tag `name` if it's still at `id`. A tag that stands for
+/// another ref is refused: deleting through it would delete that ref, such as
+/// a branch, and undo couldn't make it stand for the ref again.
+fn delete_tag_ref(dir: &Path, name: &str, id: &str, msg: &str) -> Result<()> {
+    let full = format!("refs/tags/{name}");
+    let args = ["symbolic-ref", "-q", &full];
+    let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+    let other = String::from_utf8_lossy(&out).trim().to_owned();
+    if !other.is_empty() {
+        bail!("the tag {name} stands for {other}, so it wasn't deleted");
+    }
+    // Only ever the tag, even if it was replaced just now.
+    let args = ["update-ref", "--no-deref", "-m", msg, "-d", &full, id];
+    cli::write(dir, &args, None)?;
+    Ok(())
+}
+
 /// Deletes tag `name` here, not on any remote, and returns how to undo it.
 pub fn delete_tag(dir: &Path, name: &str) -> Result<Option<Step>> {
     let Some(id) = tag_object(dir, name)? else {
         bail!("there's no tag named '{name}'");
     };
-    let full = format!("refs/tags/{name}");
-    set_ref(dir, &full, None, Some(&id), "NachoGit: delete tag")?;
+    delete_tag_ref(dir, name, &id, "NachoGit: delete tag")?;
     Ok(Some(Step::DeleteTag {
         name: name.to_owned(),
         id,
@@ -1133,7 +1149,7 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
                         format_args!("the tag {name} was moved or deleted"),
                     ));
                 }
-                set_ref(dir, &full, None, Some(id), &msg)?;
+                delete_tag_ref(dir, name, id, &msg)?;
             } else {
                 if now.is_some() {
                     return Err(stale(d, format_args!("a tag named {name} exists again")));
@@ -1169,7 +1185,7 @@ fn apply(dir: &Path, step: &Step, d: Direction, force: bool) -> Result<()> {
                         format_args!("the tag {name} was moved or deleted"),
                     ));
                 }
-                set_ref(dir, &full, None, Some(id), &msg)?;
+                delete_tag_ref(dir, name, id, &msg)?;
             }
         }
         Step::MoveHead {
@@ -1382,6 +1398,22 @@ mod tests {
         git(&dir, &["tag", "--no-sign", "-f", "v1.0", "HEAD"]);
         let err = undo(&dir, &step, false).unwrap_err().to_string();
         assert!(err.starts_with(STALE), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_that_stands_for_a_branch_never_takes_the_branch_with_it() {
+        let dir = temp_repo("undo-tag-symbolic");
+        make_commit(&dir, "a.txt", "1\n", "One", 1_000);
+        git(&dir, &["branch", "topic"]);
+        git(
+            &dir,
+            &["symbolic-ref", "refs/tags/release", "refs/heads/topic"],
+        );
+        let err = delete_tag(&dir, "release").unwrap_err().to_string();
+        assert!(err.contains("stands for refs/heads/topic"), "{err}");
+        assert!(branch_id(&dir, "topic").unwrap().is_some());
+        assert!(tag_object(&dir, "release").unwrap().is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 

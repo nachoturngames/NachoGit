@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use gix::bstr::ByteSlice;
 use serde::Serialize;
 
-use super::cli;
+use super::cli::{self, Access};
 
 /// A remote, as the repository's config has it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -112,6 +112,23 @@ pub fn rename(dir: &Path, old: &str, new: &str) -> Result<()> {
 /// a push URL of its own.
 pub fn set_url(dir: &Path, name: &str, url: &str) -> Result<()> {
     let url = checked_url(url)?;
+    // Git fetches from the first URL it reads. One from another file, such as
+    // an included one, would still come before the new one.
+    let key = format!("remote.{name}.url");
+    let first = |scope: &[&str]| -> Result<Option<String>> {
+        let args = [&["config"], scope, &["--get-all", &key]].concat();
+        let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .next()
+            .map(str::to_owned))
+    };
+    let used = first(&[])?;
+    if used.is_some() && used != first(&["--local", "--no-includes"])? {
+        bail!(
+            "{name}'s URL is set outside this repository's own git config, so it can only be changed there"
+        );
+    }
     cli::write(dir, &["remote", "set-url", "--", name, url], None)?;
     Ok(())
 }
@@ -163,6 +180,24 @@ mod tests {
         let origin = remotes(&dir).remove(0);
         assert_eq!(origin.url.as_deref(), Some("https://example.com/new.git"));
         assert_eq!(origin.push_url.as_deref(), Some("ssh://push/x.git"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doesnt_change_a_url_that_another_config_file_sets() {
+        let dir = temp_repo("remotes-included");
+        fs::write(
+            dir.join(".git/shared"),
+            "[remote \"origin\"]\n\turl = https://example.com/shared.git\n",
+        )
+        .unwrap();
+        git(&dir, &["config", "include.path", "shared"]);
+        let err = set_url(&dir, "origin", "https://example.com/new.git").unwrap_err();
+        assert!(err.to_string().contains("outside this repository"), "{err}");
+        assert_eq!(
+            git(&dir, &["config", "--get-all", "remote.origin.url"]),
+            "https://example.com/shared.git"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

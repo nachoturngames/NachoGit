@@ -35,6 +35,7 @@ const clean: WorkingStatus = {
 };
 type Call<T = void> = (...args: unknown[]) => Promise<T>;
 const openRepo = vi.fn(() => Promise.resolve(snapshot));
+const workingStatus = vi.fn(() => Promise.resolve(clean));
 const deleteTag = vi.fn<Call<UndoStep>>(() => Promise.resolve({ kind: "deleteTag", name: "v1", id: "c1" }));
 const undoStep = vi.fn<Call>(() => Promise.resolve());
 const pushTag = vi.fn<Call>(() => Promise.resolve());
@@ -49,7 +50,8 @@ vi.mock("./api", async () => ({
   INTERNAL_ERROR: "NachoGit hit an internal error",
   STALE_UNDO: "The repository has changed since",
   openRepo,
-  workingStatus: () => Promise.resolve(clean),
+  workingStatus,
+  workingFileDiff: () => new Promise(() => {}),
   deleteTag,
   undoStep,
   pushTag,
@@ -103,6 +105,20 @@ describe("tags", () => {
     await tagMenu(user, "Push to origin");
     expect(pushTag).toHaveBeenCalledWith("/repo", "origin", "v1");
     expect(await screen.findByText("Pushed the tag v1 to origin.")).toBeInTheDocument();
+  });
+
+  it("leaves what's open on screen, such as a file being looked at", async () => {
+    const dirty: WorkingStatus = { ...clean, unstaged: [{ path: "a.txt", oldPath: null, status: "modified" }] };
+    workingStatus.mockResolvedValue(dirty);
+    const user = await openTab();
+    await user.click(screen.getByRole("button", { name: /1 unstaged/ }));
+    await user.click(await screen.findByText("a.txt"));
+    expect(await screen.findByRole("button", { name: /Graph/ })).toBeInTheDocument();
+    await tagMenu(user, "Push to origin");
+    expect(await screen.findByText("Pushed the tag v1 to origin.")).toBeInTheDocument();
+    await waitFor(() => expect(openRepo).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stage file" })).toBeEnabled());
+    workingStatus.mockResolvedValue(clean);
   });
 
   it("shows why a push failed", async () => {
