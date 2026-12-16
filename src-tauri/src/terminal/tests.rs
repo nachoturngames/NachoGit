@@ -158,6 +158,20 @@ fn a_shell_takes_what_is_typed_and_is_busy_only_while_it_runs_something() {
     shell.exit();
 }
 
+/// Windows ends what ignores its console closing too, but takes its time.
+#[cfg(unix)]
+#[test]
+fn closing_a_shell_ends_even_what_ignores_it() {
+    let mut shell = start(None);
+    let port = free_port();
+    let server = nested_server(port, "stubborn");
+    shell.terminal.write(format!("{server}\r"));
+    wait_for(port, &mut shell);
+    shell.terminal.stop(Patience::QUIT);
+    assert!(!listening(port));
+    shell.exit();
+}
+
 #[test]
 fn stopping_ends_the_whole_tree() {
     for options in ["plain", "detached", "stubborn", "stubborn-detached"] {
@@ -192,6 +206,21 @@ fn stops_at_once_when_told_to() {
     running.terminal.stop(Patience::NONE);
     assert!(!listening(port));
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// With `--strictPort` and the like, a port that's free a moment too late
+/// makes the restart fail.
+#[test]
+fn the_port_is_free_for_a_restart() {
+    let port = free_port();
+    for options in ["plain", "stubborn"] {
+        for _ in 0..3 {
+            let mut running = start(Some(&nested_server(port, options)));
+            wait_for(port, &mut running);
+            running.terminal.stop(Patience::NONE);
+            TcpListener::bind(("127.0.0.1", port)).unwrap();
+        }
+    }
 }
 
 #[test]

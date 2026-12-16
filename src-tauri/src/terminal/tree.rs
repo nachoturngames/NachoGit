@@ -80,11 +80,15 @@ mod unix {
     /// The terminal's shell or command leads a session of its own, which
     /// everything it starts belongs to, even what outlives its parent. What
     /// began a session of its own, as a terminal inside the terminal does,
-    /// is found as a descendant.
+    /// is found as a descendant. What does both, beginning its own session
+    /// and outliving its parent, made itself a daemon and is left alone,
+    /// unless its parent was still there when stopping began.
     pub struct Tree {
         session: pid_t,
         runs_command: bool,
         main_ended: AtomicBool,
+        /// The user is ending it, rather than the shell having been left.
+        ending: AtomicBool,
         /// Everything is over. The session's id may be another's by now, so
         /// signals are only sent while holding this.
         over: Mutex<bool>,
@@ -100,6 +104,7 @@ mod unix {
                 session: pid_t::try_from(session)?,
                 runs_command,
                 main_ended: AtomicBool::new(false),
+                ending: AtomicBool::new(false),
                 over: Mutex::new(false),
                 seen: Mutex::default(),
             })
@@ -137,7 +142,7 @@ mod unix {
         }
 
         /// Clears up after the shell or command ended by itself. Nothing a
-        /// command started outlives it. Of what a shell started, what
+        /// command started outlives it. When the user leaves a shell, what
         /// shrugs off a closing terminal (`nohup`) stays, as it was meant to.
         pub fn main_ended(&self) {
             if self.runs_command {
@@ -145,11 +150,16 @@ mod unix {
                 self.finish(LEFTOVERS);
             } else {
                 self.signal(libc::SIGHUP);
+                // Otherwise `end` would take it for done once the shell is.
+                if self.ending.load(Ordering::Acquire) {
+                    self.finish(LEFTOVERS);
+                }
             }
             *lock(&self.over) = true;
         }
 
         pub fn end(&self, patience: Patience, foreground: Option<pid_t>, _interrupt: impl Fn()) {
+            self.ending.store(true, Ordering::Release);
             if self.runs_command {
                 if !patience.interrupt.is_zero() {
                     // Remember them all first: once their parents end, those
@@ -400,21 +410,27 @@ mod windows {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use anyhow::{Context, Result};
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
+    };
 
     use super::*;
 
     /// After Ctrl+C. Shorter than elsewhere: what's left by then is usually
     /// cmd asking whether to "Terminate batch job (Y/N)?".
     const MAX_INTERRUPT: Duration = Duration::from_millis(1500);
-    /// For a console's programs to end once it's closed, and for Windows to
-    /// report what was ended as gone.
+    /// For a console's programs to end once it's closed, and for what was made
+    /// to end to be gone.
     const CLOSING: Duration = Duration::from_secs(5);
 
     /// Windows has no foreground process group; what's typed is all there is.
@@ -492,7 +508,7 @@ mod windows {
         /// Ends what a command left behind.
         pub fn main_ended(&self) {
             if self.runs_command {
-                self.terminate();
+                self.terminate_all(self.processes());
             }
         }
 
@@ -501,13 +517,73 @@ mod windows {
                 // The console is closed next.
                 return;
             }
+            let processes = self.processes();
             if !patience.interrupt.is_zero() {
                 interrupt();
                 let patience = patience.interrupt.min(MAX_INTERRUPT);
                 wait_until(patience, || self.ended() || self.running() == 0);
             }
+            self.terminate_all(processes);
+        }
+
+        /// Ends what's left in the job, then waits for that and `processes` to
+        /// be gone. The job stops counting a process as soon as it's told to
+        /// end, which is before it lets go of its port.
+        fn terminate_all(&self, mut processes: Vec<OwnedHandle>) {
+            processes.extend(self.processes());
             self.terminate();
-            wait_until(patience.terminate.max(CLOSING), || self.running() == 0);
+            wait_until(CLOSING, || {
+                processes.iter().all(|process| {
+                    // SAFETY: the handle is open. No time to wait only checks.
+                    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_TIMEOUT }
+                })
+            });
+        }
+
+        /// The processes in the job, up to more than any command starts.
+        fn processes(&self) -> Vec<OwnedHandle> {
+            const MOST: usize = 1024;
+            // A list's first ID comes with it; u64 for its alignment.
+            let mut buffer =
+                vec![0_u64; std::mem::size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() / 8 + 1 + MOST];
+            let list = buffer
+                .as_mut_ptr()
+                .cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            // SAFETY: the buffer is as long as it's said to be, and the list
+            // says how many of its IDs were filled in.
+            let ids: Vec<usize> = unsafe {
+                QueryInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectBasicProcessIdList,
+                    list.cast(),
+                    std::mem::size_of_val(buffer.as_slice()) as u32,
+                    std::ptr::null_mut(),
+                );
+                let count = (*list).NumberOfProcessIdsInList as usize;
+                let first = (&raw const (*list).ProcessIdList).cast::<usize>();
+                (0..count.min(MOST)).map(|i| *first.add(i)).collect()
+            };
+            ids.into_iter()
+                .filter_map(|id| {
+                    let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+                    // SAFETY: the handle is new and nothing else owns it.
+                    unsafe {
+                        let process = OpenProcess(access, 0, u32::try_from(id).ok()?);
+                        if process.is_null() {
+                            return None;
+                        }
+                        let process = OwnedHandle::from_raw_handle(process);
+                        // The ID may be another process's by now.
+                        let mut inside = 0;
+                        IsProcessInJob(
+                            process.as_raw_handle(),
+                            self.job.as_raw_handle(),
+                            &mut inside,
+                        );
+                        (inside != 0).then_some(process)
+                    }
+                })
+                .collect()
         }
 
         /// Waits for the shell to end after its console was closed.

@@ -40,10 +40,16 @@ let programs: Program[] = [];
 const latest = (): Program | undefined => programs[programs.length - 1];
 let busy: string[] = [];
 const stopTerminal = vi.fn<(id: number, now: boolean) => Promise<void>>((id) => {
+  const program = programs.find((p) => p.id === id);
   programs = programs.filter((p) => p.id !== id);
+  // The stop is over before the last output is here.
+  if (program) setTimeout(() => act(() => (program.print("cleaned up"), program.end({ code: 130, signal: null }))));
   return Promise.resolve();
 });
-const writeTerminal = vi.fn(() => Promise.resolve());
+const writeTerminal = vi.fn<(id: number, data: string) => Promise<void>>(() => Promise.resolve());
+const terminalTakenIn = vi.fn<(id: number, bytes: number) => Promise<void>>(() => Promise.resolve());
+/** Starting one takes until this is done. */
+let starting = Promise.resolve();
 let nextId = 1;
 
 vi.mock("./api", async () => ({
@@ -64,12 +70,12 @@ vi.mock("./api", async () => ({
   ) => {
     const id = nextId++;
     programs.push({ id, options, print: (text) => onOutput(new TextEncoder().encode(text)), end: onExit });
-    return { id, started: Promise.resolve() };
+    return { id, started: starting };
   },
   stopTerminal,
   writeTerminal,
   resizeTerminal: () => Promise.resolve(),
-  terminalTakenIn: () => Promise.resolve(),
+  terminalTakenIn,
   busyTerminals: () =>
     Promise.resolve(
       programs.filter((p) => busy.includes(p.options.name)).map((p) => ({ id: p.id, name: p.options.name })),
@@ -121,6 +127,8 @@ beforeEach(() => {
   forgetRunCommands();
   programs = [];
   busy = [];
+  starting = Promise.resolve();
+  writeTerminal.mockClear();
   stopTerminal.mockClear();
   localStorage.setItem("nachogit.openTabs", JSON.stringify({ paths: ["/code/a", "/code/b"], active: 0 }));
 });
@@ -160,6 +168,23 @@ describe("the terminal", () => {
     expect(await repo.findByText(/still here/)).toBeVisible();
     expect(programs).toHaveLength(1);
     expect(stopTerminal).not.toHaveBeenCalled();
+  });
+
+  it("keeps what's typed before the shell has started", async () => {
+    let started = () => {};
+    starting = new Promise((resolve) => (started = resolve));
+    render(<App />);
+    const repo = await shown();
+    await waitFor(() => repo.getByRole("button", { name: "Terminal" }));
+    toggle();
+    const input = await repo.findByRole("textbox", { name: "Terminal input" });
+    await waitFor(() => expect(programs).toHaveLength(1));
+    fireEvent.input(input, { target: { value: "ls" } });
+    fireEvent.input(input, { target: { value: " -a" } });
+    await act(() => Promise.resolve());
+    expect(writeTerminal).not.toHaveBeenCalled();
+    started();
+    await waitFor(() => expect(writeTerminal.mock.calls.map(([, data]) => data).join("")).toBe("ls -a"));
   });
 
   it("closes a shell that's left, and the panel after the last", async () => {
@@ -226,6 +251,9 @@ describe("run commands", () => {
     await user.click(repo.getByRole("button", { name: "Restart" }));
     await waitFor(() => expect(latest()?.id).toBeGreaterThan(first.id));
     expect(stopTerminal).toHaveBeenCalledWith(first.id, false);
+    // The second's output is reported as taken in, though the first's was still to be.
+    act(() => latest()?.print("12345"));
+    await waitFor(() => expect(terminalTakenIn).toHaveBeenCalledWith(latest()?.id, 5));
     expect(repo.getByRole("tab", { name: "web, running" })).toBeVisible();
     // Late word of the first run doesn't count against the second.
     act(() => first.end({ code: 1, signal: null }));
@@ -233,6 +261,8 @@ describe("run commands", () => {
 
     await user.click(repo.getByRole("button", { name: "Stop" }));
     expect(await repo.findByRole("tab", { name: "web, stopped" })).toBeVisible();
+    // With what it printed on its way out, then how it ended.
+    expect(repo.getByText(/cleaned up.*Stopped/s)).toBeVisible();
 
     // Ctrl+C typed into it is stopping it too, whatever code it gives.
     await user.click(repo.getByRole("button", { name: "Start" }));

@@ -41,6 +41,9 @@ const REPORT_AFTER = 64 * 1024;
 /** An exit this soon after Ctrl+C is the user stopping it, whatever code it gives. */
 const INTERRUPT_WINDOW = 10_000;
 
+/** How long to wait for the last output of a program that was stopped. */
+const LAST_WORDS = 2000;
+
 /** Puts back what a program may have left changed: the mouse, colors, and so on. Hides the cursor, as nothing takes input now. */
 const RESTORE = "\x1b[?25l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[0m";
 
@@ -124,7 +127,8 @@ export class TerminalSession {
 
   private startOnceShown = false;
 
-  private run: { id: number; started: Promise<void> } | null = null;
+  /** `started` and `over` never reject. `over` resolves once its last output has come and it has said how it ended. */
+  private run: { id: number; started: Promise<void>; over: Promise<void> } | null = null;
   private startedAt = 0;
   private interruptedAt = -Infinity;
   private typed = "";
@@ -242,10 +246,11 @@ export class TerminalSession {
     // Once it settles: dragging the panel's edge passes through many sizes.
     window.clearTimeout(this.resizeTimer);
     this.resizeTimer = window.setTimeout(() => {
-      if (!this.run) return;
-      resizeTerminal(this.run.id, this.term.cols, this.term.rows).catch((e) =>
-        logError(`Couldn't resize a terminal: ${e}`),
-      );
+      const run = this.run;
+      if (!run) return;
+      run.started
+        .then(() => resizeTerminal(run.id, this.term.cols, this.term.rows))
+        .catch((e) => logError(`Couldn't resize a terminal: ${e}`));
     }, 50);
   }
 
@@ -282,9 +287,13 @@ export class TerminalSession {
     this.typing = true;
     try {
       while (this.typed && this.run) {
+        const run = this.run;
+        // The backend drops what's typed into a terminal it doesn't have yet.
+        await run.started;
+        if (this.run !== run) break;
         const data = this.typed;
         this.typed = "";
-        await writeTerminal(this.run.id, data);
+        await writeTerminal(run.id, data);
       }
     } catch (e) {
       logError(`Couldn't write to a terminal: ${e}`);
@@ -304,7 +313,12 @@ export class TerminalSession {
     if (this.exit) this.term.write("", () => this.term.write("\x1b[?25h"));
     this.exit = null;
     this.interruptedAt = -Infinity;
+    // A report still due would be about the last run, and swallow this one's.
+    window.clearTimeout(this.reportTimer);
+    this.reportTimer = undefined;
     this.takenIn = 0;
+    let finished = () => {};
+    const over = new Promise<void>((resolve) => (finished = resolve));
     // Output of an earlier run may still be on its way; it's not this one's.
     const mine = () => this.run !== null && this.run.id === id;
     const { id, started } = startTerminal(
@@ -315,6 +329,7 @@ export class TerminalSession {
       (exit) => {
         if (!mine()) return;
         this.ended(exit);
+        finished();
         // It's over, and so is the backend's need to keep track of it.
         void stopTerminal(id, false).catch(() => {});
       },
@@ -324,8 +339,9 @@ export class TerminalSession {
       this.run = null;
       this.term.write(`\x1b[31m${String(e).replace(/\r?\n/g, "\r\n")}\x1b[0m\r\n`);
       this.setStatus("crashed");
+      finished();
     });
-    this.run = { id, started: ready };
+    this.run = { id, started: ready, over };
     this.startedAt = performance.now();
     this.setStatus("running");
   }
@@ -340,10 +356,11 @@ export class TerminalSession {
       // Until then there's nothing to stop, and it would go on to start.
       await run.started;
       await stopTerminal(run.id, now);
+      // It's gone, but the last it printed may still be on its way.
+      if (this.run === run) await Promise.race([run.over, new Promise((r) => setTimeout(r, LAST_WORDS))]);
     } catch (e) {
       logError(`Couldn't stop ${this.name}: ${e}`);
     }
-    // Usually it has said how it ended by now.
     if (this.run === run) this.ended({ code: 0, signal: null });
   }
 
