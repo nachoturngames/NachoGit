@@ -153,9 +153,11 @@ describe("commit search", () => {
     expect(count()).toBe("None");
     act(() => searches[1].found(["c3"]));
     await waitFor(() => expect(strip()).toHaveTextContent("1 commit so far"));
+    // Found just before Stop, so not shown yet.
+    act(() => searches[1].found(["c1"]));
     await user.click(within(strip()).getByRole("button", { name: "Stop" }));
     expect(searches[1].cancel).toHaveBeenCalled();
-    expect(strip()).toHaveTextContent("Stopped early. 1 commit found that added or removed quokka");
+    expect(strip()).toHaveTextContent("Stopped early. 2 commits found that added or removed quokka");
     await user.click(within(strip()).getByRole("button", { name: "Back to messages" }));
     expect(count()).toBe("1 found");
     await waitFor(() => expect(searches).toHaveLength(3));

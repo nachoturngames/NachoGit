@@ -25,7 +25,8 @@ export interface SearchRun {
 export function useCommitSearch(repo: RepoSnapshot | null, rowById: Map<string, number>) {
   const [query, setQueryState] = useState("");
   const [run, setRun] = useState<SearchRun | null>(null);
-  const stopRef = useRef<(() => void) | null>(null);
+  /** Stops the search running, and gives what it found so far. */
+  const stopRef = useRef<(() => ReadonlySet<string>) | null>(null);
   const path = repo?.path ?? null;
   const commits = repo?.commits;
   const text = query.trim();
@@ -58,6 +59,7 @@ export function useCommitSearch(repo: RepoSnapshot | null, rowById: Map<string, 
     stopRef.current = () => {
       current = false;
       if (running) cancel();
+      return ids;
     };
   }, []);
 
@@ -93,7 +95,7 @@ export function useCommitSearch(repo: RepoSnapshot | null, rowById: Map<string, 
   // Another repository starts afresh, and a closed tab leaves nothing running.
   useEffect(() => {
     setQuery("");
-    return () => stopRef.current?.();
+    return () => void stopRef.current?.();
   }, [path, setQuery]);
 
   const searchCode = useCallback(
@@ -107,8 +109,8 @@ export function useCommitSearch(repo: RepoSnapshot | null, rowById: Map<string, 
 
   /** Stops a code search where it is, keeping what it found. */
   const stop = useCallback(() => {
-    stopRef.current?.();
-    setRun((r) => r && { ...r, state: "stopped" });
+    const ids = stopRef.current?.();
+    setRun((r) => r && { ...r, state: "stopped", ids: ids ?? r.ids });
   }, []);
 
   const inMemory = useMemo(() => (commits && !wantsCode ? findCommits(commits, text) : []), [commits, text, wantsCode]);
