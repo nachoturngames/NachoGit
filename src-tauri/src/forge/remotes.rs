@@ -49,6 +49,16 @@ pub fn located(dir: &Path, hosts: &[Host]) -> Result<Vec<Located>> {
     Ok(detect(remotes, hosts, ssh_host_name))
 }
 
+/// The project that pushing to `remote` goes to, which may be another than
+/// the one it fetches from. None when it's on neither forge.
+pub fn pushed_to(dir: &Path, remote: &str, hosts: &[Host]) -> Result<Option<Project>> {
+    let out = cli::read(dir, &["remote", "get-url", "--push", "--", remote])?;
+    let text = String::from_utf8_lossy(&out);
+    let url = text.lines().next().unwrap_or_default().to_owned();
+    let found = detect(vec![(remote.to_owned(), url)], hosts, ssh_host_name);
+    Ok(found.into_iter().next().map(|l| l.project))
+}
+
 /// The projects to ask about a repository's commits, from its remotes.
 pub fn projects(located: &[Located]) -> Vec<Project> {
     let mut found: Vec<Project> = Vec::new();

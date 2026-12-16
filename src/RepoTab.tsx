@@ -1597,7 +1597,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       `Checking out ${pull.branch}…`,
       online(async (path) => {
         const done = await checkoutPull(path, pull);
-        if (done.from === null) return done.step;
+        if (done.from === null) {
+          if (done.update.kind === "blocked")
+            setNotice(`${done.branch} is checked out, but couldn't be brought up to date.\n${done.update.message}`);
+          return done.step;
+        }
         const short = done.from.replace(/^refs\/remotes\//, "");
         if (done.added !== null)
           setNotice(`${done.branch} is checked out. It's from a fork, which is now the remote ${done.added}.`);

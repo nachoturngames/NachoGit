@@ -12,7 +12,7 @@ use super::remotes::{self, Located};
 use super::{Forge, Kind, Offer, Project, github, gitlab, sooner};
 use crate::git::cli;
 use crate::git::pull_request::{self, CheckedOut, Place};
-use crate::git::remote;
+use crate::git::{remote, update};
 
 /// The largest description template to fill in, in bytes.
 const MAX_TEMPLATE: usize = 64 * 1024;
@@ -256,7 +256,7 @@ impl Forge {
     /// What to start a pull request from the local branch `branch` with.
     pub fn pull_draft(&self, dir: &Path, branch: &str) -> Result<PullDraft> {
         let (located, _) = self.located(dir)?;
-        let source = source(dir, &located, branch)?;
+        let source = self.source(dir, &located, branch)?;
         let kind = source.project.kind;
         let about = self.about(&source.project)?;
         let mut targets = Vec::new();
@@ -317,7 +317,7 @@ impl Forge {
     /// Pushes `branch` if it has to be, then makes a pull request from it.
     pub fn create_pull(&self, dir: &Path, branch: &str, new: &NewPull) -> Result<PullRequest> {
         let (located, _) = self.located(dir)?;
-        let source = source(dir, &located, branch)?;
+        let source = self.source(dir, &located, branch)?;
         let target = target(&source, &new.target)?;
         let pushed = needs_push(dir, branch, &source)?.is_some();
         if pushed {
@@ -344,7 +344,7 @@ impl Forge {
     /// The page to make a pull request from `branch` on, once it's pushed.
     pub fn pull_page(&self, dir: &Path, branch: &str, to: &str, base: &str) -> Result<String> {
         let (located, _) = self.located(dir)?;
-        let source = source(dir, &located, branch)?;
+        let source = self.source(dir, &located, branch)?;
         let target = target(&source, to)?;
         let id = match source.project.kind {
             Kind::GitLab => Some(self.about(&target)?.id),
@@ -426,6 +426,30 @@ impl Forge {
         }
     }
 
+    /// Where the local branch `branch` is pushed to, if that's on a forge.
+    fn source(&self, dir: &Path, located: &[Located], branch: &str) -> Result<Source> {
+        let (remote, name) = remote::destination(dir, branch)?;
+        // A URL that's neither's, as for a proxy, is taken to lead to the
+        // project it fetches from.
+        let project = remotes::pushed_to(dir, &remote, &self.accounts.hosts())?
+            .filter(|project| self.usable(project))
+            .or_else(|| {
+                let found = located.iter().find(|l| l.remote == remote)?;
+                Some(found.project.clone())
+            });
+        let Some(project) = project else {
+            bail!(
+                "'{branch}' is pushed to {remote}, which isn't on GitHub or GitLab, or has no \
+                 account to use there"
+            );
+        };
+        Ok(Source {
+            project,
+            remote,
+            branch: name,
+        })
+    }
+
     fn about(&self, project: &Project) -> Result<About> {
         let about = match project.kind {
             Kind::GitHub => self.ask(project, github::ABOUT, github::read_about),
@@ -490,23 +514,6 @@ fn remote_of(located: &[Located], project: &Project) -> Option<String> {
     Some(found.remote.clone())
 }
 
-/// Where the local branch `branch` is pushed to, if that's on a forge.
-fn source(dir: &Path, located: &[Located], branch: &str) -> Result<Source> {
-    let (remote, name) = remote::destination(dir, branch)?;
-    let found = located.iter().find(|l| l.remote == remote);
-    let Some(found) = found else {
-        bail!(
-            "'{branch}' is pushed to {remote}, which isn't on GitHub or GitLab, or has no account \
-             to use there"
-        );
-    };
-    Ok(Source {
-        project: found.project.clone(),
-        remote,
-        branch: name,
-    })
-}
-
 /// The project called `name`, as a [`Target`] has it. It's always on the host
 /// the branch is on, so no other is sent a token.
 fn target(source: &Source, name: &str) -> Result<Project> {
@@ -517,6 +524,8 @@ fn target(source: &Source, name: &str) -> Result<Project> {
 }
 
 /// What has to be pushed before `branch` is on its remote as it is here.
+/// Fails if it has commits there that it doesn't have here: they'd be in the
+/// pull request, or stop the push.
 fn needs_push(dir: &Path, branch: &str, source: &Source) -> Result<Option<Push>> {
     let Source {
         remote,
@@ -524,28 +533,35 @@ fn needs_push(dir: &Path, branch: &str, source: &Source) -> Result<Option<Push>>
         ..
     } = source;
     let full = format!("refs/heads/{branch}");
-    let tracking = remote::tracking_ref(dir, remote, there)?;
-    let known = match &tracking {
-        Some(name) => !cli::read(dir, &["for-each-ref", "--count=1", name])?.is_empty(),
-        None => false,
-    };
-    let not = match &tracking {
-        Some(name) if known => format!("^{name}"),
-        _ => format!("--remotes={remote}"),
-    };
-    let mut args = vec!["rev-list", "--count", &full];
-    if !known {
-        args.push("--not");
-    }
-    args.push(&not);
-    args.push("--");
-    let out = cli::read(dir, &args)?;
-    let commits = String::from_utf8_lossy(&out).trim().parse().unwrap_or(0);
-    Ok((!known || commits > 0).then(|| Push {
+    let push = |commits, is_new| Push {
         remote: remote.clone(),
         commits,
-        is_new: !known,
-    }))
+        is_new,
+    };
+    if let Some(tracking) = remote::tracking_ref(dir, remote, there)?
+        && !cli::read(dir, &["for-each-ref", "--count=1", &tracking])?.is_empty()
+    {
+        let (ahead, behind) = update::compare(dir, &full, &tracking)?;
+        if behind > 0 {
+            let (commits, them) = if behind == 1 {
+                ("a commit", "it")
+            } else {
+                ("commits", "them")
+            };
+            bail!(
+                "'{branch}' has {commits} on {remote} that it doesn't have here. Pull {them}, or \
+                 force push to leave {them} out, then try again."
+            );
+        }
+        return Ok((ahead > 0).then(|| push(ahead, false)));
+    }
+    let remotes = format!("--remotes={remote}");
+    let out = cli::read(
+        dir,
+        &["rev-list", "--count", &full, "--not", &remotes, "--"],
+    )?;
+    let commits = String::from_utf8_lossy(&out).trim().parse().unwrap_or(0);
+    Ok(Some(push(commits, true)))
 }
 
 /// The branches of `remote` there's a copy of here.

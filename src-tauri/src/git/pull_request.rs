@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
+use super::pick;
 use super::remote;
 use super::undo::{self, Step};
 use super::update::{self, Update, Updated};
@@ -150,9 +151,10 @@ fn from_ref(
     };
     let before = undo::head(dir)?;
     let exists = undo::branch_id(dir, &local)?;
-    // Git won't fetch into a branch that's checked out.
-    if exists.is_none() || (exists.as_deref() != head && before.branch.as_deref() != Some(&*local))
-    {
+    if exists.is_some() && before.branch.as_deref() == Some(&*local) {
+        return update_from_ref(dir, from, name, local, head);
+    }
+    if exists.is_none() || exists.as_deref() != head {
         let spec = format!("{name}:refs/heads/{local}");
         let args = ["fetch", "--no-tags", "--", from, &spec];
         cli::network(dir, Access::Write, &args)?;
@@ -176,6 +178,54 @@ fn from_ref(
         branch: local,
         update: Update::UpToDate,
         step,
+    })
+}
+
+/// Brings `local`, which is checked out, up to the ref `name` of `from`. Git
+/// won't fetch into it directly.
+fn update_from_ref(
+    dir: &Path,
+    from: &str,
+    name: &str,
+    local: String,
+    head: Option<&str>,
+) -> Result<Updated> {
+    let done = |update, step| Updated {
+        branch: local.clone(),
+        update,
+        step,
+    };
+    if undo::branch_id(dir, &local)?.as_deref() == head {
+        return Ok(done(Update::UpToDate, None));
+    }
+    cli::network(
+        dir,
+        Access::Write,
+        &["fetch", "--no-tags", "--", from, name],
+    )?;
+    let Some(new) = undo::resolve(dir, "FETCH_HEAD")? else {
+        bail!("{name} wasn't there to fetch");
+    };
+    let (ahead, behind) = update::compare(dir, &format!("refs/heads/{local}"), &new)?;
+    if behind == 0 {
+        return Ok(done(Update::UpToDate, None));
+    }
+    if ahead > 0 {
+        let message = "It has commits the pull request doesn't, so the new ones weren't added.";
+        let message = message.to_owned();
+        return Ok(done(Update::Blocked { message }, None));
+    }
+    let moved = undo::record_move(dir, "pull", || {
+        pick::ensure_on(dir, Some(&local))?;
+        cli::write(dir, &["merge", "--ff-only", &new], None)?;
+        Ok(())
+    });
+    Ok(match moved {
+        Ok(step) => done(Update::Updated, step),
+        Err(e) => {
+            let message = format!("{e:#}");
+            done(Update::Blocked { message }, None)
+        }
     })
 }
 
@@ -348,5 +398,33 @@ mod tests {
             git(&dir, &["rev-parse", "fix"]),
             git(&dir, &["rev-parse", "main"])
         );
+
+        // Still checked out when the pull request gets another commit.
+        let newer = git(&server, &["rev-parse", "refs/pull/7/head"]);
+        let newer = git(
+            &server,
+            &[
+                "commit-tree",
+                "-p",
+                &newer,
+                "-m",
+                "more",
+                &format!("{newer}^{{tree}}"),
+            ],
+        );
+        git(&server, &["update-ref", "refs/pull/7/head", &newer]);
+        let done = checkout(&dir, &place, "fix", 7, Some(&newer)).unwrap();
+        assert_eq!(done.updated.branch, "pr-7");
+        assert_eq!(done.updated.update, Update::Updated);
+        assert!(matches!(done.updated.step, Some(Step::MoveHead { .. })));
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), newer);
+        // With something of one's own on it, it's left as it is.
+        git(&server, &["update-ref", "refs/pull/7/head", &head]);
+        git(&dir, &["reset", "-q", "--hard", &head]);
+        commit(&dir, "d.txt", "1", "mine", 9_000);
+        git(&server, &["update-ref", "refs/pull/7/head", &newer]);
+        let done = checkout(&dir, &place, "fix", 7, Some(&newer)).unwrap();
+        assert!(matches!(done.updated.update, Update::Blocked { .. }));
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "mine");
     }
 }

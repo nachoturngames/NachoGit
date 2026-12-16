@@ -249,7 +249,7 @@ pub(super) fn upstream_ref(dir: &Path, name: &str) -> Result<Option<String>> {
 }
 
 /// How many commits `ours` has that `theirs` lacks, and the other way round.
-fn compare(dir: &Path, ours: &str, theirs: &str) -> Result<(u32, u32)> {
+pub fn compare(dir: &Path, ours: &str, theirs: &str) -> Result<(u32, u32)> {
     let range = format!("{ours}...{theirs}");
     let out = cli::read(dir, &["rev-list", "--left-right", "--count", &range, "--"])?;
     let text = String::from_utf8_lossy(&out);
