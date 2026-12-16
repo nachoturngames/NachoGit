@@ -165,6 +165,23 @@ mockIPC(
           files: [...files.values()],
         };
       }
+      case "lost_commits": {
+        const now = Date.now() / 1000;
+        const lost = (row: number, hoursAgo: number, action: string | null, rest: object = {}) => ({
+          ...snapshot.commits[row],
+          count: 1,
+          stash: false,
+          left: action && { action, time: now - hoursAgo * 3600 },
+          ...rest,
+        });
+        const commits = [
+          lost(0, 2, "reset: moving to HEAD~3", { count: 3 }),
+          lost(5, 26, "commit (amend): Login step 3"),
+          lost(7, 90, "checkout: moving from experiment to main", { count: 12 }),
+        ];
+        if (args.deep) commits.push(lost(2, 0, null, { stash: true }));
+        return { commits, truncated: false };
+      }
       case "range_file_diff":
         return snapshot.commits.map((c) => data[`diff:${c.id}:${args.file}`]).find(Boolean);
       case "list_editors":

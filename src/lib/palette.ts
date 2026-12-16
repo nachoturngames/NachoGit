@@ -70,6 +70,8 @@ export interface CommandContext {
   newBranch: () => void;
   newWorktree: () => void;
   addRemote: () => void;
+  /** Lists commits nothing points to any more. */
+  recover: () => void;
   /** Asks for a branch, tag or commit to compare what's checked out with. */
   compare: () => void;
   /** Starts a pull request from the branch checked out, unless something's in the way; null if there's nowhere to. */
@@ -243,6 +245,13 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         terms: ["diff"],
         disabled: repo.headId ? undefined : "Make a first commit first",
         run: ctx.compare,
+      },
+      {
+        key: "recover",
+        kind: "command",
+        label: "Recover lost commits…",
+        terms: ["reflog", "dropped stash", "deleted branch"],
+        run: ctx.recover,
       },
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
       {

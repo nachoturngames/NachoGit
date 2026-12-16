@@ -45,6 +45,7 @@ function renderToolbar(search: Partial<CommitSearch> = {}, ci?: CiFeed) {
     onFetch: vi.fn(),
     onPush: vi.fn(),
     onBranch: vi.fn(),
+    onRecover: vi.fn(),
     onStash: vi.fn(),
     onApplyStash: vi.fn(),
     onMenu: vi.fn(),
@@ -107,6 +108,7 @@ describe("Toolbar commit search", () => {
         onFetch={vi.fn()}
         onPush={vi.fn()}
         onBranch={vi.fn()}
+        onRecover={vi.fn()}
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}
@@ -224,6 +226,7 @@ describe("Toolbar stash", () => {
         onFetch={vi.fn()}
         onPush={vi.fn()}
         onBranch={vi.fn()}
+        onRecover={vi.fn()}
         {...handlers}
       />,
     );
@@ -304,6 +307,7 @@ describe("Toolbar undo and redo", () => {
         onFetch={vi.fn()}
         onPush={vi.fn()}
         onBranch={vi.fn()}
+        onRecover={vi.fn()}
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}
@@ -385,6 +389,7 @@ describe("Toolbar sync button", () => {
         onCreate={vi.fn()}
         onCheckoutBranch={vi.fn()}
         onBranch={vi.fn()}
+        onRecover={vi.fn()}
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onPalette={vi.fn()}

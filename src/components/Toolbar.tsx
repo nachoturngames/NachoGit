@@ -56,6 +56,7 @@ interface Props {
   onFetch: () => void;
   onPush: () => void;
   onBranch: () => void;
+  onRecover: () => void;
   /** Asks for a message and stashes the working changes. */
   onStash: () => void;
   onApplyStash: (stash: StashInfo, pop: boolean) => void;
@@ -225,6 +226,7 @@ export function Toolbar(props: Props) {
       })),
       ...(locals.length > 0 ? (["separator"] as const) : []),
       { label: "New branch…", disabled: !idle || repo.commits.length === 0, onSelect: props.onBranch },
+      { label: "Recover lost commits…", onSelect: props.onRecover },
     ]);
   }
 
