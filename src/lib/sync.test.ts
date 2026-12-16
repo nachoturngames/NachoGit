@@ -22,6 +22,8 @@ describe("syncStep", () => {
     [status({ ahead: 2 }), "push"],
     [status(), "fetch"],
     [status({ upstream: null }), "publish"],
+    [status({ upstreamGone: true }), "publish"],
+    [status({ upstreamGone: true, headId: null }), "fetch"],
     [status({ upstream: null, headId: null }), "fetch"],
     [status({ upstream: null, headBranch: null }), "fetch"],
     [null, "fetch"],
@@ -51,5 +53,10 @@ describe("upstreamLine", () => {
     expect(upstreamLine(null, ago, null)).toBeNull();
     expect(upstreamLine(status({ headBranch: null }), ago, null)).toBeNull();
     expect(upstreamLine(status({ upstream: null }), ago, null)).toBe("no upstream yet");
+    expect(upstreamLine(status({ upstream: null, noRemote: true }), ago, null)).toBe("no remote");
+  });
+
+  it("says when the branch is gone from the remote", () => {
+    expect(upstreamLine(status({ upstreamGone: true }), ago, null)).toBe("origin · not on the remote");
   });
 });

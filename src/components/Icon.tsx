@@ -64,12 +64,6 @@ const PATHS = {
       <path d="M10 12h4" />
     </>
   ),
-  refresh: (
-    <>
-      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-      <path d="M20 4v7h-7" />
-    </>
-  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

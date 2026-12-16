@@ -418,6 +418,24 @@ describe("Toolbar sync button", () => {
     expect(button).toHaveAttribute("title", "Finish or abort the merge in progress first");
   });
 
+  it("can't publish without a remote, and says why", () => {
+    renderSync(at({ upstream: null, noRemote: true }));
+    const button = screen.getByRole("button", { name: "Publish branch" });
+    expect(button).toBeDisabled();
+    expect(button.title).toMatch(/no remote/);
+  });
+
+  it.each([
+    [at({ upstream: null }), false],
+    [at({ upstreamGone: true }), true],
+    [at({}), true],
+    [at({ behind: 1 }), false],
+  ])("%#: stands out only when there's something to do", (status, quiet) => {
+    renderSync(status);
+    const main = screen.getByRole("button", { name: /^(Publish branch|Fetch|Pull 1 commit)$/ });
+    expect(main.parentElement?.classList.contains("quiet")).toBe(quiet);
+  });
+
   it("keeps every other way in its menu", async () => {
     const user = userEvent.setup();
     const h = renderSync(at({ ahead: 2, behind: 3 }));

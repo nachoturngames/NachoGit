@@ -180,6 +180,10 @@ export interface WorkingStatus {
   headBranch: string | null;
   /** The branch's upstream, e.g. `origin/main`; null when it has none. */
   upstream: string | null;
+  /** The upstream has no such branch, as of the last fetch: it was deleted, or the remote is still empty. */
+  upstreamGone?: boolean;
+  /** The branch has no upstream, and there's no remote to push it to. */
+  noRemote?: boolean;
   /** Commits the upstream doesn't have, as of the last fetch. */
   ahead: number;
   /** Upstream commits the branch doesn't have, as of the last fetch. */

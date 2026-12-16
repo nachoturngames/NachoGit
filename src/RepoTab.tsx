@@ -1034,11 +1034,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /**
-   * Pulls, then pushes the branch. Anything that needs the user ends it before
-   * the push: conflicts, or a choice between merging and rebasing.
+   * Pulls, then pushes `branch`, if it's still the one checked out. Anything
+   * that needs the user ends it before the push: conflicts, or a choice
+   * between merging and rebasing.
    */
-  function doSync() {
-    const branch = status?.headBranch;
+  function doSync(branch = status?.headBranch) {
     if (!branch) return;
     setNotice(null);
     let pushing = false;
@@ -1056,11 +1056,22 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           return;
         }
         autoFetch.markFetched();
+        // Git calls a pull good even if changes it had set aside (rebase.autoStash)
+        // conflict on their way back, or if a terminal switched branches meanwhile.
+        const now = await workingStatus(path);
+        if (now.headBranch !== branch) {
+          setNotice(`${now.headBranch ?? "A single commit"} is checked out now, not ${branch}. Nothing was pushed.`);
+          return;
+        }
+        if (now.conflicted.length > 0 || now.operation) {
+          setNotice(`Pulled into ${branch}, but there are conflicts to resolve. Nothing was pushed.`);
+          return;
+        }
         pushing = true;
         setBusy("Pushing 2/2…");
         await push(path, false, branch);
       }),
-      { followUp: (message) => (pushing ? offerForcePush(branch, message) : undefined) },
+      { followUp: (message) => (pushing ? afterFailedPush(branch, message) : undefined) },
     );
   }
 
@@ -1078,12 +1089,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit(
       branch ? `Pushing ${branch}…` : "Pushing…",
       online((path) => push(path, false, branch)),
-      { followUp: (message) => (branch ? offerForcePush(branch, message) : undefined) },
+      { followUp: (message) => (branch ? afterFailedPush(branch, message) : undefined) },
     );
   }
 
   /** A way on from a push the remote rejected; undefined if it failed some other way. */
-  function offerForcePush(branch: string, message: string): AppError["action"] {
+  function afterFailedPush(branch: string, message: string): AppError["action"] {
+    // Someone pushed since the last fetch, or at the same moment. Git won't
+    // force over commits it hasn't seen, so pull them.
+    if (/fetch first|cannot lock ref/.test(message) && branch === status?.headBranch)
+      return { label: "Sync", run: () => doSync(branch) };
     return looksRejected(message) ? { label: "Force push…", run: () => confirmForcePush(branch) } : undefined;
   }
 
@@ -2072,7 +2087,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           doPull(mode);
         },
         push: () => doPush(),
-        sync: doSync,
+        sync: () => doSync(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         updateSubmodules: updateSubs,
@@ -2131,7 +2146,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           }}
           lastFetch={autoFetch.lastFetch}
           fetchProblem={autoFetch.problem}
-          onSync={doSync}
+          onSync={() => doSync()}
           onPull={doPull}
           onPullModeChange={changePullMode}
           onFetch={doFetch}

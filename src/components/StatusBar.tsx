@@ -30,6 +30,7 @@ export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges
   let tracking: string;
   if (!branch) tracking = "Detached HEAD";
   else if (!upstream) tracking = "No upstream branch";
+  else if (status?.upstreamGone) tracking = `${upstream} isn't on the remote`;
   else if (ahead === 0 && behind === 0) tracking = `Up to date with ${upstream}`;
   else
     tracking =

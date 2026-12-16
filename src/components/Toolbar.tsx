@@ -109,6 +109,13 @@ export function Toolbar(props: Props) {
   const { ahead, behind } = step;
   // Git won't pull in the middle of a merge or rebase.
   const stopped = status?.operation && (step.kind === "sync" || step.kind === "pull") ? status.operation.kind : null;
+  const blocked = stopped
+    ? `Finish or abort the ${stopped} in progress first`
+    : step.kind === "publish" && status?.noRemote
+      ? "This repository has no remote to publish to. Add one with `git remote add <name> <url>`."
+      : null;
+  // Nothing that has to be done: a branch gone from the remote was usually merged there.
+  const quiet = step.kind === "fetch" || (step.kind === "publish" && (status?.upstreamGone || status?.noRemote));
   const pullHow = PULL_MODES.find((m) => m.mode === props.pullMode)?.label;
   const primary: Record<SyncStep["kind"], { count?: string; name: string; title: string; run: () => void }> = {
     sync: {
@@ -250,13 +257,13 @@ export function Toolbar(props: Props) {
       </div>
 
       <nav className="actions" aria-label="Repository actions">
-        <span className={`sync${step.kind === "fetch" ? " quiet" : ""}${busy ? " busy" : ""}`}>
+        <span className={`sync${quiet ? " quiet" : ""}${busy ? " busy" : ""}`}>
           <button
             className="sync-main"
             onClick={next.run}
-            disabled={!idle || stopped !== null}
+            disabled={!idle || blocked !== null}
             aria-label={busy ?? next.name}
-            title={busy ?? (stopped ? `Finish or abort the ${stopped} in progress first` : next.title)}
+            title={busy ?? blocked ?? next.title}
           >
             {/* Stays while busy, unseen, so the button keeps its width and nothing beside it moves. */}
             <span className="sync-step">
@@ -307,6 +314,7 @@ export function Toolbar(props: Props) {
             <Icon name="chevron" size={10} strokeWidth={2.4} />
           </button>
         </span>
+        {/* After this space is room for what isn't about the branch, such as panel toggles. */}
         <span className="actions-space" />
         <button
           className="tool"

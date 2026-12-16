@@ -16,7 +16,7 @@ export function syncStep(status: WorkingStatus | null): SyncStep {
   const step = (kind: SyncStep["kind"]) => ({ kind, ahead, behind });
   // A branch without a commit has nothing to publish yet.
   if (!status?.headBranch || !status.headId) return step("fetch");
-  if (!status.upstream) return step("publish");
+  if (!status.upstream || status.upstreamGone) return step("publish");
   if (ahead > 0 && behind > 0) return step("sync");
   if (behind > 0) return step("pull");
   if (ahead > 0) return step("push");
@@ -31,10 +31,11 @@ export function upstreamLine(
 ): string | null {
   if (!status?.headBranch) return null;
   const { upstream, headBranch } = status;
-  if (!upstream) return "no upstream yet";
+  if (!upstream) return status.noRemote ? "no remote" : "no upstream yet";
   // The remote alone will do when the branch has the same name there.
   const same = upstream.endsWith(`/${headBranch}`);
   const follows = same ? upstream.slice(0, -headBranch.length - 1) : upstream;
+  if (status.upstreamGone) return `${follows} · not on the remote`;
   if (fetchProblem) return `${follows} · couldn't fetch`;
   return `${follows} · ${lastFetch === null ? "not fetched yet" : `fetched ${relativeTime(lastFetch / 1000)}`}`;
 }
