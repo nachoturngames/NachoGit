@@ -222,6 +222,18 @@ fn pipeline_state(pipeline: &Value) -> CiState {
     }
 }
 
+/// The address of the page at `path` on `host`. GitLab's paths start with the
+/// one that it's under itself, if it is.
+fn page(host: &str, path: &str) -> String {
+    let (name, root) = host.split_once('/').unwrap_or((host, ""));
+    let rest = path[1..].strip_prefix(root);
+    if !root.is_empty() && rest.is_some_and(|rest| rest.starts_with('/')) {
+        format!("https://{name}{path}")
+    } else {
+        format!("https://{host}{path}")
+    }
+}
+
 fn job(node: &Value, host: &str) -> Option<CiJob> {
     let state = match node["status"].as_str() {
         Some("SUCCESS") => JobState::Passed,
@@ -233,7 +245,7 @@ fn job(node: &Value, host: &str) -> Option<CiJob> {
         _ => JobState::Waiting,
     };
     let url = match node["webPath"].as_str() {
-        Some(path) if path.starts_with('/') => Some(format!("https://{host}{path}")),
+        Some(path) if path.starts_with('/') => Some(page(host, path)),
         _ => web_link(&node["webPath"]),
     };
     Some(CiJob {
@@ -254,6 +266,24 @@ mod tests {
 
     const A: &str = "770a65a60b1900e4d1352270b04168f3cb98816f";
     const B: &str = "0000000000000000000000000000000000000001";
+
+    #[test]
+    fn links_to_pages_of_a_gitlab_under_a_path() {
+        let job = "/team/repo/-/jobs/1";
+        assert_eq!(
+            page("code.example", job),
+            "https://code.example/team/repo/-/jobs/1"
+        );
+        let there = "https://example.com/gitlab/team/repo/-/jobs/1";
+        let full = format!("/gitlab{job}");
+        assert_eq!(page("example.com/gitlab", &full), there);
+        assert_eq!(page("example.com/gitlab", job), there);
+        // A group whose name only starts like it.
+        assert_eq!(
+            page("example.com/git", "/gitlab/repo"),
+            "https://example.com/git/gitlab/repo"
+        );
+    }
 
     #[test]
     fn reads_the_state_of_each_commit() {

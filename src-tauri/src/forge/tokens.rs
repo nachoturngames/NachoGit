@@ -103,31 +103,54 @@ impl Tokens {
 
     /// Tries `token` on the GitLab at `address`, and keeps it if it works.
     pub fn add(&self, address: &str, token: &str) -> Result<(), String> {
-        let host = host_of(address)?;
+        let places = places(address)?;
         let token = Token::new(token).ok_or("That isn't a token.")?;
-        let url = gitlab::api_url(&host);
-        let answer = http::ask(self.web.as_ref(), &url, &token, WHO, Value::Null);
-        let login = match &answer {
-            Ok(answer) if !answer["data"].is_object() => {
-                return Err(format!("{host} doesn't seem to be a GitLab."));
+        let mut problem = None;
+        for host in places {
+            match self.try_at(&host, &token) {
+                Ok(answer) => return self.keep(host, token, &answer),
+                // A GitLab, so it's not somewhere else.
+                Err((why, true)) => return Err(why),
+                // What's wrong with the address as it was given says the most.
+                Err((why, false)) => {
+                    problem.get_or_insert(why);
+                }
             }
-            Ok(answer) => text(&answer["data"]["currentUser"]["username"]),
-            Err(Trouble::Refused | Trouble::NoAccess) => None,
+        }
+        Err(problem.unwrap_or_default())
+    }
+
+    /// Asks the GitLab at `host` who `token` is for. If it can't tell, says
+    /// why, and whether there seems to be a GitLab there at all.
+    fn try_at(&self, host: &str, token: &Token) -> Result<Value, (String, bool)> {
+        let url = gitlab::api_url(host);
+        let answer = http::ask(self.web.as_ref(), &url, token, WHO, Value::Null);
+        match answer {
+            Ok(answer) if !answer["data"].is_object() => {
+                Err((format!("{host} doesn't seem to be a GitLab."), false))
+            }
+            Ok(answer) if text(&answer["data"]["currentUser"]["username"]).is_some() => Ok(answer),
+            Ok(_) | Err(Trouble::Refused | Trouble::NoAccess) => {
+                let why = format!(
+                    "{host} didn't accept the token. Check that it hasn't expired and has the \
+                     api or read_api scope."
+                );
+                Err((why, true))
+            }
             Err(Trouble::Wait(wait)) => {
                 let seconds = wait.as_secs();
-                return Err(format!("{host} wants to be left alone for {seconds} s."));
+                let why = format!("{host} wants to be left alone for {seconds} s.");
+                Err((why, true))
             }
-            Err(Trouble::Unreachable(why)) => return Err(format!("Couldn't ask {host}: {why}")),
-        };
-        let Some(login) = login else {
-            return Err(format!(
-                "{host} didn't accept the token. Check that it hasn't expired and has the \
-                 api or read_api scope."
-            ));
-        };
-        let ssh_name = answer
-            .ok()
-            .and_then(|a| text(&a["data"]["projects"]["nodes"][0]["sshUrlToRepo"]))
+            Err(Trouble::Unreachable(why)) => Err((format!("Couldn't ask {host}: {why}"), false)),
+        }
+    }
+
+    /// Keeps a token that works, with what its GitLab said.
+    fn keep(&self, host: String, token: Token, answer: &Value) -> Result<(), String> {
+        let data = &answer["data"];
+        let login = text(&data["currentUser"]["username"]);
+        let ssh_name = text(&data["projects"]["nodes"][0]["sshUrlToRepo"])
             .and_then(|url| remotes::host_name(&url))
             .filter(|name| *name != host);
         self.change(|entries| {
@@ -135,7 +158,7 @@ impl Tokens {
             entries.push(Entry {
                 host: host.clone(),
                 ssh_name,
-                login: Some(login),
+                login,
                 token,
                 refused: false,
             });
@@ -203,8 +226,14 @@ impl Tokens {
     }
 }
 
-/// The host that `address`, as someone might type or paste it, is on.
-fn host_of(address: &str) -> Result<String, String> {
+/// How many parts of an address's path may belong to the GitLab.
+const MAX_ROOT: usize = 3;
+
+/// Where the GitLab at `address`, as someone might type or paste it, may be:
+/// under all of its path, or less of it, as it could be a page there. The
+/// longest is first, so that a token for `example.com/gitlab` isn't sent to
+/// whatever is at `example.com`.
+fn places(address: &str) -> Result<Vec<String>, String> {
     let address = address.trim();
     let bad = || "Enter the address of a GitLab, like gitlab.example.com.".to_owned();
     let full = if address.contains("://") {
@@ -225,10 +254,23 @@ fn host_of(address: &str) -> Result<String, String> {
     if name == GITLAB.host {
         return Err("For gitlab.com, sign in with your browser instead.".to_owned());
     }
-    Ok(match url.port() {
+    let host = match url.port() {
         Some(port) => format!("{name}:{port}"),
         None => name.to_owned(),
-    })
+    };
+    let parts: Vec<&str> = url
+        .path()
+        .split('/')
+        .filter(|part| !part.is_empty())
+        // What follows this is a page of a project's.
+        .take_while(|part| *part != "-")
+        .take(MAX_ROOT)
+        .collect();
+    let place = |n| {
+        let parts = std::iter::once(&*host).chain(parts[..n].iter().copied());
+        parts.collect::<Vec<_>>().join("/")
+    };
+    Ok((0..=parts.len()).rev().map(place).collect())
 }
 
 impl Source for Arc<Tokens> {
@@ -306,24 +348,22 @@ mod tests {
     fn reads_an_address_however_its_given() {
         for (given, host) in [
             ("gitlab.example.com", "gitlab.example.com"),
-            (
-                " https://GitLab.example.com/some/page ",
-                "gitlab.example.com",
-            ),
+            (" https://GitLab.example.com/ ", "gitlab.example.com"),
             ("code.example:8443", "code.example:8443"),
             ("https://code.example:443", "code.example"),
+            ("example.com/GitLab/", "example.com/GitLab example.com"),
+            (
+                "https://example.com/gitlab/me/repo/-/issues?page=2",
+                "example.com/gitlab/me/repo example.com/gitlab/me example.com/gitlab example.com",
+            ),
         ] {
-            assert_eq!(host_of(given).as_deref(), Ok(host), "{given}");
+            assert_eq!(places(given).unwrap().join(" "), host, "{given}");
         }
         for given in ["", "https://", "me:pass@code.example", "not a host"] {
-            assert!(host_of(given).unwrap_err().starts_with("Enter"), "{given}");
+            assert!(places(given).unwrap_err().starts_with("Enter"), "{given}");
         }
-        assert!(
-            host_of("http://code.example")
-                .unwrap_err()
-                .contains("https")
-        );
-        assert!(host_of("gitlab.com").unwrap_err().contains("browser"));
+        assert!(places("http://code.example").unwrap_err().contains("https"));
+        assert!(places("gitlab.com").unwrap_err().contains("browser"));
     }
 
     #[test]
@@ -350,6 +390,60 @@ mod tests {
         next.remove("code.example").unwrap();
         next.remove("other.example").unwrap();
         assert_eq!(*drawer.text.lock().unwrap(), None);
+    }
+
+    /// A server with a GitLab under `/gitlab`, and what it was asked for.
+    struct Under(u16, Arc<Mutex<Vec<String>>>);
+
+    impl Transport for Under {
+        fn send(&self, url: &str, _: &Token, _: &Value) -> Result<Reply, String> {
+            self.1.lock().unwrap().push(url.to_owned());
+            let (status, body) = match url {
+                "https://example.com/gitlab/api/graphql" => {
+                    let (_, body) = welcome("git@example.com:me/repo.git").unwrap();
+                    (self.0, body)
+                }
+                // What GitLab says to this at a page of its own.
+                _ => (422, Value::Null),
+            };
+            Ok(Reply {
+                status,
+                limits: HashMap::new(),
+                body,
+            })
+        }
+        fn post(&self, _: &str, _: &[(&str, &str)]) -> Result<Reply, String> {
+            unreachable!("there's nothing to sign in to")
+        }
+    }
+
+    #[test]
+    fn finds_a_gitlab_under_a_path() {
+        let add = |status, address: &str| {
+            let asked = Arc::default();
+            let web = Arc::new(Under(status, Arc::clone(&asked)));
+            let tokens = Arc::new(Tokens::new(Box::new(Drawer::default()), web));
+            let added = tokens.add(address, "made-up");
+            let asked = asked.lock().unwrap().len();
+            (added, asked, tokens.hosts())
+        };
+        for (address, times) in [
+            ("example.com/gitlab", 1),
+            ("https://example.com/gitlab/me/repo/-/issues", 3),
+        ] {
+            let (added, asked, hosts) = add(200, address);
+            added.unwrap();
+            assert_eq!(asked, times);
+            assert_eq!(hosts[0].name, "example.com/gitlab");
+            assert_eq!(hosts[0].ssh_name.as_deref(), Some("example.com"));
+        }
+        // Whatever else is on the server doesn't get the token.
+        let (added, asked, _) = add(401, "example.com/gitlab");
+        assert!(added.unwrap_err().starts_with("example.com/gitlab didn't"));
+        assert_eq!(asked, 1);
+        let (added, _, hosts) = add(200, "example.com/other");
+        assert!(added.unwrap_err().contains("ask example.com/other:"));
+        assert!(hosts.is_empty());
     }
 
     #[test]

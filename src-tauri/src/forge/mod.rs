@@ -48,7 +48,8 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     kind: Kind,
-    /// The host's name, as accounts know it.
+    /// The host's name, as accounts know it. A GitLab that's under a path has
+    /// that too, as in `example.com/gitlab`.
     host: String,
     /// `owner/repo`, or `group/subgroup/repo` on GitLab.
     path: String,
@@ -69,6 +70,13 @@ impl Project {
             ..self.clone()
         }
     }
+}
+
+/// The path of the project called `name`, as [`Project`] writes it, if it's on
+/// `host`. A host can have a path of its own, so this can't be told from the
+/// name alone.
+fn path_on<'a>(host: &str, name: &'a str) -> Option<&'a str> {
+    name.strip_prefix(host)?.strip_prefix('/')
 }
 
 impl std::fmt::Display for Project {
