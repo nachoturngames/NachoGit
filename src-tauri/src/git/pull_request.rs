@@ -64,7 +64,7 @@ pub fn checkout(
                 "add",
                 "--no-tags",
                 "-t",
-                branch,
+                &matching(branch),
                 "--",
                 &remote,
                 url,
@@ -100,7 +100,14 @@ fn from_remote(dir: &Path, remote: &str, branch: &str) -> Result<(Updated, Optio
         Some(tracking) => tracking,
         None => {
             // Only some of its branches are fetched, as in a fork added above.
-            let args = ["remote", "set-branches", "--add", "--", remote, branch];
+            let args = [
+                "remote",
+                "set-branches",
+                "--add",
+                "--",
+                remote,
+                &matching(branch),
+            ];
             cli::write(dir, &args, None)?;
             format!("refs/remotes/{remote}/{branch}")
         }
@@ -170,6 +177,12 @@ fn from_ref(
         update: Update::UpToDate,
         step,
     })
+}
+
+/// A pattern to fetch `branch` by. With just its name, every fetch would fail
+/// once it's deleted there, as it often is when the pull request is merged.
+fn matching(branch: &str) -> String {
+    format!("{branch}*")
 }
 
 /// A name no remote has yet: `owner`, `owner-name`, or that with a number.
@@ -269,6 +282,19 @@ mod tests {
         let done = checkout(&dir, &again, "main", 8, None).unwrap();
         assert_eq!(done.updated.branch, "grace-main");
         assert_eq!(done.updated.update, Update::UpToDate);
+    }
+
+    #[test]
+    fn still_fetches_once_the_branch_is_deleted() {
+        let (dir, _, fork) = setup("pr-merged");
+        checkout(&dir, &place(&fork), "fix", 7, None).unwrap();
+        git(&fork, &["branch", "-D", "fix"]);
+        git(&dir, &["fetch", "-q", "--all", "--prune"]);
+        let left = ["for-each-ref", "refs/remotes/grace"];
+        assert_eq!(git(&dir, &left), "");
+        assert_eq!(git(&dir, &["branch", "--show-current"]), "fix");
+        // Another one of theirs can still be checked out.
+        checkout(&dir, &Place::Remote("grace".to_owned()), "main", 8, None).unwrap();
     }
 
     #[test]
