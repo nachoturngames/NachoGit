@@ -8,6 +8,7 @@ export const liveApi = {
   listRefs: () => Promise.reject(new Error("not part of this test")),
   ciStates: () => Promise.resolve({ available: false, signIn: null, states: {}, incomplete: [], retryIn: null }),
   ciJobs: () => Promise.resolve(null),
+  pullRequests: () => Promise.resolve({ kind: null, signIn: null, list: [], more: false, retryIn: null }),
   fetchInBackground: () => {
     let cancel = () => {};
     const done = new Promise<void>((_, reject) => {

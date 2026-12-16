@@ -14,6 +14,7 @@ pub mod index;
 pub mod lfs;
 pub mod merge;
 pub mod pick;
+pub mod pull_request;
 pub mod rebase;
 pub mod refspec;
 pub mod remote;

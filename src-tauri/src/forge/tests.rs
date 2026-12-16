@@ -578,3 +578,300 @@ fn offers_to_sign_in_only_where_it_would_help() {
     assert_eq!(gh.ci_states(&dir, &ids).unwrap().sign_in, None);
     assert_eq!(gh.account(Kind::GitHub), Account::Tool);
 }
+
+/// GitHub's answer with the open pull requests of `path`, each a number, a
+/// branch and the project that's in.
+fn pulls(path: &str, parent: Option<&str>, list: &[(u64, &str, Option<&str>)]) -> Value {
+    let named = |path: &str| json!({ "nameWithOwner": path });
+    let nodes: Vec<Value> = list
+        .iter()
+        .map(|(number, branch, source)| {
+            json!({
+                "number": number, "title": "Fix it", "isDraft": false,
+                "url": format!("https://github.com/{path}/pull/{number}"),
+                "updatedAt": format!("2026-01-{number:02}T00:00:00Z"),
+                "headRefName": branch, "headRefOid": null, "baseRefName": "main",
+                "author": { "login": "octo" }, "headRepository": source.map(named)
+            })
+        })
+        .collect();
+    json!({ "data": { "repository": {
+        "nameWithOwner": path, "parent": parent.map(named),
+        "pullRequests": { "pageInfo": { "hasNextPage": false }, "nodes": nodes }
+    } } })
+}
+
+#[test]
+fn lists_the_pull_requests_of_a_fork_and_where_it_came_from() {
+    let (dir, ..) = repo("forge-pulls", "git@github.com:me/repo.git");
+    let (forge, asked) = forge(GITHUB, |_, _, variables| {
+        Ok((
+            200,
+            if variables["owner"] == "me" {
+                pulls("me/repo", Some("team/repo"), &[(1, "own", Some("me/repo"))])
+            } else {
+                let list = [
+                    (3, "fix", Some("Me/Repo")),
+                    (2, "theirs", Some("grace/repo")),
+                    (4, "gone", None),
+                ];
+                pulls("team/repo", Some("older/repo"), &list)
+            },
+        ))
+    });
+    let answer = forge.pull_requests(&dir).unwrap();
+    assert_eq!(answer.kind, Some(Kind::GitHub));
+    let listed: Vec<_> = answer
+        .list
+        .iter()
+        .map(|p| (p.number, p.project.as_str(), p.fork, p.remote.as_deref()))
+        .collect();
+    let (mine, team) = ("github.com/me/repo", "github.com/team/repo");
+    assert_eq!(
+        listed,
+        [
+            (4, team, true, None),
+            (3, team, true, Some("origin")),
+            (2, team, true, None),
+            (1, mine, false, Some("origin")),
+        ]
+    );
+    // Not the project that the project it came from came from.
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn offers_to_sign_in_to_see_pull_requests() {
+    let (dir, ..) = repo("forge-pulls-signed-out", "https://github.com/me/repo");
+    let (signed_out, _) = forge(&[], |_, _, _| panic!("nobody to ask"));
+    let answer = signed_out.pull_requests(&dir).unwrap();
+    assert_eq!((answer.kind, answer.sign_in), (None, Some(Offer::GitHub)));
+
+    let (offline, _) = forge(GITHUB, |_, _, _| Err("no route to host".to_owned()));
+    let answer = offline.pull_requests(&dir).unwrap();
+    assert_eq!(answer.kind, Some(Kind::GitHub));
+    assert!(answer.sign_in.is_none() && answer.retry_in.is_some());
+}
+
+/// GitHub's answer about `me/repo`, a fork of `team/repo`, or about that.
+fn about(variables: &Value) -> Value {
+    let team = json!({
+        "id": "T", "nameWithOwner": "team/repo", "defaultBranchRef": { "name": "trunk" }
+    });
+    let mut mine = json!({
+        "id": "M", "nameWithOwner": "me/repo", "defaultBranchRef": { "name": "main" }
+    });
+    mine["parent"] = team.clone();
+    let repository = if variables["owner"] == "me" {
+        mine
+    } else {
+        team
+    };
+    json!({ "data": { "repository": repository } })
+}
+
+/// [`repo`], with a branch `fix-the-crash` that isn't pushed yet, though it
+/// can be.
+fn with_branch(name: &str) -> PathBuf {
+    let (dir, pushed, _) = repo(name, "git@github.com:me/repo.git");
+    let server = dir.with_file_name(
+        dir.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace(&format!("-{name}-"), &format!("-{name}-remote-")),
+    );
+    let server = server.to_str().unwrap();
+    git(&dir, &["remote", "set-url", "--push", "origin", server]);
+    git(&dir, &["switch", "-q", "-c", "fix-the-crash", &pushed]);
+    commit(&dir, "b.txt", "b", "Fix the crash\n\nIt was the cat.", 3);
+    dir
+}
+
+#[test]
+fn drafts_a_pull_request_from_the_commits() {
+    let dir = with_branch("forge-draft");
+    let (forge, _) = forge(GITHUB, |_, _, variables| Ok((200, about(variables))));
+    let draft = |dir: &Path| {
+        let draft = forge.pull_draft(dir, "fix-the-crash").unwrap();
+        serde_json::to_value(draft).unwrap()
+    };
+    let one = draft(&dir);
+    assert_eq!(one["title"], "Fix the crash");
+    assert_eq!(one["body"], "It was the cat.");
+    assert_eq!(
+        one["push"],
+        json!({ "remote": "origin", "commits": 1, "isNew": true })
+    );
+    assert_eq!(
+        one["targets"],
+        json!([
+            {
+                "project": "github.com/team/repo", "bases": ["trunk"], "base": "trunk",
+                "from": null, "browserOnly": false
+            },
+            {
+                "project": "github.com/me/repo", "bases": ["main"], "base": "main",
+                "from": "fix-the-crash", "browserOnly": false
+            },
+        ])
+    );
+
+    git(&dir, &["push", "-q", "-u", "origin", "fix-the-crash"]);
+    assert_eq!(draft(&dir)["push"], Value::Null);
+    std::fs::create_dir(dir.join(".github")).unwrap();
+    commit(
+        &dir,
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "## What\r\n",
+        "Add it",
+        4,
+    );
+    let two = draft(&dir);
+    assert_eq!(two["title"], "Fix the crash");
+    assert_eq!(two["body"], "## What");
+    assert_eq!(
+        two["push"],
+        json!({ "remote": "origin", "commits": 1, "isNew": false })
+    );
+}
+
+#[test]
+fn pushes_a_branch_and_makes_a_pull_request() {
+    let dir = with_branch("forge-create");
+    let (forge, _) = forge(GITHUB, |_, query, variables| {
+        if !query.starts_with("mutation") {
+            return Ok((200, about(variables)));
+        }
+        let input = &variables["input"];
+        assert_eq!(input["repositoryId"], "T");
+        assert_eq!(input["headRepositoryId"], "M");
+        assert_eq!(input["headRefName"], "me:fix-the-crash");
+        assert_eq!(input["title"], "Fix it");
+        let mut made = pulls("team/repo", None, &[(7, "fix-the-crash", Some("me/repo"))]);
+        let mut made = made["data"]["repository"]["pullRequests"]["nodes"][0].take();
+        made["baseRepository"] = json!({ "nameWithOwner": "team/repo" });
+        Ok((
+            200,
+            json!({ "data": { "createPullRequest": { "pullRequest": made } } }),
+        ))
+    });
+    let mut new = NewPull::for_test("Fix it", "trunk");
+    new.target = "github.com/team/repo".to_owned();
+    let made = forge.create_pull(&dir, "fix-the-crash", &new).unwrap();
+    assert_eq!(
+        (made.number, made.project.as_str()),
+        (7, "github.com/team/repo")
+    );
+    assert_eq!(made.remote.as_deref(), Some("origin"));
+    assert_eq!(
+        git(&dir, &["rev-parse", "origin/fix-the-crash"]),
+        git(&dir, &["rev-parse", "HEAD"])
+    );
+    let page = forge
+        .pull_page(&dir, "fix-the-crash", "github.com/team/repo", "trunk")
+        .unwrap();
+    assert_eq!(
+        page,
+        "https://github.com/team/repo/compare/trunk...me:repo:fix-the-crash?expand=1"
+    );
+
+    new.target = "evil.example/team/repo".to_owned();
+    assert!(forge.create_pull(&dir, "fix-the-crash", &new).is_err());
+}
+
+#[test]
+fn wont_make_one_with_commits_that_arent_here() {
+    let dir = with_branch("forge-behind");
+    git(&dir, &["push", "-q", "-u", "origin", "fix-the-crash"]);
+    git(&dir, &["reset", "-q", "--hard", "HEAD~"]);
+    let (forge, _) = forge(GITHUB, |_, query, variables| {
+        assert!(!query.starts_with("mutation"));
+        Ok((200, about(variables)))
+    });
+    let err = forge.pull_draft(&dir, "fix-the-crash").unwrap_err();
+    assert!(err.to_string().contains("has a commit on origin"), "{err}");
+    let new = NewPull::for_test("Fix it", "main");
+    assert!(forge.create_pull(&dir, "fix-the-crash", &new).is_err());
+}
+
+#[test]
+fn goes_by_where_a_remote_pushes_to() {
+    let dir = with_branch("forge-push-url");
+    git(
+        &dir,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:team/repo.git",
+        ],
+    );
+    let mine = "git@github.com:me/repo.git";
+    git(&dir, &["remote", "set-url", "--push", "origin", mine]);
+    let (forge, _) = forge(GITHUB, |_, _, variables| Ok((200, about(variables))));
+    let draft = forge.pull_draft(&dir, "fix-the-crash").unwrap();
+    let draft = serde_json::to_value(draft).unwrap();
+    assert_eq!(draft["targets"][0]["project"], "github.com/team/repo");
+    assert_eq!(draft["targets"][1]["project"], "github.com/me/repo");
+    assert_eq!(draft["targets"][1]["from"], "fix-the-crash");
+}
+
+#[test]
+fn says_why_there_is_no_pull_request() {
+    let dir = with_branch("forge-create-fails");
+    let new = NewPull::for_test("Fix it", "main");
+    let (refusing, _) = forge(GITHUB, |_, query, variables| {
+        let no = json!({
+            "data": { "createPullRequest": { "pullRequest": null } },
+            "errors": [{ "type": "UNPROCESSABLE", "message": "A pull request already exists" }]
+        });
+        let asks = query.starts_with("mutation");
+        Ok((200, if asks { no } else { about(variables) }))
+    });
+    let why = |forge: &Forge| {
+        let err = forge.create_pull(&dir, "fix-the-crash", &new);
+        format!("{:#}", err.unwrap_err())
+    };
+    assert_eq!(
+        why(&refusing),
+        "The branch was pushed. github.com says: A pull request already exists"
+    );
+    // It isn't asked twice, as the first may have been enough.
+    let (silent, asked) = forge(GITHUB, |_, query, variables| {
+        if query.starts_with("mutation") {
+            return Err("timed out".to_owned());
+        }
+        Ok((200, about(variables)))
+    });
+    assert!(why(&silent).contains("may have gone through"));
+    let asked = asked.lock().unwrap();
+    let changes = asked.iter().filter(|q| q.contains("mutation"));
+    assert_eq!(changes.count(), 1);
+}
+
+#[test]
+fn checks_out_a_pull_request_from_a_fork() {
+    let (dir, ..) = repo("forge-checkout", "git@github.com:team/repo.git");
+    let fork = bare_remote("forge-checkout-fork");
+    let grace = clone_of(&fork, "forge-checkout-grace");
+    commit(&grace, "c.txt", "c", "theirs", 5);
+    git(&grace, &["push", "-q", "origin", "HEAD:fix"]);
+    // Stands in for GitHub.
+    let key = format!("url.{}.insteadOf", fork.to_str().unwrap());
+    git(&dir, &["config", &key, "git@github.com:grace/repo.git"]);
+    let (forge, _) = forge(GITHUB, |_, _, _| {
+        Ok((
+            200,
+            pulls("team/repo", None, &[(2, "fix", Some("grace/repo"))]),
+        ))
+    });
+    let pull = forge.pull_requests(&dir).unwrap().list.remove(0);
+    let done = forge.checkout_pull(&dir, &pull).unwrap();
+    assert_eq!(done.added.as_deref(), Some("grace"));
+    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "theirs");
+    assert_eq!(
+        git(&dir, &["config", "remote.grace.url"]),
+        "git@github.com:grace/repo.git"
+    );
+}

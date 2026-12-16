@@ -677,3 +677,85 @@ export interface CiJob {
   started: string | null;
   finished: string | null;
 }
+
+/** An open pull request, or a merge request on GitLab. Mirrors `PullRequest` in src-tauri/src/forge/pulls.rs. */
+export interface PullRequest {
+  kind: ForgeKind;
+  /** Where it would be merged: the host and the project's path there. */
+  project: string;
+  number: number;
+  title: string;
+  url: string;
+  draft: boolean;
+  author: string | null;
+  /** The branch it would merge, and the one it would go into. */
+  branch: string;
+  base: string;
+  /** The newest commit on `branch`, once the forge knows. */
+  head: string | null;
+  /** The path of the project `branch` is in; null when that's gone or can't be seen. */
+  source: string | null;
+  /** Whether that's another project than the one it would be merged in. */
+  fork: boolean;
+  /** The remote that has `branch`, if one of this repository's does. */
+  remote: string | null;
+  /** In ISO 8601. */
+  updated: string;
+}
+
+/** Mirrors `PullRequests` in src-tauri/src/forge/pulls.rs. */
+export interface PullRequests {
+  /** What the repository is on; null if it's on neither, or there's no account to ask with. */
+  kind: ForgeKind | null;
+  signIn: AccountPage | null;
+  /** The most recently updated first. */
+  list: PullRequest[];
+  /** Whether there are more than are listed. */
+  more: boolean;
+  /** In how many seconds to ask again, when some couldn't be read. */
+  retryIn: number | null;
+}
+
+/** What to start a new pull request with. Mirrors `PullDraft` in src-tauri/src/forge/pulls.rs. */
+export interface PullDraft {
+  kind: ForgeKind;
+  /** The local branch it's from. */
+  branch: string;
+  /** Where it can go, the usual first. */
+  targets: PullTarget[];
+  title: string;
+  body: string;
+  /** The remote the branch is pushed to first, if that has commits to get. */
+  push: { remote: string; commits: number; isNew: boolean } | null;
+}
+
+/** A project a pull request can go to. Mirrors `Target` in src-tauri/src/forge/pulls.rs. */
+export interface PullTarget {
+  /** The host and the project's path there. */
+  project: string;
+  /** Some of the branches it could go into, and the usual one. */
+  bases: string[];
+  base: string;
+  /** The branch it can't go into: the one it's from, in its own project. */
+  from: string | null;
+  /** Whether it can only be made in the browser. */
+  browserOnly: boolean;
+}
+
+/** A pull request to make from the branch a `PullDraft` is for. Mirrors `NewPull` in src-tauri/src/forge/pulls.rs. */
+export interface NewPull {
+  /** The project of a `PullTarget`. */
+  target: string;
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+}
+
+/** What checking out a pull request did. Mirrors `CheckedOut` in src-tauri/src/git/pull_request.rs. */
+export interface CheckedOutPull extends UpdatedBranch {
+  /** The remote branch it's from, as a full ref name; null when its repository is gone. */
+  from: string | null;
+  /** The remote added for it, when it's from a fork that had none. */
+  added: string | null;
+}

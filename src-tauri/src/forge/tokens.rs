@@ -122,7 +122,7 @@ impl Tokens {
         let Some(login) = login else {
             return Err(format!(
                 "{host} didn't accept the token. Check that it hasn't expired and has the \
-                 read_api scope."
+                 api or read_api scope."
             ));
         };
         let ssh_name = answer

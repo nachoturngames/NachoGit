@@ -10,9 +10,9 @@ const TOOL: Record<ForgeKind, string> = { github: "gh", gitlab: "glab" };
 /** What the forge asks the user to allow, and why. */
 const ACCESS: Record<ForgeKind, string> = {
   github:
-    "GitHub will say that NachoGit wants full control of your private repositories. Reading their CI takes that, as GitHub offers nothing narrower.",
+    "GitHub will say that NachoGit wants full control of your private repositories. Reading their CI and pull requests takes that, as GitHub offers nothing narrower.",
   gitlab:
-    "GitLab will say that NachoGit wants to read and write everything you can reach there. So far, NachoGit only reads how CI went.",
+    "GitLab will say that NachoGit wants to read and write everything you can reach there. It reads how CI went and merge requests, and only makes a merge request when you create one.",
 };
 
 interface Props {

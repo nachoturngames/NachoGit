@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALREADY_REPO,
@@ -9,11 +10,13 @@ import {
   listWorktrees,
   addSubmodule,
   checkout,
+  checkoutPull,
   checkoutRemote,
   cherryPick,
   cloneRepo,
   commitDetails,
   createBranch,
+  createPull,
   createRepo,
   createTag,
   deleteBranch,
@@ -32,6 +35,8 @@ import {
   pruneWorktrees,
   pull,
   pullBranch,
+  pullDraft,
+  pullPage,
   push,
   rebaseBranch,
   rebaseInteractive,
@@ -69,6 +74,7 @@ import { LfsBanner } from "./components/LfsBanner";
 import { NewRepoMessage } from "./components/NewRepoMessage";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
+import { PullRequestDialog } from "./components/PullRequestDialog";
 import { RebaseEditor } from "./components/RebaseEditor";
 import { RemoteDialog } from "./components/RemoteDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -85,6 +91,7 @@ import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
+import { newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
@@ -102,6 +109,7 @@ import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
 import { useCi } from "./useCi";
 import { useCommitSearch } from "./useCommitSearch";
+import { usePulls } from "./usePulls";
 import { useMenuCommands } from "./useMenuCommands";
 import { useTerminals, type ServicesState } from "./useTerminals";
 import type {
@@ -113,10 +121,13 @@ import type {
   DiffTarget,
   FileView,
   Integration,
+  NewPull,
   NewRepo,
   NewWorktree,
   OperationStep,
+  PullDraft,
   PullMode,
+  PullRequest,
   RebasePlan,
   RefInfo,
   RemoteInfo,
@@ -262,11 +273,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
   const [remoteDialog, setRemoteDialog] = useState(false);
+  const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
   // The interactive rebase being set up, for the repository at `path`.
   const [rebasing, setRebasing] = useState<{ path: string; plan: RebasePlan } | null>(null);
   const planRequest = useRef(0);
+  const draftRequest = useRef(0);
   const [cloning, setCloning] = useState<{
     job: CloneJob;
     progress: CloneProgress | null;
@@ -547,6 +560,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   });
   const autoFetchEvery = useAutoFetchMinutes();
   const ci = useCi(repo, active, rowById);
+  const { pulls, refresh: refreshPulls } = usePulls(repo, active);
+  const cantCreatePull = newPullBlocked(repo, pulls, status?.headBranch ?? repo?.headBranch ?? null, busy !== null);
 
   // Notice what a terminal or an editor changes as it happens, whether or
   // not the window has focus.
@@ -1573,6 +1588,137 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Pull requests ----------
+
+  const openInBrowser = (url: string) => openUrl(url).catch((e) => setError(`Couldn't open ${url}: ${e}`));
+
+  function checkoutPullRequest(pull: PullRequest) {
+    setNotice(null);
+    void runGit(
+      `Checking out ${pull.branch}…`,
+      online(async (path) => {
+        const done = await checkoutPull(path, pull);
+        if (done.from === null) {
+          if (done.update.kind === "blocked")
+            setNotice(`${done.branch} is checked out, but couldn't be brought up to date.\n${done.update.message}`);
+          return done.step;
+        }
+        const short = done.from.replace(/^refs\/remotes\//, "");
+        if (done.added !== null)
+          setNotice(`${done.branch} is checked out. It's from a fork, which is now the remote ${done.added}.`);
+        // Says something else if the branch couldn't be updated.
+        return reportCheckout({ name: done.from, short, kind: "remote", target: pull.head ?? "" }, done);
+      }),
+      { selectHead: true },
+    );
+  }
+
+  const openPullItem = (pull: PullRequest): MenuItem => ({
+    label: `Open ${pullNumber(pull)} on ${PULL_WORDS[pull.kind].site}`,
+    onSelect: () => void openInBrowser(pull.url),
+  });
+
+  function pullMenu(e: React.MouseEvent, pull: PullRequest) {
+    e.preventDefault();
+    const headBranch = status?.headBranch ?? repo?.headBranch;
+    const mine = repo?.refs.some(
+      (r) => r.kind === "local" && r.short === headBranch && pullsByRef(repo.refs, [pull]).has(r.name),
+    );
+    const { head } = pull;
+    const loaded = head !== null && rowById.has(head);
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: `Check out ${pull.branch}`,
+          disabled: busy !== null || mine,
+          title: mine ? "It's checked out" : pull.fork && pull.source ? `From ${pull.source}` : undefined,
+          onSelect: () => checkoutPullRequest(pull),
+        },
+        {
+          label: "Show in the graph",
+          disabled: !loaded,
+          title: loaded ? undefined : "Its newest commit isn't here. Fetch or check it out first",
+          onSelect: () => head !== null && jumpTo(head),
+        },
+        "separator",
+        openPullItem(pull),
+        { label: "Copy link", onSelect: () => void navigator.clipboard.writeText(pull.url).catch(setError) },
+      ],
+    });
+  }
+
+  /** What a local or remote branch's menu offers about its pull request, or making one. */
+  function pullItems(ref: RefInfo): MenuItem[] {
+    if (!repo || !pulls?.kind || ref.kind === "tag") return [];
+    const open = pullsByRef(repo.refs, pulls.list).get(ref.name);
+    if (open) return ["separator", openPullItem(open)];
+    if (ref.kind !== "local") return [];
+    const blocked = newPullBlocked(repo, pulls, ref.short, busy !== null);
+    return [
+      "separator",
+      {
+        label: `Create ${PULL_WORDS[pulls.kind].one}…`,
+        disabled: blocked !== undefined,
+        title: blocked,
+        onSelect: () => void newPull(ref.short),
+      },
+    ];
+  }
+
+  async function newPull(from?: string) {
+    const branch = from ?? status?.headBranch ?? repo?.headBranch;
+    if (!repo || !branch) return;
+    setMenu(null);
+    setNotice(null);
+    const path = repo.path;
+    // Only the latest request counts, so one that took longer doesn't replace what's being written.
+    const request = ++draftRequest.current;
+    const current = () => request === draftRequest.current && path === activePath.current;
+    try {
+      const draft = await pullDraft(path, branch);
+      if (current()) setPullDialog(draft);
+    } catch (e) {
+      if (current()) setError(e);
+    }
+  }
+
+  function makePull({ branch, kind }: PullDraft, pull: NewPull): Promise<string | void> {
+    const { one, site } = PULL_WORDS[kind];
+    return pushForPull(`Creating ${one}…`, async (path) => {
+      const made = await createPull(path, branch, pull);
+      setNotice(`Created ${one} ${pullNumber(made)}.`, {
+        label: `Open on ${site}`,
+        run: () => void openInBrowser(made.url),
+      });
+    });
+  }
+
+  /** Goes on with a new pull request in the browser. */
+  function writePullInBrowser({ branch, kind }: PullDraft, target: string, base: string): Promise<string | void> {
+    return pushForPull(`Opening ${PULL_WORDS[kind].site}…`, async (path) =>
+      openUrl(await pullPage(path, branch, target, base)),
+    );
+  }
+
+  /** Runs what may push a branch for a pull request. Resolves with what went wrong, if something did. */
+  function pushForPull(label: string, work: (path: string) => Promise<void>): Promise<string | void> {
+    const path = repo?.path;
+    if (!path) return Promise.resolve();
+    return withLock(label, async () => {
+      try {
+        await online(work)(path);
+      } catch (e) {
+        return String(e);
+      } finally {
+        // The branch may have been pushed either way.
+        await reloadInPlace(path);
+        refreshPulls();
+      }
+    });
+  }
+
   // ---------- Worktrees ----------
 
   function openWorktreeDialog(initial: WorktreeDialogInitial = {}) {
@@ -1935,6 +2081,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
     if (ref.kind === "local") items.push("separator", ...syncItems(ref, false));
+    items.push(...pullItems(ref));
     const integrate = branchActions(ref, headBranch ?? null);
     if (integrate.length > 0) items.push("separator", ...refActionItems(integrate));
     if (ref.kind === "local") {
@@ -2199,6 +2346,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         addRemote: openRemoteDialog,
+        newPull: pulls?.kind ? { kind: pulls.kind, blocked: cantCreatePull, run: () => void newPull() } : null,
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
@@ -2385,6 +2533,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onRemoteMenu={remoteMenu}
               onAddRemote={openRemoteDialog}
               onAddSubmodule={repo.headId !== null ? openSubmoduleDialog : undefined}
+              pulls={pulls}
+              onPullMenu={pullMenu}
+              onNewPull={() => void newPull()}
+              noNewPull={cantCreatePull}
+              onSignIn={openSettings}
               ci={ci}
             />
             <main className="graph">
@@ -2590,6 +2743,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             initialName={repo.remotes?.length ? "" : "origin"}
             onAdd={createRemote}
             onClose={() => setRemoteDialog(false)}
+          />
+        )}
+        {pullDialog && (
+          <PullRequestDialog
+            draft={pullDialog}
+            onCreate={(pull) => makePull(pullDialog, pull)}
+            onBrowser={(target, base) => writePullInBrowser(pullDialog, target, base)}
+            onClose={() => setPullDialog(null)}
           />
         )}
         {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}

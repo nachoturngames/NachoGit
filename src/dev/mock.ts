@@ -78,6 +78,54 @@ function ciJobsOf(id: string) {
   return { state, jobs, more: false, retryIn: null };
 }
 
+/** `mock.html?forge=gitlab` has merge requests; `?forge=none`, no account to ask with. */
+const forge = new URLSearchParams(location.search).get("forge") ?? "github";
+
+const REFS = (data.snapshot as { refs: { short: string; target: string; kind: string }[] }).refs;
+
+function pullRequestsMade() {
+  if (forge === "none") return { kind: null, signIn: "github", list: [], more: false, retryIn: null };
+  const project = forge === "gitlab" ? "gitlab.com/nachos/demo" : "github.com/nachos/demo";
+  const page = forge === "gitlab" ? "/-/merge_requests/" : "/pull/";
+  const pull = (number: number, title: string, branch: string, hoursAgo: number, rest: object = {}) => ({
+    kind: forge,
+    project,
+    number,
+    title,
+    url: `https://${project}${page}${number}`,
+    draft: false,
+    author: "ada",
+    branch,
+    base: "main",
+    head: REFS.find((r) => r.short === `origin/${branch}`)?.target ?? "f".repeat(40),
+    source: "nachos/demo",
+    fork: false,
+    remote: "origin",
+    updated: new Date(Date.now() - hoursAgo * 3600_000).toISOString(),
+    ...rest,
+  });
+  const list = [
+    pull(42, "Let people sign up with an email address", "feature/signup", 2),
+    pull(41, "Fix a crash when opening an empty file", "crash-fix", 20, {
+      author: "grace",
+      source: "grace/demo",
+      fork: true,
+      remote: null,
+    }),
+    pull(37, "Release 0.2", "release/0.2", 70, { draft: true }),
+  ];
+  return { kind: forge, signIn: null, list, more: false, retryIn: null };
+}
+
+/** The branch checked out, which the mock does change. */
+function checkOut(name: string) {
+  const ref = REFS.find((r) => r.kind === "local" && r.short === name);
+  if (!ref) return;
+  const now = { headBranch: name, headId: ref.target };
+  Object.assign(data.snapshot as object, now);
+  Object.assign(data.status as object, now, { upstream: (ref as { upstream?: string }).upstream ?? null });
+}
+
 mockWindows("main");
 mockIPC(
   (cmd, raw) => {
@@ -107,6 +155,37 @@ mockIPC(
         const states = Object.fromEntries(ids.map((id) => [id, ciOf(id)]));
         return { available: true, signIn: null, states, incomplete: [], retryIn: null };
       }
+      case "checkout":
+        checkOut((args.target as unknown as { name: string }).name);
+        return null;
+      case "pull_requests":
+        return pullRequestsMade();
+      case "pull_draft": {
+        const host = forge === "gitlab" ? "gitlab.com" : "github.com";
+        const target = (owner: string, rest: object = {}) => ({
+          project: `${host}/${owner}/demo`,
+          bases: ["main", "release/0.2"],
+          base: "main",
+          from: null,
+          browserOnly: false,
+          ...rest,
+        });
+        // `&fork` has somewhere else to send it.
+        const fork = new URLSearchParams(location.search).has("fork");
+        const own = target(fork ? "ada" : "nachos", { from: args.branch });
+        return {
+          kind: forge,
+          branch: args.branch,
+          targets: fork ? [target("nachos", { browserOnly: forge === "gitlab" }), own] : [own],
+          title: "Fix a crash when the last tab closes",
+          body: "",
+          push: { remote: "origin", commits: 2, isNew: true },
+        };
+      }
+      case "create_pull":
+        return new Promise((_, fail) => {
+          setTimeout(() => fail("The mock can't create one."), 1200);
+        });
       case "ci_jobs":
         return ciJobsOf(args.id);
       case "forge_account":

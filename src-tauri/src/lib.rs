@@ -7,12 +7,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use forge::{Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, Prompt, SignIn};
+use forge::{
+    Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, NewPull, Prompt, PullDraft,
+    PullRequest, PullRequests, SignIn,
+};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
 use git::history::{Blame, FileHistory, TrackedFiles};
 use git::merge::{OperationKind, Step as OperationStep};
+use git::pull_request::CheckedOut;
 use git::rebase::{RebasePlan, TodoItem};
 use git::remote::PullMode;
 use git::repo::{CommitDetails, RefList, RepoSnapshot};
@@ -713,6 +717,64 @@ async fn ci_jobs(
     blocking(move || forge.ci_jobs(&path, &id)).await
 }
 
+/// The open pull requests of the repository's projects on GitHub and GitLab.
+#[tauri::command]
+async fn pull_requests(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+) -> Result<PullRequests, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.pull_requests(&path)).await
+}
+
+/// Checks out a pull request's branch and brings it up to date.
+#[tauri::command]
+async fn checkout_pull(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    pull: PullRequest,
+) -> Result<CheckedOut, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.checkout_pull(&path, &pull)).await
+}
+
+/// What to start a pull request from a local branch with.
+#[tauri::command]
+async fn pull_draft(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    branch: String,
+) -> Result<PullDraft, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.pull_draft(&path, &branch)).await
+}
+
+/// Pushes a local branch if it has to be, then makes a pull request from it.
+#[tauri::command]
+async fn create_pull(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    branch: String,
+    pull: NewPull,
+) -> Result<PullRequest, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.create_pull(&path, &branch, &pull)).await
+}
+
+/// Pushes a local branch if it has to be, and gives the page to make a pull
+/// request from it on.
+#[tauri::command]
+async fn pull_page(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    branch: String,
+    target: String,
+    base: String,
+) -> Result<String, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.pull_page(&path, &branch, &target, &base)).await
+}
+
 /// Sign-ins in progress, kept like [`Fetches`].
 #[derive(Default)]
 struct SignIns(Fetches);
@@ -1077,6 +1139,11 @@ pub fn run() {
             terminal::commands::suggest_commands,
             ci_states,
             ci_jobs,
+            pull_requests,
+            checkout_pull,
+            pull_draft,
+            create_pull,
+            pull_page,
             forge_account,
             sign_in,
             cancel_sign_in,

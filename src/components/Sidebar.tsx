@@ -1,12 +1,25 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
+import { hideSignIn, useSignInHidden } from "../lib/account";
+import { PULL_WORDS, pullNumber, pullsByRef } from "../lib/pulls";
 import { branchesByRemote, withoutSecrets } from "../lib/remotes";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
 import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
 import { submoduleStatus, submoduleTitle } from "../lib/submodule";
-import type { RefInfo, RemoteInfo, RepoSnapshot, StashInfo, SubmoduleInfo, WorktreeInfo } from "../types";
+import { relativeTime } from "../lib/format";
+import type {
+  AccountPage,
+  PullRequest,
+  PullRequests,
+  RefInfo,
+  RemoteInfo,
+  RepoSnapshot,
+  StashInfo,
+  SubmoduleInfo,
+  WorktreeInfo,
+} from "../types";
 import { CiMark } from "./CiMark";
 import { Icon } from "./Icon";
 
@@ -42,6 +55,14 @@ interface Props {
   onSubmoduleMenu?: (e: React.MouseEvent, submodule: SubmoduleInfo) => void;
   /** The + on the Submodules header; undefined shows it disabled. */
   onAddSubmodule?: () => void;
+  /** The open pull requests; null or with no `kind` hides them. */
+  pulls?: PullRequests | null;
+  /** Click or right-click on a pull request: check it out or open it. */
+  onPullMenu?: (e: React.MouseEvent, pull: PullRequest) => void;
+  /** The + on the Pull requests header, and why it can't be used. */
+  onNewPull?: () => void;
+  noNewPull?: string;
+  onSignIn?: (page: AccountPage) => void;
   /** Marks each branch with how CI went on its newest commit. */
   ci?: CiFeed | null;
 }
@@ -75,6 +96,15 @@ export function Sidebar(props: Props) {
   );
   const dot = (r: RefInfo) => colorById.get(r.target) ?? "var(--muted)";
 
+  const pulls = props.pulls ?? null;
+  const signInHidden = useSignInHidden();
+  const offer = pulls?.kind == null && !signInHidden ? (pulls?.signIn ?? null) : null;
+  const pullOf = useMemo(() => pullsByRef(repo.refs, pulls?.list ?? []), [repo.refs, pulls?.list]);
+  const shownPulls = (pulls?.list ?? []).filter((p) =>
+    [p.title, p.branch, p.author ?? "", pullNumber(p)].some(matches),
+  );
+  const severalProjects = new Set(shownPulls.map((p) => p.project)).size > 1;
+
   const shownLocal = local.filter((r) => matches(r.short));
   const shownTags = tags.filter((r) => matches(r.short));
   const shownStashes = repo.stashes.filter((s) => matches(s.message));
@@ -95,6 +125,7 @@ export function Sidebar(props: Props) {
     const isHead = r.kind === "local" && r.short === headBranch;
     // Checked out in another worktree, so git won't check it out here too.
     const elsewhere = r.kind === "local" && !isHead ? worktreeWithBranch(repo.worktrees, r.short) : undefined;
+    const pull = pullOf.get(r.name);
     const openElsewhere = elsewhere && props.onOpenWorktree && cantOpen(elsewhere) === null;
     return (
       <Item
@@ -103,7 +134,12 @@ export function Sidebar(props: Props) {
         active={isHead}
         dot={dot(r)}
         meta={isHead && ahead > 0 ? `↑${ahead}` : elsewhere ? folderName(elsewhere.path) : undefined}
-        mark={props.ci && <CiMark ci={props.ci} id={r.target} scrolls />}
+        mark={
+          <>
+            {pull && <PullBadge pull={pull} />}
+            {props.ci && <CiMark ci={props.ci} id={r.target} scrolls />}
+          </>
+        }
         title={
           isHead
             ? `${r.short} (checked out)`
@@ -130,7 +166,11 @@ export function Sidebar(props: Props) {
     };
   };
 
-  const sections = 6;
+  const hasPulls = pulls?.kind != null || offer !== null;
+  const words = PULL_WORDS[pulls?.kind ?? (offer === "github" ? "github" : "gitlab")];
+  const sections = hasPulls ? 7 : 6;
+  /** Where a section after the pull requests comes, which aren't always there. */
+  const after = (index: number) => (hasPulls ? index + 1 : index);
   return (
     <aside className="sidebar">
       <input
@@ -179,7 +219,61 @@ export function Sidebar(props: Props) {
             </Section>
           ))}
         </Section>
-        <Section title="Tags" count={shownTags.length} startOpen={false} index={2} of={sections}>
+        {hasPulls && (
+          <Section
+            title={words.title}
+            count={shownPulls.length}
+            uncounted={offer !== null}
+            index={2}
+            of={sections}
+            action={
+              offer === null
+                ? {
+                    label: props.noNewPull ?? `Create ${words.one}…`,
+                    run: props.noNewPull ? undefined : props.onNewPull,
+                  }
+                : undefined
+            }
+          >
+            {offer !== null && (
+              <p className="section-note">
+                <button className="link" onClick={() => props.onSignIn?.(offer)}>
+                  {SIGN_IN[offer]}
+                </button>{" "}
+                to see {words.one}s ·{" "}
+                <button className="link" onClick={hideSignIn} title="You can still sign in from the settings">
+                  Hide
+                </button>
+              </p>
+            )}
+            {offer === null && needle === "" && pulls?.retryIn != null ? (
+              <p className="section-note">
+                {shownPulls.length === 0
+                  ? `Can't reach ${words.site} right now`
+                  : "Some projects can't be reached right now"}
+              </p>
+            ) : (
+              offer === null && needle === "" && shownPulls.length === 0 && <p className="section-note">None open</p>
+            )}
+            {shownPulls.map((p) => (
+              <Item
+                key={p.url}
+                label={p.title}
+                icon="pullRequest"
+                faded={p.draft}
+                meta={pullNumber(p)}
+                mark={props.ci && p.head !== null && <CiMark ci={props.ci} id={p.head} scrolls />}
+                title={pullTitle(p, severalProjects)}
+                onClick={(e) => props.onPullMenu?.(e, p)}
+                onContextMenu={(e) => props.onPullMenu?.(e, p)}
+              />
+            ))}
+            {pulls?.more && needle === "" && (
+              <p className="section-note">Only the {shownPulls.length} updated last are listed</p>
+            )}
+          </Section>
+        )}
+        <Section title="Tags" count={shownTags.length} startOpen={false} index={after(2)} of={sections}>
           {shownTags.map((r) => (
             <Item
               key={r.name}
@@ -197,7 +291,7 @@ export function Sidebar(props: Props) {
         <Section
           title="Stashes"
           count={shownStashes.length}
-          index={3}
+          index={after(3)}
           of={sections}
           action={{ label: props.onStash ? "Stash changes…" : "No changes to stash", run: props.onStash }}
         >
@@ -216,7 +310,7 @@ export function Sidebar(props: Props) {
           title="Worktrees"
           count={shownWorktrees.length}
           startOpen={repo.worktrees.length > 1}
-          index={4}
+          index={after(4)}
           of={sections}
           action={{ label: "New worktree…", run: props.onNewWorktree }}
         >
@@ -239,7 +333,7 @@ export function Sidebar(props: Props) {
           title="Submodules"
           count={shownSubmodules.length}
           startOpen={repo.submodules.length > 0}
-          index={5}
+          index={after(5)}
           of={sections}
           action={{ label: "Add submodule…", run: props.onAddSubmodule }}
         >
@@ -272,6 +366,8 @@ const HEAD_H = 28;
 function Section(props: {
   title: string;
   count: number;
+  /** Leaves the count out, when it isn't known. */
+  uncounted?: boolean;
   nested?: boolean;
   startOpen?: boolean;
   /** Position among the top-level sections, and how many there are. */
@@ -323,7 +419,7 @@ function Section(props: {
       >
         <span className="chevron">{open ? "▾" : "▸"}</span>
         <span className="section-title">{props.title}</span>
-        <span className="count">{props.count}</span>
+        {!props.uncounted && <span className="count">{props.count}</span>}
       </button>
       {props.action && (
         <button
@@ -396,7 +492,7 @@ function Item(props: {
   label: string;
   /** A lane-colored dot, or else an icon. */
   dot?: string;
-  icon?: "tag" | "stash" | "folder";
+  icon?: "tag" | "stash" | "folder" | "pullRequest";
   meta?: string;
   /** At the very end of the row. */
   mark?: React.ReactNode;
@@ -438,6 +534,40 @@ function Item(props: {
       {props.mark}
     </button>
   );
+}
+
+const SIGN_IN: Record<AccountPage, string> = {
+  github: "Sign in to GitHub",
+  gitlab: "Sign in to GitLab",
+  token: "Add a new GitLab token",
+};
+
+/** Says that a branch has an open pull request, and which. */
+function PullBadge({ pull }: { pull: PullRequest }) {
+  return (
+    <span
+      className={`pull-badge${pull.draft ? " draft" : ""}`}
+      title={`${pullNumber(pull)} ${pull.title}${pull.draft ? " · draft" : ""}`}
+    >
+      {pullNumber(pull)}
+    </span>
+  );
+}
+
+/** A pull request row's tooltip; `project` adds where it is. */
+function pullTitle(p: PullRequest, project: boolean): string {
+  const from = p.fork ? `${p.source ?? "a fork that's gone"}:${p.branch}` : p.branch;
+  const about = [
+    p.draft ? "Draft" : null,
+    p.author ? `by ${p.author}` : null,
+    `updated ${relativeTime(Date.parse(p.updated) / 1000)}`,
+  ];
+  return [
+    `${pullNumber(p)} ${p.title}`,
+    `${from} → ${p.base}`,
+    about.filter(Boolean).join(" · "),
+    ...(project ? [p.project] : []),
+  ].join("\n");
 }
 
 /** A worktree row's tooltip: where it is, what's wrong with it, and what a double-click does. */

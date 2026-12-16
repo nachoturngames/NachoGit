@@ -49,8 +49,8 @@ export function SettingsDialog({ page, onClose }: Props) {
           <section aria-labelledby="settings-integrations">
             <h3 id="settings-integrations">Integrations</h3>
             <p className="muted">
-              Connect an account to see how CI went on your commits. Sign-ins and tokens are kept in your system's
-              keychain.
+              Connect an account to see how CI went on your commits, and to work with pull requests. Sign-ins and tokens
+              are kept in your system's keychain.
             </p>
             <AccountSettings kind="github" focus={page === "github"} />
             <AccountSettings kind="gitlab" focus={page === "gitlab"} />

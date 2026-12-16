@@ -93,15 +93,12 @@ pub fn push(dir: &Path, force: bool, branch: Option<&str>) -> Result<()> {
         Some(name) => bail!("there's no local branch named '{name}'. Nothing was pushed."),
         None => current_branch(dir)?.context("HEAD is detached; check out a branch to push it")?,
     };
-    let upstream = upstream_remote(dir, &branch)?;
-    let remote = match &upstream {
-        Some(upstream) => match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
-            Some(r) => r,
-            None => config_get(dir, "remote.pushDefault")?.unwrap_or_else(|| upstream.clone()),
-        },
-        None => push_remote(dir, &branch)?,
-    };
-    let mapped = mapped_destinations(dir, &remote, &branch)?;
+    let Route {
+        remote,
+        dests,
+        mapped,
+        first,
+    } = route(dir, &branch)?;
     let mut args = vec!["push".to_owned()];
     if force {
         args.push("--force-with-lease".to_owned());
@@ -114,22 +111,11 @@ pub fn push(dir: &Path, force: bool, branch: Option<&str>) -> Result<()> {
     // push: it resolves a short name and sets nothing for a tag. With
     // several, it tracks the first branch among them, in config order.
     let mut track = None;
-    let dests = match (mapped, &upstream) {
-        (Some(dests), None) if dests.len() == 1 => {
-            args.push("--set-upstream".to_owned());
-            dests
-        }
-        (Some(dests), None) => {
-            track = dests.iter().find(|d| d.starts_with("refs/heads/")).cloned();
-            dests
-        }
-        (Some(dests), Some(_)) => dests,
-        (None, Some(upstream)) => vec![push_destination(dir, &branch, &remote, upstream)?],
-        (None, None) => {
-            args.push("--set-upstream".to_owned());
-            vec![format!("refs/heads/{branch}")]
-        }
-    };
+    if first && mapped && dests.len() > 1 {
+        track = dests.iter().find(|d| d.starts_with("refs/heads/")).cloned();
+    } else if first {
+        args.push("--set-upstream".to_owned());
+    }
     args.push(remote.clone());
     args.extend(
         dests
@@ -151,6 +137,69 @@ pub fn push(dir: &Path, force: bool, branch: Option<&str>) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Where a push of a branch goes.
+struct Route {
+    remote: String,
+    /// What it pushes to there, at least one.
+    dests: Vec<String>,
+    /// Whether they're from the remote's push mappings.
+    mapped: bool,
+    /// Whether the branch has no upstream yet.
+    first: bool,
+}
+
+/// Works out where [`push`] sends the local branch `branch`.
+fn route(dir: &Path, branch: &str) -> Result<Route> {
+    let upstream = upstream_remote(dir, branch)?;
+    let remote = match &upstream {
+        Some(upstream) => match config_get(dir, &format!("branch.{branch}.pushRemote"))? {
+            Some(r) => r,
+            None => config_get(dir, "remote.pushDefault")?.unwrap_or_else(|| upstream.clone()),
+        },
+        None => push_remote(dir, branch)?,
+    };
+    let mapped = mapped_destinations(dir, &remote, branch)?;
+    Ok(Route {
+        mapped: mapped.is_some(),
+        first: upstream.is_none(),
+        dests: match (mapped, &upstream) {
+            (Some(dests), _) => dests,
+            (None, Some(upstream)) => vec![push_destination(dir, branch, &remote, upstream)?],
+            (None, None) => vec![format!("refs/heads/{branch}")],
+        },
+        remote,
+    })
+}
+
+/// The remote [`push`] sends the local branch `branch` to, and the branch it
+/// becomes there.
+pub fn destination(dir: &Path, branch: &str) -> Result<(String, String)> {
+    let Route { remote, dests, .. } = route(dir, branch)?;
+    let name = dests.iter().find_map(|dest| {
+        let name = dest.strip_prefix("refs/heads/");
+        name.or_else(|| (!dest.starts_with("refs/")).then_some(dest.as_str()))
+    });
+    match name {
+        Some(name) => Ok((remote, name.to_owned())),
+        None => bail!("'{branch}' doesn't push to a branch of '{remote}'"),
+    }
+}
+
+/// The ref that keeps a copy of `remote`'s branch `branch`, such as
+/// `refs/remotes/origin/dev`, whether or not it's been fetched. None when the
+/// remote's fetch refspecs leave the branch out.
+pub fn tracking_ref(dir: &Path, remote: &str, branch: &str) -> Result<Option<String>> {
+    let full = format!("refs/heads/{branch}");
+    let specs = config_get_all(dir, &format!("remote.{remote}.fetch"))?;
+    Ok(specs
+        .iter()
+        .filter_map(|spec| refspec::sides(spec))
+        .filter_map(|(src, dst)| refspec::map(src, dst, &full))
+        .max_by_key(|(specificity, _)| *specificity)
+        .map(|(_, to)| to)
+        .filter(|to| to.starts_with("refs/remotes/")))
 }
 
 /// Pushes tag `name` to `remote`, under the same name, and nothing else.

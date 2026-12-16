@@ -1,6 +1,7 @@
 import type {
   AccountPage,
   CommitRow,
+  ForgeKind,
   PullMode,
   RefInfo,
   RepoSnapshot,
@@ -14,6 +15,7 @@ import { diffLayout, setDiffLayout } from "./diffLayout";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
+import { PULL_WORDS } from "./pulls";
 import { changeCount } from "./status";
 import { syncStep } from "./sync";
 import { THEME_CHOICES, type ThemeChoice } from "./theme";
@@ -68,6 +70,8 @@ export interface CommandContext {
   newBranch: () => void;
   newWorktree: () => void;
   addRemote: () => void;
+  /** Starts a pull request from the branch checked out, unless something's in the way; null if there's nowhere to. */
+  newPull: { kind: ForgeKind; blocked: string | undefined; run: () => void } | null;
   /** Sets up the submodules given if needed and checks out their recorded commits. */
   updateSubmodules: (subs: SubmoduleInfo[]) => void;
   addSubmodule: () => void;
@@ -238,6 +242,19 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         run: ctx.newWorktree,
       },
       { key: "remote:add", kind: "command", label: "Add remote…", disabled: notIdle, run: ctx.addRemote },
+      ...(ctx.newPull
+        ? [
+            {
+              key: "pull-request",
+              kind: "command" as const,
+              label: `Create ${PULL_WORDS[ctx.newPull.kind].one}…`,
+              // Whichever they're used to calling it.
+              terms: ["pull request", "merge request", "PR", "MR"],
+              disabled: ctx.newPull.blocked,
+              run: ctx.newPull.run,
+            },
+          ]
+        : []),
       // Other worktrees open in a tab of their own, like other repositories.
       ...repo.worktrees
         .filter((w) => cantOpen(w) === null)

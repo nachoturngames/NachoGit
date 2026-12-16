@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use super::branch::{self, CheckoutTarget};
+use super::branch;
 use super::cli::{self, Access};
 use super::pick;
 use super::remote;
@@ -60,12 +60,18 @@ pub struct Updated {
 /// checks out another branch meanwhile: a branch that can't be updated is
 /// still checked out, and the [`Update`] says why.
 pub fn checkout_remote(dir: &Path, name: &str) -> Result<Updated> {
-    let Some((remote, branch)) = branch::remote_branch_source(dir, name)? else {
+    checkout_remote_as(dir, name, None)
+}
+
+/// [`checkout_remote`], with the local branch called `local`.
+pub(super) fn checkout_remote_as(dir: &Path, name: &str, local: Option<&str>) -> Result<Updated> {
+    let Some((remote, theirs)) = branch::remote_branch_source(dir, name)? else {
         bail!("'{name}' isn't a remote branch");
     };
+    let branch = local.map_or(theirs, str::to_owned);
     let before = undo::head(dir)?;
     let existing = undo::branch_id(dir, &branch)?;
-    branch::checkout(dir, &CheckoutTarget::Remote { name: name.into() })?;
+    branch::checkout_remote(dir, name, Some(&branch))?;
 
     let update = match fast_forward_checked_out(dir, &remote, &branch, name) {
         Ok(update) => update,
@@ -227,7 +233,7 @@ fn ensure_not_checked_out(dir: &Path, name: &str) -> Result<()> {
 /// The full name of the ref that local branch `name` follows, such as
 /// `refs/remotes/origin/dev`. None without an upstream, or when no fetch
 /// refspec keeps a copy of it.
-fn upstream_ref(dir: &Path, name: &str) -> Result<Option<String>> {
+pub(super) fn upstream_ref(dir: &Path, name: &str) -> Result<Option<String>> {
     let full = format!("refs/heads/{name}");
     // The pattern also matches branches inside `name/`, so check the name.
     let out = cli::read(
@@ -243,7 +249,7 @@ fn upstream_ref(dir: &Path, name: &str) -> Result<Option<String>> {
 }
 
 /// How many commits `ours` has that `theirs` lacks, and the other way round.
-fn compare(dir: &Path, ours: &str, theirs: &str) -> Result<(u32, u32)> {
+pub fn compare(dir: &Path, ours: &str, theirs: &str) -> Result<(u32, u32)> {
     let range = format!("{ours}...{theirs}");
     let out = cli::read(dir, &["rev-list", "--left-right", "--count", &range, "--"])?;
     let text = String::from_utf8_lossy(&out);
