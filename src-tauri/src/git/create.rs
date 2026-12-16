@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use super::cli::{self, Access};
-use super::{remote, repo};
+use super::repo;
 
 /// What making a folder a repository would come to, to say before doing it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -42,15 +42,25 @@ pub fn check(dir: &Path) -> Result<NewRepo> {
 
 /// The branch `git init` starts on.
 fn default_branch(dir: &Path) -> Result<String> {
+    // Settings of a repository around the folder don't reach a new one, so
+    // git is given a repository that isn't there instead of finding that one.
+    let none = format!("--git-dir={}", dir.join(".git").display());
     // Git 2.35 and newer can say. It exits with 1 when nothing names one.
-    let args = ["var", "GIT_DEFAULT_BRANCH"];
+    let args = [&none, "var", "GIT_DEFAULT_BRANCH"];
     if let Ok(out) = cli::run(dir, Access::Read, &args, None, &[]) {
         let name = String::from_utf8_lossy(&out).trim().to_owned();
         if !name.is_empty() {
             return Ok(name);
         }
     }
-    Ok(remote::config_get(dir, "init.defaultBranch")?.unwrap_or_else(|| "master".to_owned()))
+    let args = [&none, "config", "--get", "init.defaultBranch"];
+    let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+    let name = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok(if name.is_empty() {
+        "master".to_owned()
+    } else {
+        name
+    })
 }
 
 /// Makes `dir` a repository with no commits, on git's configured default
@@ -88,6 +98,20 @@ mod tests {
         assert_eq!(git(&dir, &["branch", "--show-current"]), plan.branch);
         assert_eq!(git(&dir, &["status", "--porcelain"]), "?? notes.txt");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repository_around_it_doesnt_name_the_branch() {
+        let outer = temp_repo("create-outer-branch");
+        git(&outer, &["config", "init.defaultBranch", "special"]);
+        let dir = outer.join("sub");
+        fs::create_dir(&dir).unwrap();
+        let plan = check(&dir).unwrap();
+        assert!(plan.inside.is_some());
+        assert_ne!(plan.branch, "special");
+        create(&dir).unwrap();
+        assert_eq!(git(&dir, &["branch", "--show-current"]), plan.branch);
+        let _ = fs::remove_dir_all(&outer);
     }
 
     #[test]

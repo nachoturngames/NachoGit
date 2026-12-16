@@ -8,7 +8,7 @@ export function NewRepoMessage({ path, plan }: { path: string; plan: NewRepo }) 
       {plan.hasFiles && " Files already in it stay as they are, ready for a first commit."}
       {plan.inside && (
         <p>
-          It's inside another repository, <code>{plan.inside}</code>, which won't follow the files in it any more.
+          It's inside another repository, <code>{plan.inside}</code>, which won't pick up new files in it any more.
         </p>
       )}
     </>
