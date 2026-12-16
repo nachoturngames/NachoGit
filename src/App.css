@@ -384,6 +384,10 @@ code,
   gap: 2px;
 }
 
+.actions > .ci-slot {
+  margin: 0 8px;
+}
+
 .actions-space {
   flex: 1;
 }
