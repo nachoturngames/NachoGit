@@ -41,6 +41,12 @@ pub struct Project {
     path: String,
 }
 
+impl std::fmt::Display for Project {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.host, self.path)
+    }
+}
+
 /// How a commit's CI went, taken together. In order of what matters most
 /// when a commit has results in several places.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -60,9 +66,12 @@ pub enum CiState {
 pub struct CiStates {
     /// Whether the repository is on a forge some account can ask.
     available: bool,
-    /// By commit id. Commits that couldn't be asked about aren't in it.
+    /// By commit id.
     states: HashMap<String, CiState>,
-    /// In how many seconds to ask again, when not everything was answered.
+    /// The commits some project hasn't answered for yet. What `states` says
+    /// about one, if anything, may be missing something.
+    incomplete: HashSet<String>,
+    /// In how many seconds to ask about those again.
     retry_in: Option<u64>,
 }
 
@@ -74,7 +83,7 @@ pub struct CiJobs {
     jobs: Vec<CiJob>,
     /// Whether there are more than are listed.
     more: bool,
-    /// As in [`CiStates`].
+    /// In how many seconds to ask again, when some couldn't be read.
     retry_in: Option<u64>,
 }
 
@@ -83,6 +92,8 @@ pub struct CiJobs {
 #[serde(rename_all = "camelCase")]
 pub struct CiJob {
     name: String,
+    /// Where it ran: the host and the project's path there.
+    project: String,
     /// The workflow, stage or app it's part of.
     group: Option<String>,
     state: JobState,
@@ -109,7 +120,8 @@ pub enum JobState {
     Skipped,
 }
 
-/// Some of a commit's jobs, as a forge gives them.
+/// Some of a commit's jobs, as a forge gives them, with `project` still to
+/// be filled in.
 struct JobPage {
     state: CiState,
     jobs: Vec<CiJob>,
@@ -157,25 +169,27 @@ impl Forge {
             ..CiStates::default()
         };
         for project in &projects {
-            match self.project_states(project, &pushed) {
-                Ok(states) => {
-                    answer.available = true;
-                    for (id, state) in states {
-                        let known = answer.states.entry(id).or_insert(state);
-                        *known = state.max(*known);
-                    }
-                }
-                Err(Trouble::Wait(wait)) => {
-                    answer.available = true;
-                    answer.retry_in = sooner(answer.retry_in, wait);
-                }
-                Err(_) => {}
+            let Ok((states, wait)) = self.project_states(project, &pushed) else {
+                continue;
+            };
+            answer.available = true;
+            if let Some(wait) = wait {
+                answer.retry_in = sooner(answer.retry_in, wait);
+                let unanswered = pushed.iter().filter(|id| !states.contains_key(**id));
+                answer
+                    .incomplete
+                    .extend(unanswered.map(|id| (*id).to_owned()));
+            }
+            for (id, state) in states {
+                let known = answer.states.entry(id).or_insert(state);
+                *known = state.max(*known);
             }
         }
-        if answer.retry_in.is_some() {
-            // Whoever didn't answer may know more.
-            answer.states.retain(|_, state| *state != CiState::None);
-        }
+        // "Nothing ran" is only true once everyone has said so.
+        let incomplete = &answer.incomplete;
+        answer
+            .states
+            .retain(|id, state| *state != CiState::None || !incomplete.contains(id));
         answer
             .states
             .extend(local.into_iter().map(|id| (id.to_owned(), CiState::Local)));
@@ -189,28 +203,25 @@ impl Forge {
             return Ok(answer);
         }
         for project in self.projects(dir)? {
-            let found = self.project_jobs(&project, id);
-            if matches!(found, Err(Trouble::Refused | Trouble::NoAccess)) {
+            let Ok((page, wait)) = self.project_jobs(&project, id) else {
                 continue;
-            }
+            };
             let all = answer.get_or_insert(CiJobs {
                 state: CiState::None,
                 jobs: Vec::new(),
                 more: false,
                 retry_in: None,
             });
-            match found {
-                Ok(page) => {
-                    all.state = all.state.max(page.state);
-                    all.jobs.extend(page.jobs);
-                    all.more |= page.next.is_some();
-                }
-                Err(Trouble::Wait(wait)) => all.retry_in = sooner(all.retry_in, wait),
-                Err(_) => {}
+            all.state = all.state.max(page.state);
+            // A fork and where it came from often have jobs of the same name.
+            // Those aren't runs of one job.
+            all.jobs.extend(newest_runs(page.jobs));
+            all.more |= page.next.is_some();
+            if let Some(wait) = wait {
+                all.retry_in = sooner(all.retry_in, wait);
             }
         }
         if let Some(all) = &mut answer {
-            all.jobs = newest_runs(std::mem::take(&mut all.jobs));
             all.jobs.sort_by_key(|job| job.state);
         }
         Ok(answer)
@@ -223,51 +234,82 @@ impl Forge {
         Ok(projects)
     }
 
+    /// What `project` says about the commits `ids`. If it stops answering
+    /// along the way, that's what it said until then, and how long to wait
+    /// before asking for the rest.
     fn project_states(
         &self,
         project: &Project,
         ids: &[&str],
-    ) -> Result<HashMap<String, CiState>, Trouble> {
+    ) -> Result<(HashMap<String, CiState>, Option<Duration>), Trouble> {
         let mut states = HashMap::new();
         let batch = match project.kind {
             Kind::GitHub => github::BATCH,
             Kind::GitLab => gitlab::BATCH,
         };
         for ids in ids.chunks(batch) {
-            states.extend(match project.kind {
+            let batch = match project.kind {
                 Kind::GitHub => self.ask(project, &github::states_query(ids), |answer| {
                     github::read_states(answer, ids)
                 }),
                 Kind::GitLab => self.ask(project, &gitlab::states_query(ids), |answer| {
                     gitlab::read_states(answer, ids)
                 }),
-            }?);
+            };
+            match batch {
+                Ok(batch) => states.extend(batch),
+                Err(Trouble::Wait(wait)) => return Ok((states, Some(wait))),
+                Err(trouble) => return Err(trouble),
+            }
         }
-        Ok(states)
+        Ok((states, None))
     }
 
-    fn project_jobs(&self, project: &Project, id: &str) -> Result<JobPage, Trouble> {
+    /// What ran on the commit `id` in `project`, with a wait as in
+    /// [`Self::project_states`].
+    fn project_jobs(
+        &self,
+        project: &Project,
+        id: &str,
+    ) -> Result<(JobPage, Option<Duration>), Trouble> {
         let page = |after: Option<&str>| match project.kind {
             Kind::GitHub => self.ask(project, &github::jobs_query(id, after), github::read_jobs),
             Kind::GitLab => self.ask(project, &gitlab::jobs_query(id, after), |answer| {
                 gitlab::read_jobs(answer, &project.host)
             }),
         };
-        let mut all = page(None)?;
-        for _ in 1..MAX_JOB_PAGES {
-            let Some(after) = all.next.take() else {
+        let mut all = JobPage {
+            state: CiState::None,
+            jobs: Vec::new(),
+            next: None,
+        };
+        let mut wait = None;
+        for _ in 0..MAX_JOB_PAGES {
+            match page(all.next.as_deref()) {
+                Ok(next) => {
+                    all.state = next.state;
+                    all.jobs.extend(next.jobs);
+                    all.next = next.next;
+                }
+                Err(Trouble::Wait(left)) => {
+                    wait = Some(left);
+                    break;
+                }
+                Err(trouble) => return Err(trouble),
+            }
+            if all.next.is_none() {
                 break;
-            };
-            let next = page(Some(&after))?;
-            all.jobs.extend(next.jobs);
-            all.next = next.next;
+            }
         }
-        Ok(all)
+        for job in &mut all.jobs {
+            job.project = project.to_string();
+        }
+        Ok((all, wait))
     }
 
-    /// Asks a project's host a question, unless it's to be left alone for
-    /// now. The trouble is never [`Trouble::Unreachable`]: that's logged
-    /// here, and comes back as a wait.
+    /// Asks a project's host a question, unless the host or the project is
+    /// to be left alone for now. The trouble is never
+    /// [`Trouble::Unreachable`]: that's logged here, and comes back as a wait.
     fn ask<T>(
         &self,
         project: &Project,
@@ -275,7 +317,10 @@ impl Forge {
         read: impl Fn(&Value) -> Result<T, Trouble>,
     ) -> Result<T, Trouble> {
         let Project { kind, host, path } = project;
-        if let Some(left) = self.gates.closed_for(host, Instant::now()) {
+        let name = project.to_string();
+        let now = Instant::now();
+        let left = [host, &name].map(|who| self.gates.closed_for(who, now));
+        if let Some(left) = left.into_iter().flatten().max() {
             return Err(Trouble::Wait(left));
         }
         let (url, variables) = match kind {
@@ -285,7 +330,6 @@ impl Forge {
         let ask = |token: &accounts::Token| {
             let transport = self.transport.as_ref();
             http::ask(transport, &url, token, query, variables.clone())
-                .and_then(|answer| read(&answer))
         };
         let token = self.accounts.token(*kind, host).ok_or(Trouble::Refused)?;
         let mut result = ask(&token);
@@ -295,15 +339,24 @@ impl Forge {
                 None => log::info!("{host} no longer accepts the account signed in to it"),
             }
         }
-        let wait = self.gates.note(host, result.as_ref().err(), Instant::now());
+        let answer = self.settle(host, result)?;
+        // The host answered, so an answer that's no use is down to this
+        // project. Others on the same host needn't wait for it.
+        self.settle(&name, read(&answer))
+    }
+
+    /// Notes how asking `who`, a host or a project, went. Trouble that a wait
+    /// may get past becomes one.
+    fn settle<T>(&self, who: &str, result: Result<T, Trouble>) -> Result<T, Trouble> {
+        let wait = self.gates.note(who, result.as_ref().err(), Instant::now());
         match (result, wait) {
             (Err(trouble), Some(wait)) => {
                 let seconds = wait.as_secs();
                 match trouble {
                     Trouble::Unreachable(why) => {
-                        log::info!("couldn't ask {host}, trying again in {seconds} s: {why}");
+                        log::info!("couldn't ask {who}, trying again in {seconds} s: {why}");
                     }
-                    _ => log::info!("{host} wants no more questions for {seconds} s"),
+                    _ => log::info!("{who} wants no more questions for {seconds} s"),
                 }
                 Err(Trouble::Wait(wait))
             }

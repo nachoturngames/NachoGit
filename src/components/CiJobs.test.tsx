@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 
 const job = (name: string, over: Partial<CiJob> = {}): CiJob => ({
   name,
+  project: "github.com/me/repo",
   group: "CI",
   state: "passed",
   note: null,
@@ -20,11 +21,16 @@ const job = (name: string, over: Partial<CiJob> = {}): CiJob => ({
   ...over,
 });
 
-function feed(state: CiState, jobs: CiJob[] = []) {
-  const answer: Jobs = { state, jobs, more: false, retryIn: null };
+function feed(state: CiState, jobs: CiJob[] = [], over: Partial<Jobs> = {}) {
+  const answer: Jobs = { state, jobs, more: false, retryIn: null, ...over };
   const ci = new CiFeed({
     states: (ids) =>
-      Promise.resolve({ available: true, states: Object.fromEntries(ids.map((id) => [id, state])), retryIn: null }),
+      Promise.resolve({
+        available: true,
+        states: Object.fromEntries(ids.map((id) => [id, state])),
+        incomplete: [],
+        retryIn: null,
+      }),
     jobs: () => Promise.resolve(answer),
     commitTime: () => 0,
   });
@@ -45,6 +51,30 @@ describe("CiJobs", () => {
     await user.click(test);
     expect(openUrl).toHaveBeenCalledWith("https://ci.example/test");
     expect(screen.getByRole("button", { name: /review/ })).toBeDisabled();
+  });
+
+  it("tells an empty list from one that hasn't come", async () => {
+    const { unmount } = render(<CiJobs ci={feed("passed")} id="c1" />);
+    expect(await screen.findByText("No jobs are listed for this commit.")).toBeVisible();
+    unmount();
+    render(<CiJobs ci={feed("passed", [], { retryIn: 30 })} id="c1" />);
+    expect(await screen.findByText("Can't get the jobs right now.")).toBeVisible();
+  });
+
+  it("keeps jobs with alike names apart, and says where each ran", async () => {
+    const errors = vi.spyOn(console, "error");
+    const jobs = [
+      job("test", { group: "CI/Linux" }),
+      job("Linux/test", { group: "CI" }),
+      job("test", { group: "CI/Linux", project: "github.com/team/repo" }),
+    ];
+    render(<CiJobs ci={feed("passed", jobs, { retryIn: 30 })} id="c1" />);
+    expect(await screen.findAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getAllByTitle(/github.com\/team\/repo/)).toHaveLength(1);
+    expect(screen.getByText("Some jobs may be missing.")).toBeVisible();
+    // React complains here about rows with the same key.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it("keeps a long list short until asked", async () => {

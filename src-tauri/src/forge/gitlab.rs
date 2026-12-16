@@ -110,6 +110,7 @@ fn job(node: &Value, host: &str) -> Option<CiJob> {
     };
     Some(CiJob {
         name: node["name"].as_str()?.to_owned(),
+        project: String::new(),
         group: text(&node["stage"]["name"]),
         state,
         note: (node["status"] == "MANUAL").then(|| "Waits to be started by hand".to_owned()),

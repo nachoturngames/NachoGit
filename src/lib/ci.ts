@@ -39,9 +39,12 @@ export function goodFor(state: CiState, age: number): number {
   }
 }
 
+/** What matters most first, when not everyone has answered. */
+const WEIGHT: Record<CiState, number> = { failed: 4, pending: 3, passed: 2, none: 1, local: 0 };
+
 interface Known {
   state: CiState;
-  /** When that was the answer. */
+  /** When that was the answer; -Infinity to ask again as soon as possible. */
   at: number;
   /** When it was first seen on a remote, having been local before; else 0. */
   pushed: number;
@@ -74,6 +77,8 @@ export class CiFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Don't ask before this, and when that was decided. */
   private hold = { until: 0, since: 0 };
+  /** Counts the times the refs moved. */
+  private refs = 0;
 
   constructor(private source: CiSource) {}
 
@@ -126,6 +131,7 @@ export class CiFeed {
 
   /** The refs moved, so a commit that was only local may have been pushed. */
   recheck() {
+    this.refs += 1;
     for (const known of this.known.values()) if (known.state === "local") known.at = -Infinity;
     this.later(SETTLE);
   }
@@ -149,6 +155,7 @@ export class CiFeed {
 
   private dueIn(id: string, now: number): number {
     const known = this.known.get(id);
+    // -Infinity plus a result that's good forever would be NaN.
     if (!known || known.at === -Infinity) return 0;
     return known.at + goodFor(known.state, this.age(id, now)) - now;
   }
@@ -160,7 +167,8 @@ export class CiFeed {
     // Nothing ran, or that isn't known yet.
     if (state === undefined || state === "none" || state === "local") return Infinity;
     const list = this.lists.get(this.open);
-    if (!list || list.answer.state !== state) return 0;
+    // With some missing, as soon as the wait is over.
+    if (!list || list.answer.retryIn !== null || list.answer.state !== state) return 0;
     // A commit that failed may have jobs still running.
     const unfinished = list.answer.jobs.some((j) => j.state === "running" || j.state === "waiting");
     return list.at + goodFor(unfinished ? "pending" : state, this.age(this.open, now)) - now;
@@ -190,21 +198,43 @@ export class CiFeed {
   }
 
   private async askStates(ids: string[]) {
-    const { available, states, retryIn } = await this.source.states(ids);
+    const refs = this.refs;
+    const { available, states, incomplete, retryIn } = await this.source.states(ids);
     if (!available) return this.holdFor(UNAVAILABLE);
-    // One that's left out for no reason won't be known next time either.
-    for (const id of ids) if (id in states || retryIn === null) this.learn(id, states[id] ?? "none");
+    const unsure = new Set(incomplete);
+    for (const id of ids) {
+      if (unsure.has(id)) this.learnSome(id, states[id]);
+      // One that's left out for no reason won't be known next time either.
+      else this.learn(id, states[id] ?? "none");
+      // It may have been pushed since this was asked.
+      if (states[id] === "local" && refs !== this.refs) this.expire(id);
+    }
     if (retryIn !== null) this.holdFor(retryIn * SECOND);
     this.tell();
   }
 
   private async askJobs(id: string) {
-    const answer = await this.source.jobs(id);
-    if (!answer) return this.holdFor(UNAVAILABLE);
+    let answer: CiJobs | null = null;
+    let wait = UNAVAILABLE;
+    try {
+      answer = await this.source.jobs(id);
+    } catch {
+      // The backend has logged why.
+      wait = BROKEN;
+    }
+    if (answer) wait = (answer.retryIn ?? 0) * SECOND;
+    else answer = { state: this.state(id) ?? "none", jobs: [], more: false, retryIn: wait / SECOND };
+
+    if (answer.retryIn === null) {
+      // The newest there is to know about the commit, too.
+      this.learn(id, answer.state);
+    } else {
+      this.holdFor(wait);
+      // Better the whole list from before than a part of the new one.
+      const before = this.lists.get(id)?.answer;
+      if (before && before.jobs.length > answer.jobs.length) answer = { ...before, retryIn: answer.retryIn };
+    }
     this.lists.set(id, { answer, at: Date.now() });
-    if (answer.retryIn !== null) this.holdFor(answer.retryIn * SECOND);
-    // The newest there is to know about the commit, too.
-    else this.learn(id, answer.state);
     this.tell();
   }
 
@@ -213,6 +243,20 @@ export class CiFeed {
     const now = Date.now();
     const pushed = before?.state === "local" && state !== "local" ? now : (before?.pushed ?? 0);
     this.known.set(id, { state, at: now, pushed });
+  }
+
+  /** Takes in what some remotes say about a commit, if anything, while others have yet to answer. */
+  private learnSome(id: string, state: CiState | undefined) {
+    const before = this.state(id);
+    // What they said last time may be what's missing now.
+    if (state !== undefined && (before === undefined || WEIGHT[state] > WEIGHT[before])) this.learn(id, state);
+    this.expire(id);
+  }
+
+  /** Has a commit asked about again as soon as possible, showing what's known until then. */
+  private expire(id: string) {
+    const known = this.known.get(id);
+    if (known) known.at = -Infinity;
   }
 
   private holdFor(ms: number) {

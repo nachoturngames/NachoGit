@@ -119,6 +119,7 @@ fn job(node: &Value) -> Option<CiJob> {
         };
         return Some(CiJob {
             name: name.to_owned(),
+            project: String::new(),
             group,
             state: check_run_state(node),
             note: None,
@@ -129,6 +130,7 @@ fn job(node: &Value) -> Option<CiJob> {
     }
     Some(CiJob {
         name: node["context"].as_str()?.to_owned(),
+        project: String::new(),
         group: None,
         state: match node["state"].as_str() {
             Some("SUCCESS") => JobState::Passed,

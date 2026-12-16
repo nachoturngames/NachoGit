@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { logError } from "../api";
 import { JOB_LABEL, jobCounts, jobDuration, type CiFeed } from "../lib/ci";
-import type { CiJob, JobState } from "../types";
+import type { CiJob, CiJobs as Jobs, JobState } from "../types";
 import { Icon } from "./Icon";
 
 /** How many jobs to list before the rest wait behind a button. */
@@ -25,12 +25,14 @@ export function CiJobs({ ci, id }: { ci: CiFeed; id: string }) {
         CI
         {jobs.length > 0 && <span className="muted"> · {jobCounts(jobs)}</span>}
       </h2>
-      {jobs.length === 0 && (
-        <p className="muted">{list?.retryIn != null ? "Can't get the jobs right now." : "Loading…"}</p>
-      )}
+      {jobs.length === 0 && <p className="muted">{whyEmpty(list)}</p>}
       <ul className="file-list">
         {shown.map((job) => (
-          <Job key={`${job.group}/${job.name}`} job={job} />
+          <Job
+            key={JSON.stringify([job.project, job.group, job.name])}
+            job={job}
+            project={jobs.some((j) => j.project !== job.project) ? job.project : null}
+          />
         ))}
       </ul>
       {shown.length < jobs.length && (
@@ -38,14 +40,24 @@ export function CiJobs({ ci, id }: { ci: CiFeed; id: string }) {
           Show {jobs.length - shown.length} more
         </button>
       )}
-      {list?.more && shown.length === jobs.length && <p className="muted">There are more jobs than these.</p>}
+      {jobs.length > 0 && shown.length === jobs.length && (list?.more || list?.retryIn != null) && (
+        <p className="muted">
+          {list.retryIn != null ? "Some jobs may be missing." : "There are more jobs than these."}
+        </p>
+      )}
     </section>
   );
 }
 
-function Job({ job }: { job: CiJob }) {
+function whyEmpty(list: Jobs | undefined): string {
+  if (!list) return "Loading…";
+  return list.retryIn === null ? "No jobs are listed for this commit." : "Can't get the jobs right now.";
+}
+
+/** `project` says where the job ran, when that isn't the same for all of them. */
+function Job({ job, project }: { job: CiJob; project: string | null }) {
   const { url } = job;
-  const details = [JOB_LABEL[job.state], job.group, job.note].filter(Boolean).join(" · ");
+  const details = [JOB_LABEL[job.state], job.group, project, job.note].filter(Boolean).join(" · ");
   return (
     <li>
       <button

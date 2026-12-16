@@ -47,6 +47,7 @@ function ciJobsOf(id: string) {
   const state = ciOf(id);
   const job = (name: string, how: string, minutes: number | null, group = "CI · push") => ({
     name,
+    project: "github.com/nachoturngames/NachoGit",
     group,
     state: how,
     note: null,
@@ -93,7 +94,8 @@ mockIPC(
         return trackedFiles();
       case "ci_states": {
         const ids = args.ids as unknown as string[];
-        return { available: true, states: Object.fromEntries(ids.map((id) => [id, ciOf(id)])), retryIn: null };
+        const states = Object.fromEntries(ids.map((id) => [id, ciOf(id)]));
+        return { available: true, states, incomplete: [], retryIn: null };
       }
       case "ci_jobs":
         return ciJobsOf(args.id);

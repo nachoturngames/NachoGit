@@ -534,9 +534,11 @@ export type CiState = "none" | "passed" | "pending" | "failed" | "local";
 export interface CiStates {
   /** Whether the repository is on GitHub or GitLab, with an account to ask there. */
   available: boolean;
-  /** By commit id. Commits that couldn't be asked about aren't in it. */
+  /** By commit id. */
   states: Record<string, CiState>;
-  /** In how many seconds to ask again, when not everything was answered. */
+  /** The commits not every remote has answered for. What `states` says about one, if anything, may change. */
+  incomplete: string[];
+  /** In how many seconds to ask about those again. */
   retryIn: number | null;
 }
 
@@ -547,6 +549,7 @@ export interface CiJobs {
   jobs: CiJob[];
   /** Whether there are more than are listed. */
   more: boolean;
+  /** In how many seconds to ask again, when some couldn't be read. */
   retryIn: number | null;
 }
 
@@ -555,6 +558,8 @@ export type JobState = "failed" | "warned" | "running" | "waiting" | "cancelled"
 /** One thing that ran on a commit. Mirrors `CiJob` in src-tauri/src/forge/mod.rs. */
 export interface CiJob {
   name: string;
+  /** Where it ran: the host and the project's path there. */
+  project: string;
   /** The workflow, stage or app it's part of. */
   group: string | null;
   state: JobState;

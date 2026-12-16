@@ -174,28 +174,28 @@ fn wait_for(limits: &HashMap<String, String>, now: Duration) -> Option<Duration>
     Some((wait + Duration::from_secs(1)).min(MAX_WAIT))
 }
 
-/// Which hosts to leave alone, and until when.
+/// Which hosts and projects to leave alone, and until when.
 #[derive(Default)]
 pub struct Gates(Mutex<HashMap<String, Gate>>);
 
 struct Gate {
     until: Instant,
-    /// Tries in a row that didn't reach it.
+    /// Tries in a row that got nowhere.
     failures: u32,
 }
 
 impl Gates {
-    /// How long `host` should still be left alone.
-    pub fn closed_for(&self, host: &str, now: Instant) -> Option<Duration> {
-        let until = self.lock().get(host)?.until;
+    /// How long `who` should still be left alone.
+    pub fn closed_for(&self, who: &str, now: Instant) -> Option<Duration> {
+        let until = self.lock().get(who)?.until;
         let left = until.checked_duration_since(now)?;
         (!left.is_zero()).then_some(left)
     }
 
-    /// Notes how asking `host` went, and returns how long to leave it alone.
-    pub fn note(&self, host: &str, trouble: Option<&Trouble>, now: Instant) -> Option<Duration> {
+    /// Notes how asking `who` went, and returns how long to leave it alone.
+    pub fn note(&self, who: &str, trouble: Option<&Trouble>, now: Instant) -> Option<Duration> {
         let mut gates = self.lock();
-        let failures = gates.get(host).map_or(0, |gate| gate.failures);
+        let failures = gates.get(who).map_or(0, |gate| gate.failures);
         let (wait, failures) = match trouble {
             Some(Trouble::Wait(wait)) => (*wait, 0),
             Some(Trouble::Unreachable(_)) => {
@@ -204,12 +204,12 @@ impl Gates {
             }
             // It did answer.
             _ => {
-                gates.remove(host);
+                gates.remove(who);
                 return None;
             }
         };
         let until = now + wait;
-        gates.insert(host.to_owned(), Gate { until, failures });
+        gates.insert(who.to_owned(), Gate { until, failures });
         Some(wait)
     }
 

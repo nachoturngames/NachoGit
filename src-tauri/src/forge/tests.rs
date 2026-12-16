@@ -251,3 +251,141 @@ fn lists_every_page_of_jobs_with_failures_first() {
         ]
     );
 }
+
+/// What GitHub answers about the commits in `query`: `state` for each.
+fn each(query: &str, state: &str) -> Value {
+    let count = query.matches(":object(").count();
+    let commits = (0..count).map(|i| {
+        let rollup = json!({ "statusCheckRollup": { "state": state } });
+        (format!("c{i}"), rollup)
+    });
+    let commits: serde_json::Map<String, Value> = commits.collect();
+    json!({ "data": { "repository": commits } })
+}
+
+#[test]
+fn says_which_commits_a_silent_remote_may_know_more_about() {
+    let (dir, pushed, _) = repo("forge-partial", "git@github.com:me/repo.git");
+    let upstream = "git@gitlab.com:team/repo.git";
+    git(&dir, &["remote", "add", "upstream", upstream]);
+    let hosts = &[(Kind::GitHub, "github.com"), (Kind::GitLab, "gitlab.com")];
+    let ids = [pushed.clone()];
+    for (said, expected) in [("SUCCESS", Some(CiState::Passed)), ("", None)] {
+        let (forge, _) = forge(hosts, move |url, query, _| {
+            if url.contains("gitlab.com") {
+                return Err("no route to host".to_owned());
+            }
+            Ok((200, each(query, said)))
+        });
+        let answer = forge.ci_states(&dir, &ids).unwrap();
+        assert_eq!(answer.states.get(&pushed).copied(), expected);
+        assert!(answer.incomplete.contains(&pushed));
+        assert!(answer.retry_in.is_some());
+    }
+}
+
+#[test]
+fn keeps_the_batches_that_were_answered() {
+    let (dir, pushed, _) = repo("forge-batches", "git@github.com:me/repo.git");
+    let (forge, asked) = forge(GITHUB, |_, query, _| {
+        if query.contains(&"f".repeat(40)) {
+            return Ok((429, Value::Null));
+        }
+        Ok((200, each(query, "SUCCESS")))
+    });
+    // One more than a batch. Any id will do, as only known local ones are left out.
+    let mut ids: Vec<String> = (1..github::BATCH).map(|i| format!("{i:040x}")).collect();
+    ids.push(pushed.clone());
+    ids.push("f".repeat(40));
+    let answer = forge.ci_states(&dir, &ids).unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert_eq!(answer.states.len(), github::BATCH);
+    assert_eq!(answer.states[&pushed], CiState::Passed);
+    assert_eq!(answer.incomplete, HashSet::from(["f".repeat(40)]));
+    assert_eq!(answer.retry_in, Some(60));
+}
+
+/// GitHub's answer with one page of jobs, all from one app.
+fn page(state: &str, jobs: &[(&str, &str, &str)], next: Option<&str>) -> Value {
+    let nodes: Vec<Value> = jobs
+        .iter()
+        .map(|(name, conclusion, started)| {
+            json!({
+                "name": name, "status": "COMPLETED", "conclusion": conclusion,
+                "startedAt": started, "checkSuite": { "app": { "name": "App" } }
+            })
+        })
+        .collect();
+    let info = json!({ "hasNextPage": next.is_some(), "endCursor": next });
+    json!({ "data": { "repository": { "commit": { "statusCheckRollup": {
+        "state": state, "contexts": { "pageInfo": info, "nodes": nodes }
+    } } } } })
+}
+
+#[test]
+fn keeps_the_pages_of_jobs_that_were_read() {
+    let (dir, pushed, _) = repo("forge-pages", "git@github.com:me/repo.git");
+    let (forge, _) = forge(GITHUB, |_, query, _| {
+        if query.contains("after:") {
+            return Ok((429, Value::Null));
+        }
+        let jobs = [("test", "FAILURE", "2026-01-01T01:00:00Z")];
+        Ok((200, page("FAILURE", &jobs, Some("Mg"))))
+    });
+    let found = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    assert_eq!(found.state, CiState::Failed);
+    assert_eq!(found.jobs.len(), 1);
+    assert!(found.more);
+    assert_eq!(found.retry_in, Some(60));
+}
+
+#[test]
+fn doesnt_take_a_forks_job_for_a_rerun_of_the_originals() {
+    let (dir, pushed, _) = repo("forge-same-jobs", "git@github.com:me/repo.git");
+    let upstream = "git@github.com:team/repo.git";
+    git(&dir, &["remote", "add", "upstream", upstream]);
+    let (forge, _) = forge(GITHUB, |_, _, variables| {
+        let (state, conclusion, started) = if variables["owner"] == "me" {
+            ("SUCCESS", "SUCCESS", "2026-01-01T02:00:00Z")
+        } else {
+            ("FAILURE", "FAILURE", "2026-01-01T01:00:00Z")
+        };
+        Ok((200, page(state, &[("test", conclusion, started)], None)))
+    });
+    let found = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    let listed: Vec<_> = found
+        .jobs
+        .iter()
+        .map(|job| (job.project.as_str(), job.state))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("github.com/team/repo", JobState::Failed),
+            ("github.com/me/repo", JobState::Passed),
+        ]
+    );
+}
+
+#[test]
+fn doesnt_leave_a_whole_host_alone_over_one_project() {
+    let (dir, pushed, _) = repo("forge-one-project", "git@github.com:me/repo.git");
+    let upstream = "git@github.com:team/repo.git";
+    git(&dir, &["remote", "add", "upstream", upstream]);
+    let (forge, asked) = forge(GITHUB, |_, query, variables| {
+        if variables["owner"] == "me" {
+            let errors = json!([{ "message": "Something went wrong" }]);
+            return Ok((200, json!({ "errors": errors })));
+        }
+        Ok((200, each(query, "FAILURE")))
+    });
+    let ids = [pushed.clone()];
+    for asks in [2, 3] {
+        let answer = forge.ci_states(&dir, &ids).unwrap();
+        assert_eq!(answer.states[&pushed], CiState::Failed);
+        assert!(answer.incomplete.contains(&pushed));
+        assert!(answer.retry_in.is_some());
+        // The one that had trouble isn't asked again yet; the other is.
+        assert_eq!(asked.lock().unwrap().len(), asks);
+    }
+}

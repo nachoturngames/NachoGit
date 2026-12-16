@@ -9,6 +9,7 @@ const DAY = 24 * 60 * MINUTE;
 
 const job = (name: string, state: CiJob["state"], over: Partial<CiJob> = {}): CiJob => ({
   name,
+  project: "github.com/me/repo",
   group: null,
   state,
   note: null,
@@ -24,7 +25,8 @@ function setUp(says: Record<string, CiState>, ages: Record<string, number> = {})
     Promise.resolve({
       available: true,
       states: Object.fromEntries(ids.filter((id) => id in says).map((id) => [id, says[id]])),
-      retryIn: null,
+      incomplete: [],
+        retryIn: null,
     }),
   );
   const jobs = vi.fn((id: string): Promise<CiJobs | null> =>
@@ -146,7 +148,7 @@ describe("CiFeed", () => {
 
   it("leaves it for a while when there's no one to ask, unless the user comes back", async () => {
     const { feed, states } = setUp({});
-    states.mockResolvedValue({ available: false, states: {}, retryIn: null });
+    states.mockResolvedValue({ available: false, states: {}, incomplete: [], retryIn: null });
     feed.want("a");
     await wait(4 * MINUTE);
     expect(states).toHaveBeenCalledTimes(1);
@@ -161,7 +163,7 @@ describe("CiFeed", () => {
 
   it("waits as long as it's told to, and keeps what did come", async () => {
     const { feed, states } = setUp({ a: "passed", b: "passed" });
-    states.mockResolvedValueOnce({ available: true, states: { a: "passed" }, retryIn: 30 });
+    states.mockResolvedValueOnce({ available: true, states: { a: "passed" }, incomplete: ["b"], retryIn: 30 });
     feed.want("a");
     feed.want("b");
     await wait(29 * SECOND);
@@ -170,6 +172,77 @@ describe("CiFeed", () => {
     expect(feed.state("b")).toBeUndefined();
     await wait(2 * SECOND);
     expect(feed.state("b")).toBe("passed");
+  });
+
+  it("asks again about a commit that only some remotes answered for, however old", async () => {
+    const { feed, states } = setUp({ a: "failed" }, { a: 30 * DAY });
+    states.mockResolvedValueOnce({ available: true, states: { a: "passed" }, incomplete: ["a"], retryIn: 30 });
+    feed.want("a");
+    await wait(SECOND);
+    expect(feed.state("a")).toBe("passed");
+    await wait(31 * SECOND);
+    expect(feed.state("a")).toBe("failed");
+    await wait(DAY);
+    expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't take a failure back because the remote that reported it is silent", async () => {
+    const { feed, states } = setUp({ a: "failed" });
+    feed.want("a");
+    await wait(SECOND);
+    states.mockResolvedValueOnce({ available: true, states: { a: "passed" }, incomplete: ["a"], retryIn: 30 });
+    await wait(MINUTE);
+    expect(states).toHaveBeenCalledTimes(2);
+    expect(feed.state("a")).toBe("failed");
+  });
+
+  it("doesn't trust that a commit is local if refs moved while asking", async () => {
+    const { feed, states } = setUp({ a: "passed" }, { a: 30 * DAY });
+    let answer: (states: CiStates) => void = () => {};
+    states.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    feed.want("a");
+    await wait(SECOND);
+    feed.recheck();
+    await wait(SECOND);
+    answer({ available: true, states: { a: "local" }, incomplete: [], retryIn: null });
+    await wait(SECOND);
+    expect(feed.state("a")).toBe("passed");
+    expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again for jobs that couldn't be read, however old the commit", async () => {
+    const { feed, jobs } = setUp({ a: "passed" }, { a: 30 * DAY });
+    const some = { state: "passed" as const, jobs: [job("one", "passed")], more: false };
+    jobs.mockResolvedValueOnce({ ...some, retryIn: 30 });
+    jobs.mockResolvedValueOnce({ ...some, jobs: [job("one", "passed"), job("two", "passed")], retryIn: null });
+    feed.openJobs("a");
+    await wait(SECOND);
+    expect(feed.jobs("a")).toMatchObject({ jobs: [{ name: "one" }], retryIn: 30 });
+    await wait(31 * SECOND);
+    expect(feed.jobs("a")).toMatchObject({ jobs: [{ name: "one" }, { name: "two" }], retryIn: null });
+    await wait(DAY);
+    expect(jobs).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a whole list of jobs when only part of it can be read again", async () => {
+    const { feed, jobs } = setUp({ a: "failed" });
+    const whole = [job("one", "failed"), job("two", "passed")];
+    jobs.mockResolvedValueOnce({ state: "failed", jobs: whole, more: false, retryIn: null });
+    feed.openJobs("a");
+    await wait(SECOND);
+    jobs.mockResolvedValueOnce({ state: "passed", jobs: [whole[1]], more: false, retryIn: 30 });
+    await wait(70 * SECOND);
+    expect(jobs).toHaveBeenCalledTimes(2);
+    expect(feed.jobs("a")).toMatchObject({ state: "failed", jobs: whole, retryIn: 30 });
+    expect(feed.state("a")).toBe("failed");
+  });
+
+  it("says so when the jobs can't be read at all", async () => {
+    const { feed, jobs } = setUp({ a: "passed" });
+    jobs.mockRejectedValueOnce(new Error("git is gone"));
+    feed.openJobs("a");
+    await wait(SECOND);
+    expect(feed.jobs("a")).toMatchObject({ jobs: [], retryIn: 60 });
   });
 
   it("doesn't hammer a backend that fails or leaves a commit out", async () => {
