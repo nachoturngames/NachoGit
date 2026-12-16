@@ -1,3 +1,4 @@
+mod forge;
 mod git;
 
 use std::collections::HashMap;
@@ -5,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use forge::{CiJobs, CiStates, Forge};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
@@ -109,7 +111,7 @@ async fn unstage_all(path: PathBuf) -> Result<(), String> {
     blocking(move || git::index::unstage_all(&path)).await
 }
 
-/// The versions of an image that a diff of it compares.
+/// The versions of an image that a diff of it compares, or that are in conflict.
 #[tauri::command]
 async fn diff_images(
     path: PathBuf,
@@ -368,25 +370,26 @@ async fn conflict_file(path: PathBuf, file: String) -> Result<ConflictFile, Stri
 }
 
 /// Saves a conflicted file's resolved text and stages it, if the file is
-/// still as it was read (`fingerprint`).
+/// still as it was read (`fingerprint`). Returns its new fingerprint.
 #[tauri::command]
 async fn resolve_conflict(
     path: PathBuf,
     file: String,
     text: String,
     fingerprint: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     blocking(move || git::conflict::resolve(&path, &file, &text, &fingerprint)).await
 }
 
-/// Resolves a conflicted file by taking one side's whole version.
+/// Resolves a conflicted file by taking one side's whole version. Returns
+/// its new fingerprint.
 #[tauri::command]
 async fn take_conflict_side(
     path: PathBuf,
     file: String,
     side: ConflictSide,
     fingerprint: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     blocking(move || git::conflict::take_side(&path, &file, side, &fingerprint)).await
 }
 
@@ -686,6 +689,28 @@ fn cancel_clone(clones: tauri::State<'_, Clones>, id: u64) {
     }
 }
 
+/// How CI went on the commits `ids`, for those that are on GitHub or GitLab.
+#[tauri::command]
+async fn ci_states(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    ids: Vec<String>,
+) -> Result<CiStates, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.ci_states(&path, &ids)).await
+}
+
+/// The CI jobs that ran on the commit `id`.
+#[tauri::command]
+async fn ci_jobs(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    id: String,
+) -> Result<Option<CiJobs>, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.ci_jobs(&path, &id)).await
+}
+
 /// Opens the folder holding NachoGit's log files, to attach one to a bug report.
 #[tauri::command]
 fn open_log_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -814,6 +839,7 @@ pub fn run() {
         .manage(Fetches::default())
         .manage(Searches::default())
         .manage(Watches::default())
+        .manage(Arc::new(Forge::default()))
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
@@ -930,6 +956,8 @@ pub fn run() {
             clone_repo,
             check_clone_target,
             cancel_clone,
+            ci_states,
+            ci_jobs,
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

@@ -215,8 +215,12 @@ export interface RepoOperation {
   kind: OperationKind;
   /** A rebase's branch; null for the others, or a rebase of a detached HEAD. */
   branch: string | null;
-  /** The commit message so far (first line), such as "Merge branch 'feature'"; null for a rebase. */
+  /** The commit message so far (first line), such as "Merge branch 'feature'"; for a rebase, of the commit it stopped on. */
   message: string | null;
+  /** The commit being merged, replayed, copied or reverted; null for a rebase that stopped between commits. */
+  commit?: string | null;
+  /** The commit a rebase replays onto; null for the others. */
+  onto?: string | null;
   /** A rebase's position: the commit it stopped on (from 1) and how many it replays. */
   step: number | null;
   total: number | null;
@@ -272,9 +276,11 @@ export type OperationStep = "continue" | "skip" | "abort";
 
 // Mirrors src-tauri/src/git/conflict.rs.
 
-/** A run of lines both sides agree on, or a conflict between them. */
+/** A run of lines both sides agree on, one settled though they differ, or a conflict. */
 export type ConflictRegion =
   | { kind: "common"; lines: string[] }
+  /** `lines` is the result: a side's own when git merged it from there, or neither's when edited by hand. */
+  | { kind: "merged"; lines: string[]; ours: string[]; theirs: string[] }
   | {
       kind: "conflict";
       ours: string[];
@@ -292,20 +298,35 @@ export interface ConflictFile {
   /** Whether each side has the file; false for a side that deleted it. */
   inOurs: boolean;
   inTheirs: boolean;
+  /** Whether the common ancestor has it; if so, a side without it deleted it. */
+  inBase: boolean;
   /** The path is a submodule, which can't be resolved in the app. */
   submodule: boolean;
   /** The working file split at its conflict markers; null when it can't be edited in the app. */
   regions: ConflictRegion[] | null;
   /** Why `regions` is null. */
   reason: string | null;
+  /** What to say about each side when one has to be taken whole. */
+  versions: { ours: ConflictVersion; theirs: ConflictVersion } | null;
+  /** Every line ends in CRLF. Where only some do, those lines keep their "\r". */
   crlf: boolean;
   /** The file ends with a line break. */
   finalNewline: boolean;
+  /** When the file ends in a conflict: whether each side ends with a line break. */
+  sideNewlines: { ours: boolean; theirs: boolean } | null;
   /** Identifies what the working path held as read; saving and taking a side check it hasn't changed since. */
   fingerprint: string;
 }
 
-/** Which side of a conflict to take for a whole file. */
+/** One side's version of a file that can't be mixed line by line. */
+export interface ConflictVersion {
+  /** In bytes; null when this side doesn't have the file. */
+  size: number | null;
+  /** The last commit on this side that changed or deleted it. */
+  changed: { summary: string; time: number } | null;
+}
+
+/** One side of a conflict. */
 export type ConflictSide = "ours" | "theirs";
 
 /** What to check out: a local branch, a remote branch (tracked locally), or a detached commit. */
@@ -547,3 +568,51 @@ export type UndoStep =
     }
   | { kind: "createTag"; name: string; id: string }
   | { kind: "deleteTag"; name: string; id: string };
+
+/**
+ * How CI went on a commit, all of it taken together. "none" if nothing ran, and "local" if the
+ * commit isn't on a remote yet. Mirrors `CiState` in src-tauri/src/forge/mod.rs.
+ */
+export type CiState = "none" | "passed" | "pending" | "failed" | "local";
+
+/** Mirrors `CiStates` in src-tauri/src/forge/mod.rs. */
+export interface CiStates {
+  /** Whether the repository is on GitHub or GitLab, with an account to ask there. */
+  available: boolean;
+  /** By commit id. */
+  states: Record<string, CiState>;
+  /** The commits not every remote has answered for. What `states` says about one, if anything, may change. */
+  incomplete: string[];
+  /** In how many seconds to ask about those again. */
+  retryIn: number | null;
+}
+
+/** Mirrors `CiJobs` in src-tauri/src/forge/mod.rs. */
+export interface CiJobs {
+  state: CiState;
+  /** The ones that need a look first. */
+  jobs: CiJob[];
+  /** Whether there are more than are listed. */
+  more: boolean;
+  /** In how many seconds to ask again, when some couldn't be read. */
+  retryIn: number | null;
+}
+
+export type JobState = "failed" | "warned" | "running" | "waiting" | "cancelled" | "passed" | "skipped";
+
+/** One thing that ran on a commit. Mirrors `CiJob` in src-tauri/src/forge/mod.rs. */
+export interface CiJob {
+  name: string;
+  /** Where it ran: the host and the project's path there. */
+  project: string;
+  /** The workflow, stage or app it's part of. */
+  group: string | null;
+  state: JobState;
+  /** What it says about itself. */
+  note: string | null;
+  /** Its log, always a web address. */
+  url: string | null;
+  /** When it started and finished, in ISO 8601. */
+  started: string | null;
+  finished: string | null;
+}

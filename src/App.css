@@ -68,6 +68,13 @@
   --ours-bg: rgb(100 181 246 / 0.1);
   --theirs: #f5b82e;
   --theirs-bg: rgb(245 184 46 / 0.1);
+  --ours-strong: rgb(100 181 246 / 0.24);
+  --theirs-strong: rgb(245 184 46 / 0.24);
+  --ours-word: rgb(100 181 246 / 0.34);
+  --theirs-word: rgb(245 184 46 / 0.34);
+  --conflict-open-bg: rgb(229 115 115 / 0.13);
+  --typed-bg: rgb(255 255 255 / 0.06);
+  --filler: rgb(255 255 255 / 0.035);
   --conflict-open: rgb(229 115 115 / 0.6);
   --conflict-done: rgb(129 199 132 / 0.6);
 
@@ -146,6 +153,13 @@
   --ours-bg: rgb(21 101 192 / 0.08);
   --theirs: #94570a;
   --theirs-bg: rgb(232 163 23 / 0.12);
+  --ours-strong: rgb(21 101 192 / 0.18);
+  --theirs-strong: rgb(232 163 23 / 0.3);
+  --ours-word: rgb(21 101 192 / 0.24);
+  --theirs-word: rgb(232 163 23 / 0.42);
+  --conflict-open-bg: rgb(192 57 43 / 0.08);
+  --typed-bg: rgb(0 0 0 / 0.05);
+  --filler: rgb(0 0 0 / 0.035);
   --conflict-open: rgb(192 57 43 / 0.5);
   --conflict-done: rgb(59 122 30 / 0.5);
 
@@ -1071,6 +1085,121 @@ body.ref-dragging * {
   color: var(--muted);
 }
 
+/* ---------- CI ---------- */
+
+.ci-cell {
+  display: flex;
+  justify-content: center;
+}
+
+.ci-slot,
+.ci-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.ci-mark {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+
+.ci-mark.passed {
+  color: var(--ok);
+}
+
+.ci-mark.failed {
+  color: var(--danger);
+}
+
+.ci-mark.pending,
+.ci-mark.running,
+.ci-mark.warned {
+  color: var(--mod);
+}
+
+/* A dot for what has neither passed nor failed. */
+.ci-mark:empty::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.ci-mark.waiting::after,
+.ci-mark.cancelled::after,
+.ci-mark.skipped::after {
+  background: none;
+  border: 1.5px solid currentcolor;
+}
+
+.item > .ci-slot {
+  margin-left: auto;
+}
+
+.item > .item-meta + .ci-slot {
+  margin-left: 0;
+}
+
+.ci-jobs {
+  font-size: 12px;
+}
+
+.ci-jobs p {
+  margin: 0;
+}
+
+.file-list .ci-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 1px 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ci-job:disabled {
+  cursor: default;
+}
+
+.ci-job:hover:not(:disabled) .ci-job-name {
+  text-decoration: underline;
+}
+
+.ci-job-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ci-job-group,
+.ci-job-time {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.ci-job-group {
+  flex-shrink: 4;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ci-job-time {
+  margin-left: auto;
+}
+
+.ci-more {
+  padding: 2px 0 0 20px;
+}
+
 /* ---------- WIP row ---------- */
 
 .commit-row.wip {
@@ -1704,170 +1833,951 @@ kbd {
   text-align: center;
 }
 
-/* ---------- Conflict editor ---------- */
+/* ---------- Conflict resolver ---------- */
 
-/* A quieter button for taking one side of the whole file. */
-.secondary-btn {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+/* It takes the window over; what's behind it keeps its place and size. */
+.shell.resolving {
+  grid-template-rows: 0 auto minmax(0, 1fr) 0;
+}
+
+.shell.resolving > :is(.toolbar, .sidebar, .graph, .details, .panel-resizer, .status-bar) {
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.resolver {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  z-index: 5;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 236px minmax(0, 1fr);
+  min-height: 0;
   background: var(--bg);
-  font-size: 11px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.resolve-top,
+.resolve-filebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.resolve-top {
+  grid-column: 1 / -1;
+  background: var(--toolbar);
+}
+
+.resolve-title,
+.resolve-cut {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.resolve-title code {
+  font-size: 12px;
   font-weight: 600;
+}
+
+.resolve-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.secondary-btn:hover:not(:disabled) {
+.resolve-btn:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.secondary-btn:disabled {
-  opacity: 0.5;
+.resolve-btn:disabled {
+  opacity: 0.45;
   cursor: default;
 }
 
-.conflict-common {
-  margin: 0 12px;
+.resolve-btn.icon-only {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
 }
 
-.conflict-common .line td,
-.conflict-base .line td {
-  color: var(--muted);
+.resolve-btn.abort {
+  border-color: var(--danger);
+  background: none;
+  color: var(--danger);
 }
 
-.conflict-fold {
+.resolve-btn.go,
+.resolve-btn.go:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--status-added);
+  color: var(--on-status);
+  font-weight: 600;
+}
+
+.resolve-btn.go:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.resolver :is(button, input):focus-visible {
+  outline: 2px solid var(--text-soft);
+  outline-offset: 1px;
+}
+
+/* The files, with how far each is. */
+
+.resolve-files {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.resolve-files header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 12px 12px 10px;
+}
+
+.resolve-progress {
+  flex-basis: 100%;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--chip);
+  overflow: hidden;
+}
+
+.resolve-progress i {
   display: block;
-  margin: 2px 6px;
-  font-size: 12px;
+  height: 100%;
+  background: var(--status-added);
+  transition: width 0.2s;
 }
 
-.hunk.conflict {
+.resolve-files ul {
+  flex: 1;
+  margin: 0;
+  padding: 0 6px 8px;
+  overflow: auto;
+  list-style: none;
+}
+
+.resolve-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.resolve-file:hover {
+  background: var(--hover);
+}
+
+.resolve-file[aria-current="true"] {
+  background: var(--selected);
+}
+
+.resolve-names {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.resolve-names span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.resolve-names .muted,
+.resolve-n {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.resolve-state {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--status-added);
+  border-radius: 50%;
+}
+
+.resolve-state.open {
   border-color: var(--conflict-open);
 }
 
-.hunk.conflict.resolved {
-  border-color: var(--conflict-done);
+.resolve-state.done {
+  background: var(--status-added);
+  color: var(--on-status);
 }
 
-.pick-btn {
-  padding: 1px 8px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--bg);
-  font-size: 11px;
-  cursor: pointer;
-}
+/* One file. */
 
-.pick-btn:hover:not(:disabled) {
-  background: var(--hover);
-}
-
-.pick-btn.on {
-  border-color: var(--brand);
-  color: var(--brand);
-}
-
-.pick-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.conflict-sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--border);
-}
-
-.conflict-side {
+.resolve-work,
+.resolve-merge {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
-.conflict-side + .conflict-side {
-  border-left: 1px solid var(--border);
+.resolve-left,
+.resolve-open {
+  color: var(--danger);
+  white-space: nowrap;
 }
 
-.conflict-side-title {
-  display: block;
-  padding: 3px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.conflict-side-title .muted {
-  margin-left: 4px;
-  font-family: var(--mono);
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.conflict-side.ours .conflict-side-title {
-  color: var(--ours);
-}
-
-.conflict-side.theirs .conflict-side-title {
-  color: var(--theirs);
-}
-
-.line.ours {
-  background: var(--ours-bg);
-}
-
-.line.theirs {
-  background: var(--theirs-bg);
-}
-
-.conflict-empty {
-  margin: 0;
-  padding: 0 8px 4px;
-  font-size: 12px;
-  font-style: italic;
-}
-
-.conflict-base {
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-}
-
-.conflict-base summary {
-  padding: 3px 8px;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.conflict-result {
-  display: block;
-  border-top: 1px solid var(--border);
-}
-
-.conflict-result .conflict-side-title {
+.resolve-ready {
   color: var(--ok);
+  white-space: nowrap;
 }
 
-.conflict-result textarea {
-  display: block;
-  width: 100%;
-  padding: 4px 8px;
-  border: none;
-  background: var(--bg);
-  color: var(--text);
-  font: 12px/1.5 var(--mono);
-  resize: vertical;
+.resolve-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--error-border);
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.resolve-notice span {
+  white-space: pre-wrap;
   user-select: text;
   -webkit-user-select: text;
 }
 
-.conflict-result textarea:focus {
-  outline: 1px solid var(--brand);
-  outline-offset: -1px;
+.resolve-notice .resolve-btn {
+  color: var(--text);
 }
 
-.conflict-reset {
-  padding: 2px 8px 4px;
+.resolve-empty {
+  margin: 0;
+  padding: 24px;
+}
+
+.resolve-sides {
+  display: grid;
+  flex: none;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 90px;
+}
+
+.resolve-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.resolve-side + .resolve-side {
+  border-left: 1px solid var(--border);
+}
+
+.resolve-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px 0 8px;
+  border-top: 2px solid var(--ours);
+  border-bottom: 1px solid var(--border);
+  background: var(--toolbar);
+}
+
+.resolve-side.theirs .resolve-side-head {
+  border-top-color: var(--theirs);
+}
+
+.resolve-side-head label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.resolve-side-head strong,
+.resolve-side-head .muted {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.resolve-side-head .muted {
+  flex-shrink: 4;
   font-size: 12px;
+}
+
+:is(.resolve-side, .resolve-card).ours strong,
+.resolve-name.ours {
+  color: var(--ours);
+}
+
+:is(.resolve-side, .resolve-card).theirs strong,
+.resolve-name.theirs {
+  color: var(--theirs);
+}
+
+.resolve-badge {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--ours);
+  color: var(--bg);
+  font: 700 10px/1 var(--mono);
+}
+
+.resolve-badge.theirs {
+  background: var(--theirs);
+}
+
+.resolver input:is([type="checkbox"], [type="radio"]) {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1.5px solid var(--ours);
+  border-radius: 3px;
+  background: var(--bg);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.resolver input[type="radio"] {
+  border-radius: 50%;
+}
+
+.resolver .theirs input {
+  border-color: var(--theirs);
+}
+
+.resolver input:is(:checked, [type="checkbox"]:indeterminate) {
+  background: var(--ours);
+}
+
+.resolver .theirs input:is(:checked, [type="checkbox"]:indeterminate) {
+  background: var(--theirs);
+}
+
+.resolver input[type="checkbox"]:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.resolver input[type="checkbox"]:indeterminate::after {
+  content: "";
+  width: 8px;
+  height: 2px;
+  margin: 0;
+  border: none;
+  background: var(--bg);
+  transform: none;
+}
+
+.resolver input[type="radio"]:checked::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+/* Code. Row heights match ROW and HEAD in lib/conflict.ts. */
+
+.resolve-code {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font: 12px/20px var(--mono);
+  font-variant-ligatures: none;
+}
+
+.resolve-lines {
+  position: relative;
+  min-height: 100%;
+}
+
+.resolve-region,
+.resolve-line,
+.resolve-filler {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.resolve-line {
+  display: flex;
+  height: 20px;
+}
+
+.resolve-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  width: 62px;
+  padding: 0 8px 0 10px;
+  background: var(--bg);
+  color: var(--line-number);
+}
+
+.resolve-gutter i,
+.resolve-mark i {
+  flex: 1;
+  font-style: normal;
+  text-align: right;
+}
+
+.resolve-text {
+  flex: 1;
+  padding: 0 16px 0 8px;
+  white-space: pre;
+  tab-size: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.resolve-text mark {
+  border-radius: 2px;
+  background: var(--ours-word);
+  color: inherit;
+}
+
+.theirs .resolve-text mark {
+  background: var(--theirs-word);
+}
+
+/* Keeps the sides level where one has fewer lines. */
+.resolve-filler {
+  bottom: 0;
+  display: flex;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--filler) 5px 7px);
+}
+
+.resolve-filler .resolve-gutter {
+  background: none;
+}
+
+.ours :is(.merged, .conflict) .resolve-text {
+  background: var(--ours-bg);
+}
+
+.theirs :is(.merged, .conflict) .resolve-text {
+  background: var(--theirs-bg);
+}
+
+.ours .merged .resolve-gutter {
+  box-shadow: inset 3px 0 var(--ours);
+}
+
+.theirs .merged .resolve-gutter {
+  box-shadow: inset 3px 0 var(--theirs);
+}
+
+.resolve-region.conflict .resolve-gutter {
+  box-shadow: inset 3px 0 var(--conflict-open);
+}
+
+.resolve-region.conflict.done .resolve-gutter {
+  box-shadow: inset 3px 0 var(--conflict-done);
+}
+
+.resolve-region.current .resolve-line .resolve-gutter {
+  background: var(--chip-hover);
+}
+
+.resolve-region.current::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: solid var(--muted);
+  border-width: 1px 0;
+  pointer-events: none;
+}
+
+.resolve-line:is(.head, .pickable) {
+  cursor: pointer;
+}
+
+.resolve-line.head {
+  height: 24px;
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.ours .resolve-line.head .resolve-text {
+  color: var(--ours);
+}
+
+.theirs .resolve-line.head .resolve-text {
+  color: var(--theirs);
+}
+
+.resolve-region.done .resolve-line.pickable:not(.on) .resolve-text {
+  background: none;
+  color: var(--muted);
+}
+
+.resolve-region.done .resolve-line:not(.on) mark {
+  background: none;
+}
+
+.ours .resolve-line.on .resolve-text,
+.ours .resolve-line:is(.head, .pickable):hover .resolve-text {
+  background: var(--ours-strong);
+}
+
+.theirs .resolve-line.on .resolve-text,
+.theirs .resolve-line:is(.head, .pickable):hover .resolve-text {
+  background: var(--theirs-strong);
+}
+
+/* Between the sides and the result. */
+
+.resolve-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 40px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--toolbar);
+}
+
+.resolve-bar h2 {
+  margin: 0 8px 0 0;
+  font-size: 13px;
+}
+
+.resolve-bar .resolve-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.resolve-bar .resolve-btn.icon-only {
+  width: 24px;
+  padding: 0;
+}
+
+.resolve-grip {
+  position: absolute;
+  inset: -4px 0 auto;
+  z-index: 3;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.resolve-grip:hover {
+  background: var(--border);
+}
+
+.resolve-count {
+  white-space: nowrap;
+}
+
+.resolve-space {
+  flex: 1;
+}
+
+.resolve-makeup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.resolve-original {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 12px;
+  z-index: 6;
+  max-width: calc(100% - 24px);
+  max-height: 240px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shadow);
+  overflow: auto;
+}
+
+.resolve-original pre {
+  margin: 0;
+  font: 12px/20px var(--mono);
+  tab-size: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The result: a text box over the rows that say where lines came from. */
+
+.resolve-result {
+  min-height: 80px;
+}
+
+.resolve-editor {
+  display: flex;
+}
+
+.resolve-result-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  width: 62px;
+  background: var(--bg);
+}
+
+.resolve-mark {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px 0 10px;
+  color: var(--line-number);
+}
+
+.resolve-mark.open {
+  box-shadow: inset 3px 0 var(--conflict-open);
+}
+
+.resolve-mark.done {
+  box-shadow: inset 3px 0 var(--conflict-done);
+}
+
+.resolve-mark.current {
+  background: var(--chip-hover);
+}
+
+.resolve-mark .resolve-badge {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 9px;
+}
+
+.resolve-typed {
+  display: grid;
+  color: var(--text-soft);
+}
+
+.resolve-paper {
+  position: relative;
+  flex: 1;
+}
+
+.resolve-tint {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 20px;
+  padding: 0 8px;
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  white-space: pre;
+}
+
+.resolve-tint.ours {
+  background: var(--ours-bg);
+}
+
+.resolve-tint.theirs {
+  background: var(--theirs-bg);
+}
+
+.resolve-tint:is(.typed, .none) {
+  background: var(--typed-bg);
+  color: var(--muted);
+}
+
+.resolve-tint.ask {
+  background: var(--conflict-open-bg);
+  color: var(--danger);
+}
+
+.resolve-tint.first {
+  border-top: 1px solid var(--muted);
+}
+
+.resolve-tint.last {
+  border-bottom: 1px solid var(--muted);
+}
+
+.resolve-paper textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 16px 0 8px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-variant-ligatures: none;
+  white-space: pre;
+  tab-size: 2;
+  resize: none;
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.resolve-paper textarea:focus {
+  outline: none;
+}
+
+.resolve-result:focus-within {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+/* Files where one side is taken whole. */
+
+.resolve-whole {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px;
+  overflow: auto;
+}
+
+.resolve-whole > p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.resolve-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+}
+
+.resolve-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.resolve-card:hover {
+  background: var(--hover);
+}
+
+.resolve-card.ours {
+  border-top: 2px solid var(--ours);
+}
+
+.resolve-card.theirs {
+  border-top: 2px solid var(--theirs);
+}
+
+.resolve-card.ours.on {
+  border-color: var(--ours);
+  box-shadow: 0 0 0 1px var(--ours);
+}
+
+.resolve-card.theirs.on {
+  border-color: var(--theirs);
+  box-shadow: 0 0 0 1px var(--theirs);
+}
+
+.resolve-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.resolve-verb {
+  white-space: nowrap;
+}
+
+.resolve-card footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.resolve-facts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 160px;
+  padding: 16px;
+  background: var(--bg);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* On a checkerboard, so transparent parts show. */
+.resolve-facts img {
+  max-width: 100%;
+  max-height: 40vh;
+  background: repeating-conic-gradient(var(--hover) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px;
+}
+
+.resolve-big {
+  color: var(--text-soft);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.resolve-preview {
+  max-height: 300px;
+  background: var(--bg);
+}
+
+.resolve-preview-lines {
+  width: max-content;
+  min-width: 100%;
+}
+
+.resolve-preview-lines div {
+  display: flex;
+  height: 20px;
+}
+
+.resolve-preview-lines i {
+  flex: none;
+  width: 46px;
+  color: var(--line-number);
+  font-style: normal;
+  text-align: right;
+}
+
+.resolve-preview-lines span {
+  flex: 1;
+  margin-left: 8px;
+  padding: 0 16px 0 8px;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.ours .resolve-preview-lines .own span {
+  background: var(--ours-bg);
+}
+
+.theirs .resolve-preview-lines .own span {
+  background: var(--theirs-bg);
+}
+
+.resolve-editor-way {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* After the last file. */
+
+.resolve-finish {
+  flex: 1;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 40px 24px;
+  overflow: auto;
+}
+
+.resolve-finish h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+
+.resolve-finish ul {
+  margin: 20px 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.resolve-finish li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.resolve-finish .go {
+  height: 34px;
+  padding: 0 16px;
 }
 
 /* ---------- Welcome ---------- */

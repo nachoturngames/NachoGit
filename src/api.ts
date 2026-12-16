@@ -5,6 +5,8 @@ import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
   Blame,
   CheckoutTarget,
+  CiJobs,
+  CiStates,
   CloneProgress,
   CommitDetails,
   ConflictFile,
@@ -270,6 +272,11 @@ export function diffImages(path: string, target: DiffTarget): Promise<ImageVersi
   return invoke("diff_images", { path, file: target.file, oldFile: target.oldFile, source });
 }
 
+/** Both sides of an image in conflict, or resolved since: `old` is ours and `new` is theirs. */
+export function conflictImages(path: string, file: string): Promise<ImageVersions> {
+  return invoke("diff_images", { path, file, oldFile: null, source: { kind: "conflict" } });
+}
+
 /** The commits that changed `file`, newest first, following renames. */
 export function fileHistory(path: string, file: string): Promise<FileHistory> {
   return invoke("file_history", { path, file });
@@ -471,21 +478,22 @@ export function resolveOperation(path: string, kind: OperationKind, step: Operat
   return invoke("resolve_operation", { path, kind, step });
 }
 
-/** Reads a conflicted file for the conflict editor. */
+/** Reads a file in conflict, or one resolved since, for the conflict resolver. */
 export function conflictFile(path: string, file: string): Promise<ConflictFile> {
   return invoke("conflict_file", { path, file });
 }
 
 /**
- * Saves a conflicted file's resolved text (lines joined with "\n") and stages
- * it. Fails if the file changed since it was read with `fingerprint`.
+ * Saves a conflicted file's resolved text, line breaks and all, and stages
+ * it. Fails if the file changed since it was read with `fingerprint`. Gives
+ * the new fingerprint, for saving it again.
  */
-export function resolveConflict(path: string, file: string, text: string, fingerprint: string): Promise<void> {
+export function resolveConflict(path: string, file: string, text: string, fingerprint: string): Promise<string> {
   return invoke("resolve_conflict", { path, file, text, fingerprint });
 }
 
-/** Resolves a conflicted file by taking one side's whole version, and stages it. */
-export function takeConflictSide(path: string, file: string, side: ConflictSide, fingerprint: string): Promise<void> {
+/** Resolves a conflicted file by taking one side's whole version, and stages it. Gives the new fingerprint. */
+export function takeConflictSide(path: string, file: string, side: ConflictSide, fingerprint: string): Promise<string> {
   return invoke("take_conflict_side", { path, file, side, fingerprint });
 }
 
@@ -559,6 +567,16 @@ export function pull(path: string, mode: PullMode, branch: string | null = null)
  */
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });
+}
+
+/** How CI went on the commits `ids`. Having no one to ask, or no connection, isn't an error. */
+export function ciStates(path: string, ids: string[]): Promise<CiStates> {
+  return invoke("ci_states", { path, ids });
+}
+
+/** What ran on the commit `id`, or null when there's no one to ask. */
+export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
+  return invoke("ci_jobs", { path, id });
 }
 
 /** Opens the folder with NachoGit's log files, for attaching one to a bug report. */

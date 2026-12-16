@@ -7,6 +7,8 @@ NachoGit's UI is designed on the Claude canvas, and each canvas's source lives h
 | `main-window/` | [NachoGit main window](https://claude.ai/artifact/KhWdBnjQgKps5g93er6qc3) | The main window in the Ember style, plus five directions we set aside |
 | `top-bar/` | [NachoGit top bar directions](https://claude.ai/artifact/LGLVKu2bLoC44dUTW8SzhJ) | The v0.2 top bar and four replacements. B, one sync button, is the one the app uses |
 
+`conflict-resolver/` isn't a canvas. Its `index.html` is a working mockup of the merge conflict resolver, published as [NachoGit conflict resolver mockup](https://claude.ai/artifact/LxdNzbF1Ett3mwrYVDZx85). Open the file in a browser to try it.
+
 ## Style: Ember
 
 Ember is NachoGit's style, chosen on 2026-12-11: graphite panels, an amber accent, Inter for text and JetBrains Mono for ids and diffs. Its colors are the `ember` entry in `LOOKS` in `main-window/project/Main.dc.html`, and they match the CSS custom properties in the `:root` block at the top of `src/App.css` (`--bg`, `--panel`, `--brand` and the rest).
