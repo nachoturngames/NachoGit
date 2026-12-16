@@ -63,6 +63,16 @@ const PATHS = {
       <path d="M18 10c0 4-6 3-11.5 7.5" />
     </>
   ),
+  pullRequest: (
+    <>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="19" r="2" />
+      <path d="M6 7v10" />
+      <path d="M18 17V9a4 4 0 0 0-4-4h-3" />
+      <path d="M13.5 2.5L11 5l2.5 2.5" />
+    </>
+  ),
   stash: (
     <>
       <path d="M4 8h16v11H4z" />

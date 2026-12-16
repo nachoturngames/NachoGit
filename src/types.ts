@@ -677,3 +677,64 @@ export interface CiJob {
   started: string | null;
   finished: string | null;
 }
+
+/** An open pull request, or a merge request on GitLab. Mirrors `PullRequest` in src-tauri/src/forge/pulls.rs. */
+export interface PullRequest {
+  kind: ForgeKind;
+  /** Where it would be merged: the host and the project's path there. */
+  project: string;
+  number: number;
+  title: string;
+  url: string;
+  draft: boolean;
+  author: string | null;
+  /** The branch it would merge, and the one it would go into. */
+  branch: string;
+  base: string;
+  /** The newest commit on `branch`. */
+  head: string;
+  /** The project `branch` is in, when that's another; null also when it's gone. */
+  fork: string | null;
+  /** The remote that has `branch`, if one of this repository's does. */
+  remote: string | null;
+  /** In ISO 8601. */
+  updated: string;
+}
+
+/** Mirrors `PullRequests` in src-tauri/src/forge/pulls.rs. */
+export interface PullRequests {
+  /** What the project that new ones go to is on; null if it's on neither, or there's no account to ask with. */
+  kind: ForgeKind | null;
+  signIn: AccountPage | null;
+  /** The most recently updated first. */
+  list: PullRequest[];
+  /** Whether there are more than are listed. */
+  more: boolean;
+  /** In how many seconds to ask again, when some couldn't be read. */
+  retryIn: number | null;
+}
+
+/** What to start a new pull request with. Mirrors `PullDraft` in src-tauri/src/forge/pulls.rs. */
+export interface PullDraft {
+  kind: ForgeKind;
+  /** Where it goes: the host and the project's path there. */
+  project: string;
+  branch: string;
+  /** The branches it could go into, and the usual one. */
+  bases: string[];
+  base: string;
+  title: string;
+  body: string;
+  /** The remote the branch is pushed to first, if that has commits to get. */
+  push: { remote: string; commits: number; isNew: boolean } | null;
+  /** The page to make it on instead. */
+  url: string;
+}
+
+/** A pull request to make from the branch a `PullDraft` is for. Mirrors `NewPull` in src-tauri/src/forge/pulls.rs. */
+export interface NewPull {
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+}

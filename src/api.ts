@@ -3,7 +3,9 @@ import { homeDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
+  Account,
   Blame,
+  BusyTerminal,
   CheckoutTarget,
   CiJobs,
   CiStates,
@@ -15,27 +17,29 @@ import type {
   DiffTarget,
   FileDiff,
   FileHistory,
-  Account,
   ForgeKind,
   GitLabHost,
   HunkPick,
   ImageVersions,
+  Integration,
   LfsInfo,
+  NewPull,
   NewRepo,
   NewWorktree,
-  Integration,
-  BusyTerminal,
   OperationKind,
   OperationStep,
+  PullDraft,
   PullMode,
+  PullRequest,
+  PullRequests,
   RebasePlan,
   RefList,
   RepoChange,
   RepoSnapshot,
   ResetMode,
+  SearchKind,
   SignInPrompt,
   SignInResult,
-  SearchKind,
   SubmoduleInfo,
   SuggestedCommand,
   TerminalExit,
@@ -638,6 +642,26 @@ export function ciStates(path: string, ids: string[]): Promise<CiStates> {
 /** What ran on the commit `id`, or null when there's no one to ask. */
 export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
   return invoke("ci_jobs", { path, id });
+}
+
+/** The open pull requests of the repository's projects on GitHub and GitLab. */
+export function pullRequests(path: string): Promise<PullRequests> {
+  return invoke("pull_requests", { path });
+}
+
+/** What to start a pull request from `branch` with. Rejects with the reason if there can't be one. */
+export function pullDraft(path: string, branch: string): Promise<PullDraft> {
+  return invoke("pull_draft", { path, branch });
+}
+
+/** Pushes `branch` if it has to be, then makes a pull request from it. */
+export function createPull(path: string, branch: string, pull: NewPull): Promise<PullRequest> {
+  return invoke("create_pull", { path, branch, pull });
+}
+
+/** Checks out a pull request's branch, fetched first. */
+export function checkoutPull(path: string, pull: PullRequest): Promise<UpdatedBranch> {
+  return invoke("checkout_pull", { path, pull });
 }
 
 /** Whose account github.com or gitlab.com is asked with. */
