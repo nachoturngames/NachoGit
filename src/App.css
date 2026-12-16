@@ -53,6 +53,15 @@
   --del: #e57373;
   --del-bg: rgb(229 115 115 / 0.12);
 
+  /* Code, over the plain, added and removed backgrounds. */
+  --code-keyword: #d0a2ee;
+  --code-string: #a5d6a7;
+  --code-comment: #a3a9b4;
+  --code-number: #f99f83;
+  --code-type: #ffcb6b;
+  --code-function: #8ab1ff;
+  --code-property: #80cbc4;
+
   /* The conflict editor's two sides, in blue and amber so they never read as
      added and removed, and its conflicts open and resolved. */
   --ours: #64b5f6;
@@ -124,6 +133,14 @@
   --add-bg: rgb(59 122 30 / 0.1);
   --del: #c0392b;
   --del-bg: rgb(192 57 43 / 0.09);
+
+  --code-keyword: #8a2da5;
+  --code-string: #35691b;
+  --code-comment: #6b665d;
+  --code-number: #a8430b;
+  --code-type: #7d5200;
+  --code-function: #1a56b0;
+  --code-property: #00665e;
 
   --ours: #1565c0;
   --ours-bg: rgb(21 101 192 / 0.08);
@@ -436,6 +453,33 @@ code,
   background: var(--toolbar);
   color: var(--text);
   border-bottom: 1px solid var(--border);
+}
+
+.search-strip {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 6px 14px;
+  background: var(--toolbar);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.search-strip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-strip code {
+  color: var(--text);
+}
+
+.search-strip .link {
+  flex-shrink: 0;
 }
 
 /* The operation, notice and error banners stack in the banner row. */
@@ -1512,6 +1556,8 @@ kbd {
   flex: 1;
   overflow: auto;
   padding: 8px 0 24px;
+  /* HunkLines keeps the place itself; not every web view can. */
+  overflow-anchor: none;
 }
 
 .diff-message {
@@ -1633,6 +1679,100 @@ kbd {
 .no-newline {
   color: var(--muted);
   font-style: italic;
+}
+
+/* Drawn in pieces, each a table, so their columns have set widths. */
+.diff-rows {
+  table-layout: fixed;
+}
+
+.diff-rows .line .ln {
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.diff-rows .line .sign {
+  text-align: center;
+}
+
+.diff-rows .line .text {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.split .add {
+  background: var(--add-bg);
+}
+
+.split .del {
+  background: var(--del-bg);
+}
+
+.split .add.sign {
+  color: var(--add);
+}
+
+.split .del.sign {
+  color: var(--del);
+}
+
+.split .none {
+  background: var(--hover-faint);
+}
+
+.split .right.ln,
+.split .right.none {
+  border-left: 1px solid var(--border);
+}
+
+.split .pickable {
+  cursor: pointer;
+}
+
+.split .pickable:hover {
+  background: var(--hover-faint);
+}
+
+.split .picked {
+  background: var(--picked);
+}
+
+.split .picked.ln {
+  color: var(--brand);
+}
+
+.diff-body[data-side="left"] .split .text.right,
+.diff-body[data-side="right"] .split .text.left {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tok-keyword {
+  color: var(--code-keyword);
+}
+
+.tok-string {
+  color: var(--code-string);
+}
+
+.tok-comment {
+  color: var(--code-comment);
+}
+
+.tok-number {
+  color: var(--code-number);
+}
+
+.tok-type {
+  color: var(--code-type);
+}
+
+.tok-function {
+  color: var(--code-function);
+}
+
+.tok-property {
+  color: var(--code-property);
 }
 
 /* ---------- Image diff ---------- */
@@ -1940,6 +2080,16 @@ kbd {
   border-radius: 6px;
   background: var(--bg);
   cursor: pointer;
+}
+
+.header-btn.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+}
+
+.header-btn[aria-pressed="true"] {
+  background: var(--selected);
 }
 
 .header-btn:hover:not(:disabled) {
@@ -2338,6 +2488,15 @@ kbd {
 
 .dialog-message code {
   color: var(--text);
+}
+
+.dialog-message ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.dialog-message li + li {
+  margin-top: 4px;
 }
 
 .dialog input:not([type="checkbox"]) {

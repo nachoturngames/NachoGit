@@ -9,6 +9,8 @@ import type { RepoSnapshot } from "./types";
  */
 export function useCi(repo: RepoSnapshot | null, active: boolean, rowById: Map<string, number>): CiFeed | null {
   const path = repo?.path ?? null;
+  // Another remote may have other answers, so those from before don't count.
+  const remotes = JSON.stringify(repo?.remotes ?? []);
   const commitTime = (id: string) => repo?.commits[rowById.get(id) ?? -1]?.time;
   const commitTimeRef = useRef(commitTime);
   commitTimeRef.current = commitTime;
@@ -22,7 +24,8 @@ export function useCi(repo: RepoSnapshot | null, active: boolean, rowById: Map<s
             jobs: (id) => ciJobs(path, id),
             commitTime: (id) => commitTimeRef.current(id),
           }),
-    [path],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [path, remotes],
   );
 
   useEffect(() => {

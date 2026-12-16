@@ -79,6 +79,8 @@ describe("describeStep", () => {
       "creating and checking out x",
     ],
     [{ kind: "deleteBranch", name: "old", id: id("c"), config: [] }, "deleting branch old"],
+    [{ kind: "createTag", name: "v1", id: id("c") }, "creating tag v1"],
+    [{ kind: "deleteTag", name: "v1", id: id("c") }, "deleting tag v1"],
     [{ kind: "renameBranch", old: "a", new: "b", id: id("c") }, "renaming a to b"],
     [{ kind: "moveHead", operation: "pull", branch: "main", before: id("a"), after: id("b") }, "pull into main"],
     [{ kind: "moveHead", operation: "rebase", branch: "topic", before: id("a"), after: id("b") }, "rebase of topic"],

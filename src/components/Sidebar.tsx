@@ -1,11 +1,12 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
+import { branchesByRemote, withoutSecrets } from "../lib/remotes";
 import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
 import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
 import { submoduleStatus, submoduleTitle } from "../lib/submodule";
-import type { RefInfo, RepoSnapshot, StashInfo, SubmoduleInfo, WorktreeInfo } from "../types";
+import type { RefInfo, RemoteInfo, RepoSnapshot, StashInfo, SubmoduleInfo, WorktreeInfo } from "../types";
 import { CiMark } from "./CiMark";
 import { Icon } from "./Icon";
 
@@ -26,6 +27,10 @@ interface Props {
   onNewBranch?: () => void;
   /** The + on the Stashes header; undefined when there's nothing to stash. */
   onStash?: () => void;
+  /** Right-click on a remote: rename it, change its URL or remove it. */
+  onRemoteMenu?: (e: React.MouseEvent, remote: RemoteInfo) => void;
+  /** The + on the Remote header. */
+  onAddRemote?: () => void;
   /** A press on a branch or tag, which may become a drag onto another. */
   onRefDragStart?: (e: React.PointerEvent, ref: RefInfo) => void;
   /** Double-click on a worktree, or on a branch checked out in one: opens it in a tab. */
@@ -49,25 +54,18 @@ export function Sidebar(props: Props) {
 
   const { local, remotes, tags } = useMemo(() => {
     const local: RefInfo[] = [];
-    const remotes = new Map<string, RefInfo[]>();
     const tags: RefInfo[] = [];
     for (const r of repo.refs) {
       if (r.kind === "local") local.push(r);
       else if (r.kind === "tag") tags.push(r);
-      else {
-        const slash = r.short.indexOf("/");
-        const remote = slash > 0 ? r.short.slice(0, slash) : r.short;
-        const list = remotes.get(remote) ?? [];
-        list.push(r);
-        remotes.set(remote, list);
-      }
     }
     const byName = (a: RefInfo, b: RefInfo) => a.short.localeCompare(b.short, undefined, { numeric: true });
     local.sort(byName);
     tags.sort(byName).reverse(); // Newest-looking versions first (v2.0 before v1.9).
-    for (const list of remotes.values()) list.sort(byName);
-    return { local, remotes: [...remotes.entries()].sort(([a], [b]) => a.localeCompare(b)), tags };
-  }, [repo.refs]);
+    const remotes = branchesByRemote(repo.refs, repo.remotes ?? []);
+    for (const [, list] of remotes) list.sort(byName);
+    return { local, remotes, tags };
+  }, [repo.refs, repo.remotes]);
 
   // Each ref's dot takes the lane color of the commit it points at.
   const { theme } = useContext(ThemeContext);
@@ -84,7 +82,7 @@ export function Sidebar(props: Props) {
   const shownSubmodules = repo.submodules.filter((s) => matches(s.path));
   const shownRemotes = remotes
     .map(([name, refs]) => [name, refs.filter((r) => matches(r.short))] as const)
-    .filter(([, refs]) => refs.length > 0);
+    .filter(([name, refs]) => refs.length > 0 || matches(name));
   const remoteCount = shownRemotes.reduce((n, [, refs]) => n + refs.length, 0);
 
   // Folders the user opened or closed; the rest follow `folderOpen`'s default.
@@ -122,6 +120,16 @@ export function Sidebar(props: Props) {
     );
   };
 
+  /** The tooltip and menu of a remote's header; none for branches left from a remote that's gone. */
+  const remoteHead = (name: string) => {
+    const remote = repo.remotes?.find((r) => r.name === name);
+    if (!remote) return {};
+    return {
+      tooltip: remote.url ? withoutSecrets(remote.url) : "No URL",
+      onContextMenu: (e: React.MouseEvent) => props.onRemoteMenu?.(e, remote),
+    };
+  };
+
   const sections = 6;
   return (
     <aside className="sidebar">
@@ -149,9 +157,15 @@ export function Sidebar(props: Props) {
             leaf={branchItem}
           />
         </Section>
-        <Section title="Remote" count={remoteCount} index={1} of={sections}>
+        <Section
+          title="Remote"
+          count={remoteCount}
+          index={1}
+          of={sections}
+          action={props.onAddRemote && { label: "Add remote…", run: props.onAddRemote }}
+        >
           {shownRemotes.map(([name, refs]) => (
-            <Section key={name} title={name} count={refs.length} nested>
+            <Section key={name} title={name} count={refs.length} nested {...remoteHead(name)}>
               <Tree
                 node={buildTree(refs, (r) =>
                   r.short.startsWith(`${name}/`) ? r.short.slice(name.length + 1) : r.short,
@@ -265,6 +279,9 @@ function Section(props: {
   of?: number;
   /** A + button on the header; `run` undefined shows it disabled. */
   action?: { label: string; run?: () => void };
+  /** On the header. */
+  tooltip?: string;
+  onContextMenu?: (e: React.MouseEvent) => void;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(props.startOpen ?? true);
@@ -297,7 +314,13 @@ function Section(props: {
           : undefined
       }
     >
-      <button className="section-toggle" onClick={onHeadClick} aria-expanded={open}>
+      <button
+        className="section-toggle"
+        onClick={onHeadClick}
+        onContextMenu={props.onContextMenu}
+        title={props.tooltip}
+        aria-expanded={open}
+      >
         <span className="chevron">{open ? "▾" : "▸"}</span>
         <span className="section-title">{props.title}</span>
         <span className="count">{props.count}</span>
