@@ -13,6 +13,8 @@
   /* Behind text, as on primary buttons; --on-brand is that text. */
   --brand-fill: #f5b82e;
   --on-brand: #16181c;
+  --brand-fill-hover: #ffc94d;
+  --brand-fill-edge: rgb(0 0 0 / 0.2);
   --danger: #e57373;
   --on-danger: #16181c;
   --ok: #aed581;
@@ -100,6 +102,8 @@
   --brand: #94570a;
   --brand-fill: #e8a317;
   --on-brand: #1f1d1a;
+  --brand-fill-hover: #f0b02f;
+  --brand-fill-edge: rgb(0 0 0 / 0.2);
   --danger: #c0392b;
   --on-danger: #ffffff;
   --ok: #3b7a1e;
@@ -176,6 +180,16 @@ code,
   color: var(--muted);
 }
 
+/* For screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .brand {
   font-weight: 700;
   color: var(--brand);
@@ -244,31 +258,27 @@ code,
 
 .brand-mark {
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-shrink: 0;
   color: var(--brand);
-  font-size: 15px;
-  letter-spacing: -0.01em;
 }
 
 .pickers {
   display: flex;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
 }
 
 .picker {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  height: 32px;
+  gap: 7px;
+  /* Room for its icons and the least the name shows, so a squeeze never overlaps the next one. */
+  min-width: 100px;
+  height: 38px;
   padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  font-weight: 600;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   cursor: pointer;
 }
 
@@ -276,38 +286,63 @@ code,
   background: var(--hover);
 }
 
-.picker-label {
+.picker .icon {
+  flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
+}
+
+.picker-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.25;
+  text-align: left;
 }
 
 .picker-value {
-  /* Shrinks before the label does, but always shows a little of the name. */
+  /* Shrinks with the window, but always shows a little of the name. */
   min-width: 3em;
-  max-width: 180px;
+  max-width: 200px;
   overflow: hidden;
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.picker-upstream {
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.picker-lines > * {
+  width: 100%;
 }
 
 .actions {
   display: flex;
   align-items: center;
+  flex: 1 0 auto;
   gap: 2px;
-  margin-left: auto;
+}
+
+.actions-space {
+  flex: 1;
 }
 
 .tool {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 10px;
+  justify-content: center;
+  height: 32px;
+  padding: 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
-  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -316,12 +351,8 @@ code,
 }
 
 .tool:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
-}
-
-.tool.icon-only {
-  padding: 0 8px;
 }
 
 .divider {
@@ -2118,43 +2149,124 @@ kbd {
   background: var(--toolbar);
 }
 
-/* ---------- Toolbar: split button, counts, busy ---------- */
+/* ---------- Toolbar: sync button, split button, busy ---------- */
+
+.sync {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 32px;
+  margin-right: 6px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--brand-fill);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+
+/* Nothing to bring together: only Fetch is left, so it steps back. */
+.sync.quiet {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+}
+
+.sync button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sync button:hover:not(:disabled) {
+  background: var(--brand-fill-hover);
+}
+
+.sync.quiet button:hover:not(:disabled) {
+  background: var(--hover-faint);
+}
+
+.sync button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+  border-radius: 7px;
+}
+
+.sync button:disabled {
+  cursor: default;
+}
+
+.sync:not(.busy) button:disabled,
+.sync.busy .sync-caret {
+  opacity: 0.45;
+}
+
+.sync-main {
+  position: relative;
+  min-width: 124px;
+  padding: 0 12px;
+}
+
+.sync-step,
+.sync-busy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.sync.busy .sync-step {
+  visibility: hidden;
+}
+
+.sync-busy {
+  position: absolute;
+  inset: 0;
+  padding: 0 10px;
+}
+
+.sync-busy > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync .spinner {
+  flex-shrink: 0;
+  border-color: color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+}
+
+.sync-count {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sync-caret {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  box-shadow: inset 1px 0 0 var(--brand-fill-edge);
+}
+
+.sync.quiet .sync-caret {
+  box-shadow: inset 1px 0 0 var(--border);
+}
 
 .split {
   display: inline-flex;
 }
 
 .split .tool:first-child {
+  padding-right: 4px;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
 
 .split .tool.caret {
-  padding: 0 6px;
+  padding: 0 5px;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
-}
-
-.count-badge {
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--brand-fill);
-  color: var(--on-brand);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.busy {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
   color: var(--muted);
-  white-space: nowrap;
-}
-
-.busy + .actions {
-  margin-left: 0;
 }
 
 .spinner {
@@ -3022,22 +3134,7 @@ body.resizing {
   display: none;
 }
 
-/* Labels hidden below stay in the accessibility tree, so buttons keep their names. */
 @container (max-width: 1180px) {
-  .picker {
-    position: relative;
-  }
-
-  /* An empty tab keeps "Repository", since "None" alone says little. */
-  .shell:not(.no-repo) .picker-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
   /* Search folds to its icon until it's clicked, focused with the shortcut, or holds a query. */
   .search {
     flex: 0 0 34px;
@@ -3056,28 +3153,5 @@ body.resizing {
     flex: 0 1 200px;
     min-width: 150px;
     gap: 6px;
-  }
-}
-
-@container (max-width: 940px) {
-  /* Action buttons keep their icons and counts; their words become tooltips. */
-  .actions .tool > span:not([class]) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .actions .tool {
-    position: relative;
-    padding: 0 8px;
-  }
-}
-
-@container (max-width: 760px) {
-  .brand-mark .brand {
-    display: none;
   }
 }
