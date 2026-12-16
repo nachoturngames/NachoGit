@@ -31,6 +31,9 @@ export default defineConfig(() => ({
     },
   },
 
+  // As modules, so the highlighting worker can load languages when it needs them.
+  worker: { format: "es" as const },
+
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
