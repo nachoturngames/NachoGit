@@ -1,4 +1,5 @@
 mod git;
+mod terminal;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use git::status::WorkingStatus;
 use git::undo::{Integration, ResetMode, Step};
 use git::update::Updated;
 use git::watch::{Change, Watch};
+use terminal::{Patience, Terminals};
 
 /// Runs blocking git work off the async runtime and turns errors into
 /// messages the frontend can show. A panic in the work becomes an error too,
@@ -648,7 +650,8 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        // Not the built-in one, which quits before anything can be asked.
+        .item(&item("quit", &format!("Quit {name}"), "CmdOrCtrl+Q")?)
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new-tab", "New Tab", "CmdOrCtrl+T")?)
@@ -703,18 +706,38 @@ pub fn run() {
         .manage(Clones::default())
         .manage(Fetches::default())
         .manage(Watches::default())
+        .manage(Terminals::default())
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
                 id @ ("new-tab" | "close-tab") => {
                     let _ = app.emit("menu", id);
                 }
+                "quit" => terminal::quit::quit(app),
                 "close-window" => {
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.close();
                     }
                 }
                 _ => {}
+            }
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                if terminal::quit::must_ask(app) {
+                    api.prevent_close();
+                    terminal::quit::quit(app);
+                }
+            }
+        })
+        .on_page_load(|webview, payload| {
+            use tauri::Manager;
+            // The page that could show them is gone.
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                let app = webview.app_handle().clone();
+                std::thread::spawn(move || app.state::<Terminals>().stop_all(Patience::QUIT));
             }
         })
         .plugin(tauri_plugin_opener::init())
@@ -806,11 +829,27 @@ pub fn run() {
             clone_repo,
             check_clone_target,
             cancel_clone,
+            terminal::commands::start_terminal,
+            terminal::commands::write_terminal,
+            terminal::commands::resize_terminal,
+            terminal::commands::terminal_taken_in,
+            terminal::commands::stop_terminal,
+            terminal::commands::busy_terminals,
+            terminal::commands::suggest_commands,
         ])
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        log::error!("NachoGit couldn't start: {e}");
-        eprintln!("NachoGit couldn't start: {e}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|app, event| {
+            use tauri::Manager;
+            // However it came to quit, nothing is left running.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Terminals>().stop_all(Patience::QUIT);
+            }
+        }),
+        Err(e) => {
+            log::error!("NachoGit couldn't start: {e}");
+            eprintln!("NachoGit couldn't start: {e}");
+            std::process::exit(1);
+        }
     }
 }

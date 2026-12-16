@@ -1,0 +1,82 @@
+//! Quitting ends what runs in terminals, after asking.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+use super::{Busy, Patience, Terminals};
+
+/// Whether the question is on screen, or was answered and the app is quitting.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Quits, first asking about anything running in terminals. The dialog is the
+/// system's own, so it works even if the page has crashed.
+pub fn quit(app: &AppHandle) {
+    let busy = app.state::<Terminals>().busy();
+    if busy.is_empty() {
+        app.exit(0);
+        return;
+    }
+    if ASKED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    app.dialog()
+        .message(question(&busy))
+        .title("Quit NachoGit?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Stop and Quit".to_owned(),
+            "Cancel".to_owned(),
+        ))
+        .show({
+            let app = app.clone();
+            move |confirmed| {
+                if !confirmed {
+                    ASKED.store(false, Ordering::Release);
+                    return;
+                }
+                // Not here: this may be the thread that draws the window.
+                std::thread::spawn(move || {
+                    app.state::<Terminals>().stop_all(Patience::QUIT);
+                    app.exit(0);
+                });
+            }
+        });
+}
+
+/// Whether closing the window has to wait for an answer.
+pub fn must_ask(app: &AppHandle) -> bool {
+    !app.state::<Terminals>().busy().is_empty()
+}
+
+fn question(busy: &[Busy]) -> String {
+    let names: Vec<&str> = busy.iter().map(|b| b.name.as_str()).collect();
+    let (list, are) = match names.as_slice() {
+        [one] => ((*one).to_owned(), "is"),
+        [first @ .., last] => (format!("{} and {last}", first.join(", ")), "are"),
+        [] => (String::new(), "is"),
+    };
+    format!("{list} {are} still running. Quitting stops what's running in NachoGit's terminals.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_what_is_running() {
+        let busy = |names: &[&str]| -> Vec<Busy> {
+            names
+                .iter()
+                .map(|name| Busy {
+                    id: 1,
+                    name: (*name).to_owned(),
+                })
+                .collect()
+        };
+        assert!(question(&busy(&["web"])).starts_with("web is still"));
+        assert!(question(&busy(&["web", "api", "db"])).starts_with("web, api and db are still"));
+    }
+}
