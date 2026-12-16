@@ -17,8 +17,10 @@ import { changeCount } from "./status";
 import { syncStep } from "./sync";
 import { THEME_CHOICES, type ThemeChoice } from "./theme";
 import { outOfStep, submoduleFolder } from "./submodule";
+import { TOGGLE_KEYS } from "./terminalKeys";
 import { describeStep } from "./undo";
 import { cantOpen, folderName, worktreeCheckout } from "./worktree";
+import type { Terminals } from "../useTerminals";
 
 export const PULL_MODES: { mode: PullMode; label: string }[] = [
   { mode: "default", label: "Pull (follow git config)" },
@@ -82,6 +84,7 @@ export interface CommandContext {
   open: () => void;
   openPath: (path: string) => void;
   clone: () => void;
+  create: () => void;
   /** Shows the GitHub account, to sign in or out. */
   githubAccount: () => void;
   checkout: (ref: RefInfo) => void;
@@ -90,10 +93,42 @@ export interface CommandContext {
   setAutoFetch: (minutes: number) => void;
   theme: ThemeChoice;
   setTheme: (choice: ThemeChoice) => void;
+  terminals: Pick<Terminals, "open" | "services" | "toggle" | "newShell" | "show" | "start" | "stop" | "restart">;
 }
 
 const BUSY = "Wait for the git operation in progress to finish";
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** Showing the terminal, and starting and stopping the commands saved for the repository. */
+function terminalCommands(terminals: CommandContext["terminals"]): PaletteCommand[] {
+  return [
+    {
+      key: "terminal",
+      kind: "command",
+      label: terminals.open ? "Hide terminal" : "Show terminal",
+      detail: TOGGLE_KEYS,
+      run: terminals.toggle,
+    },
+    { key: "terminal:new", kind: "command", label: "New terminal", run: terminals.newShell },
+    ...terminals.services.flatMap(({ command: { id, name, command }, status }): PaletteCommand[] => {
+      const item = (verb: string, run: () => void, disabled?: string): PaletteCommand => ({
+        key: `run:${verb}:${id}`,
+        kind: "command",
+        label: `${verb} ${name}`,
+        detail: command,
+        disabled,
+        run,
+      });
+      const start = () => {
+        terminals.start(id);
+        terminals.show(id);
+      };
+      if (status !== "running" && status !== "stopping") return [item("Start", start)];
+      const stopping = status === "stopping" ? "It's stopping" : undefined;
+      return [item("Stop", () => terminals.stop(id), stopping), item("Restart", () => terminals.restart(id), stopping)];
+    }),
+  ];
+}
 
 /** The palette's commands and branches, in the order they're listed before anything is typed. */
 export function buildCommands(ctx: CommandContext): PaletteCommand[] {
@@ -210,6 +245,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
           detail: worktreeCheckout(w),
           run: () => ctx.openPath(w.path),
         })),
+      ...terminalCommands(ctx.terminals),
       {
         key: "submodule:add",
         kind: "command",
@@ -276,6 +312,7 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     })),
     { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
+    { key: "create", kind: "command", label: "Create a repository…", run: ctx.create },
     {
       key: "github",
       kind: "command",

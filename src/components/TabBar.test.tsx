@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { TabBar, type TabSummary } from "./TabBar";
 
 const tabs: TabSummary[] = [
-  { id: 1, label: "nachogit", path: "/code/nachogit", busy: null },
-  { id: 2, label: "website", path: "/code/website", busy: "Pulling…" },
+  { id: 1, label: "nachogit", path: "/code/nachogit", busy: null, services: null },
+  { id: 2, label: "website", path: "/code/website", busy: "Pulling…", services: null },
 ];
 
 function renderBar() {
