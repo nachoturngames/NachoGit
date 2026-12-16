@@ -45,6 +45,12 @@ const tauri = () =>
 /** Whose accounts the forges are asked with, as far as the mock goes. */
 const accounts: Record<ForgeKind, Account> = { github: { kind: "tool" }, gitlab: { kind: "none" } };
 let gitlabs: GitLabHost[] = [{ host: "git.example.org", login: "octo", refused: true }];
+let identity = {
+  name: "Ada Lovelace",
+  email: "ada@example.com",
+  ownName: null as string | null,
+  ownEmail: null as string | null,
+};
 let cancelSignIn = () => {};
 
 /** CI made up from where a commit is in the history: mostly passed, with the newest still running. */
@@ -139,7 +145,19 @@ mockIPC(
       case "working_status":
         return data.status;
       case "commit_details":
-        return data[`details:${args.id}`];
+        return { ...(data[`details:${args.id}`] as object), signed: true };
+      case "commit_signature":
+        return { state: "good", signer: "ada@example.com", key: "SHA256:Yx2mJ0" };
+      case "identity":
+        return identity;
+      case "set_identity":
+        identity = {
+          name: (args.name as string) || "Ada Lovelace",
+          email: (args.email as string) || "ada@example.com",
+          ownName: (args.name as string) || null,
+          ownEmail: (args.email as string) || null,
+        };
+        return null;
       case "commit_file_diff":
         return data[`diff:${args.id}:${args.file}`];
       case "working_file_diff":

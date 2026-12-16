@@ -205,8 +205,27 @@ export interface CommitDetails {
   author: Person;
   committer: Person;
   message: string;
+  /** Whether it's signed, which isn't to say the signature is any good. */
+  signed: boolean;
   /** Null when the first parent isn't available locally (shallow clone boundary). */
   files: FileChange[] | null;
+}
+
+/** The name and email new commits get. Mirrors src-tauri/src/git/identity.rs. */
+export interface Identity {
+  /** What applies here, from whichever of git's config files says so. */
+  name: string | null;
+  email: string | null;
+  /** What this repository's own config says, which goes before the rest. */
+  ownName: string | null;
+  ownEmail: string | null;
+}
+
+export interface Signature {
+  /** `unchecked`: the key isn't known here, or the program that checks it isn't set up. */
+  state: "good" | "untrusted" | "expired" | "revoked" | "bad" | "unchecked";
+  signer: string | null;
+  key: string | null;
 }
 
 // Mirrors src-tauri/src/git/status.rs and diff.rs.

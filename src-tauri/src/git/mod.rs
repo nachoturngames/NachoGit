@@ -11,6 +11,7 @@ pub mod diff;
 pub mod files;
 pub mod graph;
 pub mod history;
+pub mod identity;
 pub mod images;
 pub mod index;
 pub mod lfs;

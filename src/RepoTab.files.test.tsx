@@ -34,6 +34,7 @@ const api = {
   openInEditor: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   revealFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   ignoreFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
+  setIdentity: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   fixupCommit: vi.fn<(...args: unknown[]) => Promise<null>>(() => Promise.resolve(null)),
   stashFiles: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
 };
@@ -128,5 +129,23 @@ describe("a commit's menu", () => {
     await user.click(screen.getByRole("menuitem", { name: "Add staged changes to this commit" }));
     await waitFor(() => expect(api.fixupCommit).toHaveBeenCalledWith("/code/app", "c1", "main"));
     expect(await screen.findByText(/are now part of “first”/)).toBeVisible();
+  });
+});
+
+describe("who commits here", () => {
+  it("shows it by the commit button, and changes it for this repository", async () => {
+    const user = userEvent.setup();
+    await openTab();
+    await user.click(screen.getByTitle("Show your changes, ready to commit"));
+    expect(await screen.findByText("As Ana <ana@example.com>")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Change…" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("placeholder", "Ana");
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "ana@work.example");
+    api.setIdentity.mockRejectedValueOnce("could not lock config file");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not lock");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.setIdentity).toHaveBeenLastCalledWith("/code/app", "", "ana@work.example");
   });
 });

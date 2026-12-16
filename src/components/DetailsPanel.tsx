@@ -3,8 +3,10 @@ import type { CiFeed } from "../lib/ci";
 import { fullDate, shortId } from "../lib/format";
 import { ChangedFiles } from "./ChangedFiles";
 import { CiJobs } from "./CiJobs";
+import { SignatureRow } from "./SignatureRow";
 
 interface Props {
+  repoPath: string;
   details: CommitDetails | null;
   /** The stash it is, if it's one. */
   stash?: StashInfo;
@@ -23,6 +25,7 @@ interface Props {
 }
 
 export function DetailsPanel({
+  repoPath,
   details,
   stash,
   loading,
@@ -83,6 +86,7 @@ export function DetailsPanel({
             </dd>
           </>
         )}
+        {details.signed && !stash && <SignatureRow key={details.id} repoPath={repoPath} id={details.id} />}
         <dt>{stash ? "Made on" : parents.length === 1 ? "Parent" : "Parents"}</dt>
         <dd>
           {parents.length === 0 && <span className="muted">none (root commit)</span>}

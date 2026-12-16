@@ -4,7 +4,7 @@ import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
-import type { ChangeKind, DiffSource, DiffTarget, StatusEntry, UndoStep, WorkingStatus } from "../types";
+import type { ChangeKind, DiffSource, DiffTarget, Identity, StatusEntry, UndoStep, WorkingStatus } from "../types";
 import type { DialogSpec } from "./Dialog";
 
 interface Props {
@@ -35,6 +35,10 @@ interface Props {
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
+  /** Who the commit is made as, once that's known. */
+  identity?: Identity | null;
+  /** Asks who commits here are made as. */
+  onIdentity?: () => void;
 }
 
 const LETTER: Record<ChangeKind, string> = {
@@ -269,6 +273,20 @@ export function StagingPanel(props: Props) {
           />
           Amend previous commit
         </label>
+        {props.identity && (
+          <div className="commit-identity muted">
+            {props.identity.name && props.identity.email ? (
+              <span title={`${props.identity.name} <${props.identity.email}>`}>
+                As {props.identity.name} &lt;{props.identity.email}&gt;
+              </span>
+            ) : (
+              <span>Git needs your name and email to commit.</span>
+            )}
+            <button type="button" className="link" onClick={props.onIdentity}>
+              {props.identity.name && props.identity.email ? "Change…" : "Set…"}
+            </button>
+          </div>
+        )}
         {error && <p className="commit-error">{error}</p>}
         {status.conflicted.length > 0 && <p className="muted">Resolve conflicts before committing.</p>}
         <button className="primary commit-btn" disabled={!canCommit} onClick={doCommit} title={`Commit (${MOD}↵)`}>

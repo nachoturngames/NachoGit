@@ -47,8 +47,10 @@ import {
   removeWorktree,
   renameBranch,
   repoRoot,
+  readIdentity,
   resetBranch,
   restoreStash,
+  setIdentity,
   resolveOperation,
   revertCommit,
   STALE_UNDO,
@@ -76,6 +78,7 @@ import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { LfsBanner } from "./components/LfsBanner";
 import { NewRepoMessage } from "./components/NewRepoMessage";
+import { IdentityDialog } from "./components/IdentityDialog";
 import { LostCommitsView } from "./components/LostCommitsView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
@@ -136,6 +139,7 @@ import type {
   OperationStep,
   PullDraft,
   PullMode,
+  Identity,
   LostCommit,
   PullRequest,
   RebasePlan,
@@ -284,6 +288,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
   const [remoteDialog, setRemoteDialog] = useState(false);
+  const [identity, setIdentityShown] = useState<{ path: string; now: Identity } | null>(null);
+  const [identityDialog, setIdentityDialog] = useState(false);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
@@ -670,6 +676,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       clearTimeout(timer);
     };
   }, [repo, selectedId]);
+
+  // Read again each time the changes are shown, as it can be set from outside.
+  const committingIn = wipSelected ? repo?.path : undefined;
+  const loadIdentity = useCallback(async (path: string) => {
+    const now = await readIdentity(path).catch(() => null);
+    if (path === activePath.current) setIdentityShown(now && { path, now });
+  }, []);
+  useEffect(() => {
+    if (committingIn) void loadIdentity(committingIn);
+  }, [committingIn, loadIdentity]);
 
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
@@ -2808,9 +2824,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
                 draft={draft}
                 onDraftChange={setDraft}
+                identity={identity?.path === repo.path ? identity.now : null}
+                onIdentity={() => setIdentityDialog(true)}
               />
             ) : (
               <DetailsPanel
+                repoPath={repo.path}
                 details={details}
                 stash={details ? repo.stashes.find((s) => s.id === details.id) : undefined}
                 loading={detailsLoading}
@@ -2933,6 +2952,23 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             initialName={repo.remotes?.length ? "" : "origin"}
             onAdd={createRemote}
             onClose={() => setRemoteDialog(false)}
+          />
+        )}
+        {identityDialog && repo && identity?.path === repo.path && (
+          <IdentityDialog
+            identity={identity.now}
+            onSave={(name, email) =>
+              withLock("Saving who commits here…", async () => {
+                try {
+                  await setIdentity(repo.path, name, email);
+                } catch (e) {
+                  return String(e);
+                } finally {
+                  await loadIdentity(repo.path);
+                }
+              })
+            }
+            onClose={() => setIdentityDialog(false)}
           />
         )}
         {pullDialog && (
