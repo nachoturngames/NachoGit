@@ -45,6 +45,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     fetch: vi.fn(),
     pull: vi.fn(),
     push: vi.fn(),
+    sync: vi.fn(),
     newBranch: vi.fn(),
     newWorktree: vi.fn(),
     addRemote: vi.fn(),
@@ -74,6 +75,15 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
 const find = (ctx: CommandContext, key: string) => buildCommands(ctx).find((c) => c.key === key);
 
 describe("buildCommands", () => {
+  it("offers Sync only when there's something to pull and to push", () => {
+    expect(find(context(), "sync")?.disabled).toBe("Only for a branch both ahead and behind");
+    expect(find(context({ status: { ...status, upstream: null } }), "sync")?.disabled).toMatch(/no upstream/);
+    const ctx = context({ status: { ...status, ahead: 1, behind: 1 } });
+    expect(find(ctx, "sync")?.disabled).toBeUndefined();
+    find(ctx, "sync")?.run();
+    expect(ctx.sync).toHaveBeenCalled();
+  });
+
   it("says why a command can't run", () => {
     expect(find(context(), "undo")?.disabled).toBe("Nothing to undo");
     expect(find(context(), "stash")?.disabled).toBe("No changes to stash");
