@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::http::Trouble;
 use super::remotes::{self, Located};
-use super::{Forge, Kind, Offer, Project, github, gitlab, sooner};
+use super::{Forge, Kind, Offer, Project, github, gitlab, path_on, sooner};
 use crate::git::cli;
 use crate::git::pull_request::{self, CheckedOut, Place};
 use crate::git::{remote, update};
@@ -220,13 +220,11 @@ impl Forge {
         let place = if let Some(remote) = &pull.remote {
             Place::Remote(remote.clone())
         } else {
-            let near = located
+            // The project itself, or else another on its host.
+            let (near, project) = located
                 .iter()
-                .find(|l| l.project.to_string() == pull.project)
-                .or_else(|| {
-                    let host = pull.project.split('/').next();
-                    located.iter().find(|l| Some(&*l.project.host) == host)
-                })
+                .filter_map(|l| Some((l, path_on(&l.project.host, &pull.project)?)))
+                .max_by_key(|(l, path)| (l.project.host.len(), l.project.path == *path))
                 .with_context(|| format!("No remote is on {} any more", pull.project))?;
             match &pull.source {
                 Some(path) => {
@@ -238,13 +236,12 @@ impl Forge {
                     }
                 }
                 None => {
-                    let path = pull.project.split_once('/').map_or("", |(_, path)| path);
                     let kept = match pull.kind {
                         Kind::GitHub => "pull",
                         Kind::GitLab => "merge-requests",
                     };
                     Place::Ref {
-                        from: near.url_of(path)?,
+                        from: near.url_of(project)?,
                         name: format!("refs/{kept}/{}/head", pull.number),
                     }
                 }
@@ -295,7 +292,7 @@ impl Forge {
         let Some(target) = targets.first() else {
             bail!("{} has no branches yet, so push one first", source.project);
         };
-        let base = target.project.split_once('/').and_then(|(_, path)| {
+        let base = path_on(&source.project.host, &target.project).and_then(|path| {
             let remote = remote_of(&located, &source.project.at(path.to_owned()))?;
             remote::tracking_ref(dir, &remote, &target.base).ok()?
         });
@@ -517,9 +514,10 @@ fn remote_of(located: &[Located], project: &Project) -> Option<String> {
 /// The project called `name`, as a [`Target`] has it. It's always on the host
 /// the branch is on, so no other is sent a token.
 fn target(source: &Source, name: &str) -> Result<Project> {
-    match name.split_once('/') {
-        Some((host, path)) if host == source.project.host => Ok(source.project.at(path.to_owned())),
-        _ => bail!("{name} isn't on {}", source.project.host),
+    let host = &source.project.host;
+    match path_on(host, name) {
+        Some(path) => Ok(source.project.at(path.to_owned())),
+        None => bail!("{name} isn't on {host}"),
     }
 }
 

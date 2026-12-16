@@ -41,6 +41,7 @@ impl Token {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     pub kind: Kind,
+    /// With its path, for a GitLab that's under one: `example.com/gitlab`.
     pub name: String,
     /// The name it has in SSH remotes, where that's another one.
     pub ssh_name: Option<String>,

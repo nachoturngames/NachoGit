@@ -851,6 +851,51 @@ fn says_why_there_is_no_pull_request() {
 }
 
 #[test]
+fn checks_out_a_merge_request_of_a_gitlab_under_a_path() {
+    // Only the fork is a remote, not the project the request is in.
+    let root = "https://example.com/gitlab";
+    let (dir, ..) = repo("forge-under", &format!("{root}/me/repo.git"));
+    let server = bare_remote("forge-under-team");
+    let grace = clone_of(&server, "forge-under-grace");
+    commit(&grace, "c.txt", "c", "theirs", 5);
+    let push = ["push", "-q", "origin", "HEAD:fix"];
+    git(&grace, &push);
+    git(
+        &grace,
+        &["push", "-q", "origin", "HEAD:refs/merge-requests/2/head"],
+    );
+    let key = format!("url.{}.insteadOf", server.to_str().unwrap());
+    for owner in ["team", "grace"] {
+        let url = format!("{root}/{owner}/repo.git");
+        git(&dir, &["config", "--add", &key, &url]);
+    }
+    let hosts = &[(Kind::GitLab, "example.com/gitlab")];
+    let (forge, _) = forge(hosts, |_, _, _| unreachable!("there's nothing to ask"));
+    let pull = |source: Option<&str>| {
+        serde_json::from_value(json!({
+            "kind": "gitlab", "project": "example.com/gitlab/team/repo", "number": 2,
+            "title": "Fix it", "url": "", "draft": false, "author": "grace",
+            "branch": "fix", "base": "main", "head": null, "source": source,
+            "fork": true, "remote": null, "updated": ""
+        }))
+        .unwrap()
+    };
+    // Its fork is gone.
+    let done = forge.checkout_pull(&dir, &pull(None)).unwrap();
+    assert_eq!(done.updated.branch, "fix");
+    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "theirs");
+    git(&dir, &["switch", "-q", "-"]);
+    let done = forge
+        .checkout_pull(&dir, &pull(Some("grace/repo")))
+        .unwrap();
+    assert_eq!(done.added.as_deref(), Some("grace"));
+    assert_eq!(
+        git(&dir, &["config", "remote.grace.url"]),
+        format!("{root}/grace/repo.git")
+    );
+}
+
+#[test]
 fn checks_out_a_pull_request_from_a_fork() {
     let (dir, ..) = repo("forge-checkout", "git@github.com:team/repo.git");
     let fork = bare_remote("forge-checkout-fork");
