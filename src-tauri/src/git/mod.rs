@@ -15,6 +15,7 @@ pub mod pick;
 pub mod rebase;
 pub mod refspec;
 pub mod remote;
+pub mod remotes;
 pub mod repo;
 pub mod stash;
 pub mod status;

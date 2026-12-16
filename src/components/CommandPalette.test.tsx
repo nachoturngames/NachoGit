@@ -33,6 +33,7 @@ function context(): CommandContext {
     "push",
     "newBranch",
     "newWorktree",
+    "addRemote",
     "updateSubmodules",
     "addSubmodule",
     "trackWithLfs",
