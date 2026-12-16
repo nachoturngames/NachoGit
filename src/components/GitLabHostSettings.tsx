@@ -129,6 +129,7 @@ export function GitLabHostSettings({ focus = false }: { focus?: boolean }) {
             <input
               ref={addressRef}
               value={address}
+              readOnly={busy}
               placeholder="gitlab.example.com"
               autoComplete="off"
               autoCorrect="off"
@@ -139,7 +140,13 @@ export function GitLabHostSettings({ focus = false }: { focus?: boolean }) {
           </label>
           <label className="dialog-field">
             <span>Access token</span>
-            <input type="password" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} />
+            <input
+              type="password"
+              value={token}
+              readOnly={busy}
+              autoComplete="off"
+              onChange={(e) => setToken(e.target.value)}
+            />
           </label>
           <div className="dialog-buttons">
             <button type="button" className="secondary" disabled={busy} onClick={closeForm}>

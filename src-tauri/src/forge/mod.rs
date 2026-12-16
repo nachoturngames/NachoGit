@@ -332,8 +332,7 @@ impl Forge {
     /// Signs out of the account signed in to from NachoGit. GitHub isn't
     /// told, as that takes a client secret.
     pub fn sign_out(&self, kind: Kind) -> Result<()> {
-        let done = self.own(kind).sign_out();
-        self.accounts.forget();
+        let done = self.own(kind).sign_out(|| self.accounts.forget());
         done.map_err(|why| anyhow::anyhow!("Couldn't remove the sign-in from the keychain: {why}"))
     }
 

@@ -55,11 +55,15 @@ describe("SettingsDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("starts at the account it was opened for", async () => {
+  it("starts at the account it was opened for, and gives the focus back", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
     const { unmount } = open("gitlab");
     const connect = await screen.findByRole("button", { name: "Connect GitLab" });
     await vi.waitFor(() => expect(connect).toHaveFocus());
     unmount();
+    expect(opener).toHaveFocus();
+    opener.remove();
     open("token");
     expect(screen.getByLabelText("Address")).toHaveFocus();
   });

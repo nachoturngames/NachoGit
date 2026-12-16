@@ -194,7 +194,8 @@ impl Tokens {
         let list = list.as_array().into_iter().flatten();
         let mut entries: Vec<_> = list.filter_map(Entry::from_json).collect();
         for entry in &mut entries {
-            let before = state.entries.iter().find(|e| e.token == entry.token);
+            let same = |e: &&Entry| e.host == entry.host && e.token == entry.token;
+            let before = state.entries.iter().find(same);
             entry.refused = before.is_some_and(|e| e.refused);
         }
         state.entries = entries;

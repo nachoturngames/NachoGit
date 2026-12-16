@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * What makes a dialog modal. Escape closes it (unless `busy`), and Tab stays
@@ -13,6 +13,8 @@ export function useModal(
   busy: boolean,
   onClose: () => void,
 ) {
+  // From the first render, as what's in the dialog may take the focus before any effect here runs.
+  const [opener] = useState(() => document.activeElement);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   useEffect(() => {
@@ -32,7 +34,6 @@ export function useModal(
 
   useEffect(() => {
     const backdrop = backdropRef.current;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const others: HTMLElement[] = [];
     for (let node = backdrop; node?.parentElement && node !== document.body; node = node.parentElement) {
       for (const el of node.parentElement.children) {
@@ -42,9 +43,9 @@ export function useModal(
     for (const el of others) el.inert = true;
     return () => {
       for (const el of others) el.inert = false;
-      if (opener?.isConnected) opener.focus();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, [backdropRef]);
+  }, [backdropRef, opener]);
 }
 
 /**

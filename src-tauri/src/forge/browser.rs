@@ -145,6 +145,10 @@ pub fn wait(
         listener, verifier, ..
     } = request;
     drop(listener);
+    // It may have been called off while the browser was talking.
+    if !pause(Duration::ZERO) {
+        return Ok(Answer::Cancelled);
+    }
     let fields = [
         ("client_id", app.client_id),
         ("grant_type", "authorization_code"),

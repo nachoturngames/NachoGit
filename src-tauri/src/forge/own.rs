@@ -298,17 +298,21 @@ impl Own {
         !state.unsaved
     }
 
-    /// Forgets the account. Err says why the keychain still has it.
-    pub fn sign_out(&self) -> Result<(), String> {
+    /// Forgets the account. Err says why the keychain still has it. `gone_here`
+    /// is called once it's forgotten here, before the forge is told, which can
+    /// take a while.
+    pub fn sign_out(&self, gone_here: impl FnOnce()) -> Result<(), String> {
         let mut state = self.state();
         // Without a turn, another NachoGit could bring it back.
-        let _turn = self.vault.turn().ok_or(BUSY)?;
+        let turn = self.vault.turn().ok_or(BUSY)?;
         // So that it's the latest token that's told of below.
         self.adopt(&mut state);
         self.vault.clear()?;
         let gone = state.sign_in.take();
         state.unsaved = false;
         drop(state);
+        drop(turn);
+        gone_here();
         if let (Some(url), Some(gone)) = (self.app.revoke_url, gone) {
             let token = gone.grant.access.reveal();
             let fields = [("client_id", self.app.client_id), ("token", token)];
@@ -632,7 +636,7 @@ pub mod tests {
         assert_eq!(next.hosts()[0].name, "github.com");
         assert_eq!(get(&next).as_deref(), Some("access-1"));
 
-        first.sign_out().unwrap();
+        first.sign_out(|| {}).unwrap();
         assert!(!first.signed_in());
         assert_eq!(*drawer.text.lock().unwrap(), None);
     }
@@ -665,7 +669,9 @@ pub mod tests {
         assert_eq!(own.hosts()[0].name, "gitlab.com");
         assert_eq!(get(&own).as_deref(), Some("access-2"));
         // Not being able to say so doesn't keep anyone signed in.
-        own.sign_out().unwrap();
+        let asked = || script.sent.lock().unwrap().len();
+        own.sign_out(|| assert_eq!(asked(), 1, "GitLab was told first"))
+            .unwrap();
         assert!(!own.signed_in());
         assert_eq!(*drawer.text.lock().unwrap(), None);
         let id = GITLAB.client_id;
@@ -808,7 +814,7 @@ pub mod tests {
         // Nothing is asked either, as the answer couldn't be kept.
         let own = Arc::new(Own::new(&GITHUB, Box::new(drawer.clone()), Script::new([])));
         assert_eq!(get(&own).as_deref(), Some("access-1"));
-        assert_eq!(own.sign_out(), Err(BUSY.to_owned()));
+        assert_eq!(own.sign_out(|| {}), Err(BUSY.to_owned()));
         assert!(own.signed_in());
         let grant = Grant::read(&renewed(2).unwrap()).unwrap();
         assert!(!own.sign_in(None, grant));
@@ -842,7 +848,7 @@ pub mod tests {
         };
         *drawer.text.lock().unwrap() = Some(kept(1, HOUR));
         let own = Own::new(&GITHUB, Box::new(drawer), Script::new([]));
-        assert!(own.sign_out().is_err());
+        assert!(own.sign_out(|| {}).is_err());
         assert!(own.signed_in());
     }
 
@@ -863,7 +869,7 @@ pub mod tests {
         own.renew(Kind::GitHub, "github.com", &old);
         assert_eq!(get(&own).as_deref(), Some("access-3"));
         // Saying it's signed out would be wrong, as it would be back.
-        assert!(own.sign_out().is_err());
+        assert!(own.sign_out(|| {}).is_err());
         assert!(own.signed_in());
     }
 
@@ -886,7 +892,7 @@ pub mod tests {
         let accounts = Accounts::new(vec![Box::new(Arc::clone(&own)), Box::new(Other)]);
         let get = || accounts.token(Kind::GitHub, "github.com").unwrap();
         assert_eq!(get().reveal(), "access-1");
-        own.sign_out().unwrap();
+        own.sign_out(|| {}).unwrap();
         accounts.forget();
         assert_eq!(get().reveal(), "from-gh");
     }

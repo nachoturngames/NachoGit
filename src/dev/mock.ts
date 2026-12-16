@@ -140,7 +140,8 @@ mockIPC(
       case "gitlab_hosts":
         return gitlabs;
       case "add_gitlab_host":
-        gitlabs = [...gitlabs, { host: args.address, login: "octo", refused: false }];
+        gitlabs = gitlabs.filter((g) => g.host !== args.address);
+        gitlabs.push({ host: args.address, login: "octo", refused: false });
         return null;
       case "remove_gitlab_host":
         gitlabs = gitlabs.filter((g) => g.host !== args.host);
