@@ -1520,6 +1520,50 @@ kbd {
   font-style: italic;
 }
 
+/* ---------- Image diff ---------- */
+
+.image-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 8px 12px;
+}
+
+/* Side by side where there's room, else one above the other. */
+.image-diff figure {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.image-diff figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--toolbar);
+  font-size: 12px;
+}
+
+/* A checkerboard, so transparent parts show. */
+.image-diff img {
+  display: block;
+  max-width: calc(100% - 24px);
+  max-height: 60vh;
+  margin: 12px auto;
+  background: repeating-conic-gradient(var(--hover) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px;
+}
+
+.image-diff figure > p {
+  margin: 24px 12px;
+  text-align: center;
+}
+
 /* ---------- Conflict editor ---------- */
 
 /* A quieter button for taking one side of the whole file. */

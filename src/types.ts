@@ -445,6 +445,17 @@ export type DiffTarget =
     }
   | { kind: "commit"; id: string; file: string; oldFile: string | null };
 
+/** One side of an image's diff. `size` is in bytes, of the large file when it's stored with Git LFS. */
+export type ImageVersion = { size: number } & (
+  { state: "ready"; /** In base64. */ data: string } | { state: "tooLarge" } | { state: "notDownloaded" }
+);
+
+/** An image before and after a change; null where there was none. */
+export interface ImageVersions {
+  old: ImageVersion | null;
+  new: ImageVersion | null;
+}
+
 /** What git last reported while cloning. */
 export interface CloneProgress {
   /** Git's progress line, such as "Receiving objects:  45% (450/1000)". */

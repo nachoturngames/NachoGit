@@ -10,10 +10,12 @@ import {
 } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { shortId } from "../lib/format";
+import { imageType } from "../lib/images";
 import { formatSize } from "../lib/lfs";
 import type { DiffTarget, FileDiff, FileView, Hunk, HunkPick } from "../types";
 import type { DialogSpec } from "./Dialog";
 import { Icon } from "./Icon";
+import { ImageDiff } from "./ImageDiff";
 import { TabActive } from "./TabActive";
 
 interface Props {
@@ -167,6 +169,13 @@ export function DiffView({
             .map((h) => ({ ...h, lines: h.lines.filter((l) => l.kind !== pointerLines) }))
             .filter((h) => h.lines.length > 0)
         : (diff?.hunks ?? []);
+
+  const isImage =
+    (imageType(target.file) ?? imageType(target.oldFile ?? "")) !== null &&
+    diff !== null &&
+    !diff.conflict &&
+    !diff.submodule &&
+    (diff.binary || diff.hunks.length > 0);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -337,7 +346,7 @@ export function DiffView({
       <div className="diff-body">
         {error && <p className="diff-message error">{error}</p>}
         {!diff && !error && <p className="diff-message muted">Loading…</p>}
-        {diff && diff.binary && <p className="diff-message muted">Binary file; no text diff to show.</p>}
+        {diff && diff.binary && !isImage && <p className="diff-message muted">Binary file; no text diff to show.</p>}
         {diff?.conflict && (
           <p className="diff-message muted">
             {diff.hunks.length > 0
@@ -355,6 +364,14 @@ export function DiffView({
           <SubmoduleMove change={diff.submodule} onOpen={onOpenSubmodule && (() => onOpenSubmodule(diff.path))} />
         )}
         {diff?.lfs && <LfsNote change={diff.lfs} />}
+        {isImage && (
+          <ImageDiff
+            repoPath={repoPath}
+            target={target}
+            diff={diff}
+            filesVersion={target.kind === "working" ? filesVersion : 0}
+          />
+        )}
         {diff && !diff.binary && !diff.conflict && !diff.modeChange && diff.hunks.length === 0 && (
           <p className="diff-message muted">No changes left here.</p>
         )}
