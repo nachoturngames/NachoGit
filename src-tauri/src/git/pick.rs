@@ -11,17 +11,19 @@ use super::merge::{self, OperationKind, Outcome};
 use super::status;
 use super::undo;
 
-/// Copies commit `id` onto the checked-out branch.
-pub fn cherry_pick(dir: &Path, id: &str) -> Result<Outcome> {
-    run(dir, OperationKind::CherryPick, id)
+/// Copies commit `id` onto `branch`, which must be the one checked out (None:
+/// a detached HEAD).
+pub fn cherry_pick(dir: &Path, id: &str, branch: Option<&str>) -> Result<Outcome> {
+    run(dir, OperationKind::CherryPick, id, branch)
 }
 
-/// Makes a commit on the checked-out branch that undoes commit `id`.
-pub fn revert(dir: &Path, id: &str) -> Result<Outcome> {
-    run(dir, OperationKind::Revert, id)
+/// Makes a commit on `branch`, which must be the one checked out (None: a
+/// detached HEAD), that undoes commit `id`.
+pub fn revert(dir: &Path, id: &str, branch: Option<&str>) -> Result<Outcome> {
+    run(dir, OperationKind::Revert, id, branch)
 }
 
-fn run(dir: &Path, kind: OperationKind, id: &str) -> Result<Outcome> {
+fn run(dir: &Path, kind: OperationKind, id: &str, branch: Option<&str>) -> Result<Outcome> {
     let id = merge::commit_of(dir, id)?;
     merge::ready(dir)?;
     let mut args = vec![kind.noun()];
@@ -31,6 +33,7 @@ fn run(dir: &Path, kind: OperationKind, id: &str) -> Result<Outcome> {
         args.extend(["-m", "1"]);
     }
     args.push(&id);
+    ensure_on(dir, branch)?;
     let Err(e) = cli::write_no_editor_untranslated(dir, &args) else {
         return Ok(if kind == OperationKind::Revert {
             Outcome::Reverted
@@ -58,17 +61,20 @@ fn nothing_staged(dir: &Path) -> Result<bool> {
 }
 
 /// Fails unless `branch` is still checked out (HEAD is detached, for None):
-/// the menu named it.
-pub fn ensure_on(dir: &Path, branch: Option<&str>) -> Result<()> {
-    let now = undo::head(dir)?.branch;
-    if now.as_deref() != branch {
+/// the menu named it. Returns where HEAD is.
+///
+/// Git acts on whatever is checked out when it runs and can't be told to
+/// insist on a branch, so call this last, right before the command.
+pub fn ensure_on(dir: &Path, branch: Option<&str>) -> Result<undo::Head> {
+    let now = undo::head(dir)?;
+    if now.branch.as_deref() != branch {
         bail!(
             "{} is checked out now, not {}. Nothing was changed.",
-            now.as_deref().unwrap_or("A single commit"),
+            now.branch.as_deref().unwrap_or("A single commit"),
             branch.unwrap_or("a single commit")
         );
     }
-    Ok(())
+    Ok(now)
 }
 
 #[cfg(test)]
@@ -113,16 +119,25 @@ mod tests {
     fn a_commit_the_branch_already_has_changes_nothing() {
         let dir = diverged("twice", "b.txt");
         let feature = rev(&dir, "feature");
-        cherry_pick(&dir, &feature).unwrap();
+        cherry_pick(&dir, &feature, Some("main")).unwrap();
         let main = rev(&dir, "main");
-        assert_eq!(cherry_pick(&dir, &feature).unwrap(), Outcome::UpToDate);
+        assert_eq!(
+            cherry_pick(&dir, &feature, Some("main")).unwrap(),
+            Outcome::UpToDate
+        );
         assert_eq!(rev(&dir, "main"), main);
         assert_eq!(merge::in_progress(&dir).unwrap(), None);
 
         let picked = rev(&dir, "main");
-        assert_eq!(revert(&dir, &picked).unwrap(), Outcome::Reverted);
+        assert_eq!(
+            revert(&dir, &picked, Some("main")).unwrap(),
+            Outcome::Reverted
+        );
         assert!(!dir.join("b.txt").exists());
-        assert_eq!(revert(&dir, &picked).unwrap(), Outcome::UpToDate);
+        assert_eq!(
+            revert(&dir, &picked, Some("main")).unwrap(),
+            Outcome::UpToDate
+        );
         assert_eq!(merge::in_progress(&dir).unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -156,7 +171,7 @@ mod tests {
 
         // Skipping or aborting leaves the branch where it was.
         for step in [OperationStep::Skip, OperationStep::Abort] {
-            cherry_pick(&dir, &feature).unwrap();
+            cherry_pick(&dir, &feature, Some("main")).unwrap();
             let left = undo::resolve_operation(&dir, OperationKind::CherryPick, step).unwrap();
             assert_eq!(left.step, None);
             assert_eq!(rev(&dir, "main"), main);
@@ -172,7 +187,7 @@ mod tests {
         commit(&dir, "a.txt", "2\n", "two", 2_000);
         commit(&dir, "a.txt", "3\n", "three", 3_000);
         let head = rev(&dir, "HEAD");
-        let stopped = revert(&dir, "HEAD~1").unwrap();
+        let stopped = revert(&dir, "HEAD~1", Some("main")).unwrap();
         assert!(matches!(stopped, Outcome::Conflicts { .. }));
         fs::write(dir.join("a.txt"), "1\n").unwrap();
         let done =
@@ -187,7 +202,10 @@ mod tests {
     fn a_merge_is_reverted_against_the_branch_it_went_into() {
         let dir = diverged("merge", "b.txt");
         git(&dir, &["merge", "-q", "--no-edit", "feature"]);
-        assert_eq!(revert(&dir, "HEAD").unwrap(), Outcome::Reverted);
+        assert_eq!(
+            revert(&dir, "HEAD", Some("main")).unwrap(),
+            Outcome::Reverted
+        );
         assert!(!dir.join("b.txt").exists());
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "main\n");
         let _ = fs::remove_dir_all(&dir);
@@ -200,7 +218,9 @@ mod tests {
         let err = undo::cherry_pick(&dir, &feature, Some("other")).unwrap_err();
         assert!(err.to_string().contains("main is checked out now"), "{err}");
         fs::write(dir.join("a.txt"), "dirty\n").unwrap();
-        let err = cherry_pick(&dir, &feature).unwrap_err().to_string();
+        let err = cherry_pick(&dir, &feature, Some("main"))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("uncommitted changes"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }

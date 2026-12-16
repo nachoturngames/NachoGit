@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiffTarget, FileDiff, LineKind } from "../types";
 
 const diffOf = (kinds: LineKind[], binary = false): FileDiff => ({
@@ -179,5 +179,58 @@ describe("DiffView for a Git LFS file", () => {
     commitFileDiff.mockResolvedValueOnce(lfsDiff({ old: null, new: { oid: "c".repeat(64), size: 10 } }));
     renderDiff({ kind: "commit", id: "c1", file: "big.psd", oldFile: null });
     expect(await screen.findByText(/Large file stored/)).toHaveTextContent("Large file stored with Git LFS, 10 bytes.");
+  });
+});
+
+describe("DiffView when the file changes", () => {
+  const target: DiffTarget = { kind: "working", file: "f.txt", oldFile: null, source: "unstaged" };
+  const textDiff = (text: string): FileDiff => {
+    const diff = diffOf(["add"]);
+    diff.hunks[0].lines[0].text = text;
+    return diff;
+  };
+  const view = (filesVersion: number, withLock = (_: string, change: () => Promise<string | void>) => change()) => (
+    <DiffView
+      repoPath="/repo"
+      target={target}
+      onClose={() => {}}
+      onChanged={() => Promise.resolve()}
+      gitBusy={false}
+      withLock={withLock}
+      onConfirm={() => {}}
+      filesVersion={filesVersion}
+    />
+  );
+  /** Has each read wait for an answer, given by its place in the list returned. */
+  function holdReads() {
+    const answers: ((d: FileDiff) => void)[] = [];
+    workingFileDiff.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    return answers;
+  }
+  afterEach(() => void workingFileDiff.mockImplementation(() => Promise.resolve(diffOf(["add"]))));
+
+  it("doesn't let a slow first read replace a newer one", async () => {
+    const answers = holdReads();
+    const { rerender } = render(view(0));
+    rerender(view(1));
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1](textDiff("newer")));
+    await act(async () => answers[0](textDiff("older")));
+    expect(screen.getByText("newer")).toBeInTheDocument();
+    expect(screen.queryByText("older")).toBeNull();
+  });
+
+  it("reads a change that came while staging failed", async () => {
+    const user = userEvent.setup();
+    workingFileDiff.mockResolvedValueOnce(textDiff("older")).mockResolvedValue(textDiff("newer"));
+    let fail: (why: string) => void = () => {};
+    const failing = () => new Promise<string>((resolve) => (fail = resolve));
+    const { rerender } = render(view(0, failing));
+    await screen.findByText("older");
+    await user.click(screen.getByRole("button", { name: "Stage file" }));
+    rerender(view(1, failing));
+    expect(workingFileDiff).toHaveBeenCalledTimes(1);
+    await act(async () => fail("index.lock exists"));
+    expect(await screen.findByText("newer")).toBeInTheDocument();
   });
 });

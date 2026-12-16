@@ -518,8 +518,12 @@ fn unwatch_repo(watches: tauri::State<'_, Watches>, id: u64) {
 }
 
 #[tauri::command]
-async fn pull(path: PathBuf, mode: PullMode) -> Result<Option<Step>, String> {
-    blocking(move || git::undo::pull(&path, mode)).await
+async fn pull(
+    path: PathBuf,
+    mode: PullMode,
+    branch: Option<String>,
+) -> Result<Option<Step>, String> {
+    blocking(move || git::undo::pull(&path, mode, branch.as_deref())).await
 }
 
 #[tauri::command]

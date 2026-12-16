@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { RefInfo, RepoSnapshot } from "../types";
+import { ROW_H } from "../lib/graph";
 import { CommitGraph } from "./CommitGraph";
 
 beforeAll(() => {
@@ -72,5 +73,47 @@ describe("CommitGraph", () => {
     expect(onSelect).toHaveBeenCalledWith(0);
     expect(onOpenChanges).toHaveBeenCalledOnce();
     expect(screen.getByText("Review and commit")).toBeInTheDocument();
+  });
+});
+
+describe("CommitGraph's scroll position", () => {
+  const rows = (...ids: string[]): RepoSnapshot => ({
+    ...repo,
+    refs: [],
+    commits: ids.map((id) => ({ ...repo.commits[0], id, summary: id })),
+  });
+  const history = Array.from({ length: 60 }, (_, i) => `c${i}`);
+  const props = {
+    wip: null,
+    selected: -1,
+    scrollRequest: null,
+    onSelect: vi.fn(),
+    onCheckoutRef: vi.fn(),
+    onRefMenu: vi.fn(),
+    onCommitMenu: vi.fn(),
+  };
+
+  /** Shows `before` scrolled to row `top`, then `after`; `clampTo` is where the browser put it meanwhile. */
+  function refresh(before: string[], top: number, after: string[], clampTo?: number) {
+    const { container, rerender } = render(<CommitGraph repo={rows(...before)} {...props} />);
+    const el = container.querySelector(".graph-body")!.parentElement!;
+    el.scrollTop = top * ROW_H;
+    fireEvent.scroll(el);
+    if (clampTo !== undefined) el.scrollTop = clampTo * ROW_H;
+    rerender(<CommitGraph repo={rows(...after)} {...props} />);
+    return el.scrollTop / ROW_H;
+  }
+
+  it("stays with the commits being read when new ones come in above", () => {
+    expect(refresh(history, 40, ["n1", "n2", ...history])).toBe(42);
+  });
+
+  it("stays with the top commit when the ones below it move above it", () => {
+    const after = [...history.slice(0, 40), "c41", "new", "c40", ...history.slice(42)];
+    expect(refresh(history, 40, after)).toBe(42);
+  });
+
+  it("counts removed rows once when the browser has scrolled up for them already", () => {
+    expect(refresh(history, 50, history.slice(10), 45)).toBe(40);
   });
 });

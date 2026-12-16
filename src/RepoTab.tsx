@@ -836,7 +836,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         setNotice(
           `${branch} is checked out, but not updated: it has ${commitCount(update.ahead)} that ${update.upstream} ` +
             `doesn't, and ${update.upstream} has ${commitCount(update.behind)} that it doesn't.`,
-          ...mergeOrRebase(doPull),
+          // Not a pull: the branch may not follow the remote one, and another may be checked out by then.
+          ...mergeOrRebase((mode) =>
+            runRefAction(
+              mode === "rebase"
+                ? { op: "rebase", label: "Rebase", branch, onto: ref.name }
+                : { op: "merge", label: "Merge", source: ref.name, into: branch, noFf: false },
+            ),
+          ),
         );
         break;
       case "blocked":
@@ -886,7 +893,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       online(async (path) => {
         // Two changes, so two steps to undo.
         record(path, await checkout(path, checkoutTarget(ref)));
-        return pull(path, mode);
+        return pull(path, mode, ref.short);
       }),
       { selectHead: true, onSuccess: autoFetch.markFetched },
     );
@@ -994,18 +1001,20 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     void runGit("Fetching…", online(fetchAll), { onSuccess: autoFetch.markFetched });
   }
 
-  function doPull(mode: PullMode) {
+  /** Pulls into the branch checked out; given a `branch`, only if that's still the one. */
+  function doPull(mode: PullMode, branch: string | null = null) {
+    const into = branch ?? status?.headBranch ?? repo?.headBranch ?? null;
     setNotice(null);
     void runGit(
       "Pulling…",
       online(async (path) => {
         try {
-          return await pull(path, mode);
+          return await pull(path, mode, branch);
         } catch (e) {
           if (!wantsMergeOrRebase(String(e))) throw e;
           setNotice(
             "You and the remote both have new commits. Merge the remote's into yours, or rebase yours onto the remote's?",
-            ...mergeOrRebase(doPull),
+            ...mergeOrRebase((m) => doPull(m, into)),
           );
           return null;
         }
@@ -1041,7 +1050,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       message: (
         <>
           Replaces the branch that <code>{branch}</code> pushes to with your local one, dropping commits there that
-          aren't in yours. It still refuses if someone else has pushed commits that were never part of your branch.
+          aren't in yours. With git 2.30 or newer, it still refuses if someone else has pushed commits that were never
+          part of your branch.
         </>
       ),
       confirmLabel: "Force push",
@@ -1548,10 +1558,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function updateSubs(subs: SubmoduleInfo[]) {
     if (subs.length === 0) return;
     const label = subs.length === 1 ? `Updating ${subs[0].path}…` : "Updating submodules…";
-    void runGit(label, (path) =>
-      updateSubmodules(
-        path,
-        subs.map((s) => s.path),
+    void runGit(
+      label,
+      online((path) =>
+        updateSubmodules(
+          path,
+          subs.map((s) => s.path),
+        ),
       ),
     );
   }
@@ -1613,6 +1626,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!path) return Promise.resolve();
     return withLock("Adding submodule…", async () => {
       try {
+        await autoFetch.stop();
         await addSubmodule(path, url, folder);
       } catch (e) {
         return String(e);
@@ -2020,7 +2034,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         updateSubmodules: updateSubs,
         addSubmodule: openSubmoduleDialog,
         trackWithLfs: () => trackWithLfs(),
-        pullLfs: () => void runGit("Downloading Git LFS files…", lfsPull),
+        pullLfs: () => void runGit("Downloading Git LFS files…", online(lfsPull)),
         stash: stashChanges,
         applyStash,
         undo: () => undoOrRedo("undo"),

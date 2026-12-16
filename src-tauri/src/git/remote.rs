@@ -37,6 +37,9 @@ pub fn fetch(dir: &Path) -> Result<()> {
 /// Fetches like [`fetch`], for a timer rather than a click: it never asks for
 /// credentials, and stops once `keep_going` says so.
 pub fn fetch_unattended(dir: &Path, mut keep_going: impl FnMut() -> bool) -> Result<()> {
+    if !keep_going() {
+        return Err(cli::Cancelled.into());
+    }
     let mut args = vec!["fetch", "--all", "--prune"];
     // Someone may be about to use the FETCH_HEAD of a fetch of their own.
     if cli::git_at_least(2, 29) {

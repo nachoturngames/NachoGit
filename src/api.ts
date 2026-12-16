@@ -459,13 +459,15 @@ export function fetchInBackground(path: string): { done: Promise<void>; cancel: 
   return { done, cancel };
 }
 
-export function pull(path: string, mode: PullMode): Promise<UndoStep | null> {
-  return invoke("pull", { path, mode });
+/** Pulls into the branch checked out. Given a `branch`, fails if that's no longer the one. */
+export function pull(path: string, mode: PullMode, branch: string | null = null): Promise<UndoStep | null> {
+  return invoke("pull", { path, mode, branch });
 }
 
 /**
  * Pushes local branch `branch`, or the current one when null, setting its upstream if it has none.
- * `force` replaces the remote branch unless it has commits that were never part of this one.
+ * `force` replaces the remote branch unless it has commits this repository hasn't fetched or, with git 2.30 or
+ * newer, ones that were never part of this branch.
  */
 export function push(path: string, force: boolean, branch: string | null): Promise<void> {
   return invoke("push", { path, force, branch });
