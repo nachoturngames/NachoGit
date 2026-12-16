@@ -1,8 +1,10 @@
 //! Accounts signed in to from NachoGit itself: kept in the operating
 //! system's keychain, and renewed as their tokens run out.
 
+use std::fs::{File, TryLockError};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -30,6 +32,10 @@ pub const GITHUB: App = App {
 /// How long before a token runs out to get the next. More than the while
 /// that [`super::accounts::Accounts`] goes on using one.
 const RENEW_EARLY: Duration = Duration::from_secs(TOKEN_LIFE.as_secs() + 300);
+
+/// How long to wait for another NachoGit to renew a token, which takes one
+/// question to the forge.
+const TURN_WAIT: Duration = Duration::from_secs(30);
 
 /// [`RENEW_EARLY`], or in a debug build the seconds in `NACHOGIT_RENEW_EARLY`,
 /// to see a token renewed without waiting hours for it.
@@ -114,6 +120,39 @@ pub trait Vault: Send + Sync {
     fn write(&self, text: &str) -> Result<(), String>;
     /// Having nothing to clear isn't an error.
     fn clear(&self) -> Result<(), String>;
+    /// Keeps every other NachoGit from changing it for as long as the result
+    /// lives. None if another one is at it and won't finish.
+    fn turn(&self) -> Option<Turn>;
+}
+
+/// See [`Vault::turn`]. The file is locked until it's closed.
+pub struct Turn {
+    _file: Option<File>,
+}
+
+impl Turn {
+    /// Waits for the lock on the file at `path`, which has nothing in it.
+    pub fn wait(path: &Path) -> Option<Self> {
+        let opened = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let opened = opened.and_then(|()| File::create(path));
+        let deadline = Instant::now() + TURN_WAIT;
+        let why = match opened {
+            Ok(file) => loop {
+                match file.try_lock() {
+                    Ok(()) => return Some(Self { _file: Some(file) }),
+                    Err(TryLockError::WouldBlock) if Instant::now() > deadline => return None,
+                    Err(TryLockError::WouldBlock) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(TryLockError::Error(e)) => break e,
+                }
+            },
+            Err(e) => e,
+        };
+        // Better to go without than to never renew a token.
+        log::warn!("couldn't lock {}: {why}", path.display());
+        Some(Self { _file: None })
+    }
 }
 
 /// An entry in the macOS Keychain, the Windows Credential Manager, or the
@@ -148,6 +187,14 @@ impl Vault for Keychain {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn turn(&self) -> Option<Turn> {
+        // The same folder as Tauri's `app_local_data_dir`.
+        let Some(folder) = dirs::data_local_dir() else {
+            return Some(Turn { _file: None });
+        };
+        Turn::wait(&folder.join(&self.service).join("sign-in.lock"))
     }
 }
 
@@ -204,6 +251,7 @@ impl Own {
     pub fn sign_in(&self, login: Option<String>, grant: Grant) -> bool {
         let mut state = self.lock();
         state.read = true;
+        let _turn = self.vault.turn();
         self.keep(&mut state, SignIn { login, grant });
         !state.unsaved
     }
@@ -212,6 +260,7 @@ impl Own {
     pub fn sign_out(&self) -> Result<(), String> {
         let mut state = self.lock();
         state.read = true;
+        let _turn = self.vault.turn();
         self.vault.clear()?;
         state.sign_in = None;
         state.unsaved = false;
@@ -233,6 +282,12 @@ impl Own {
     /// Gets a new token in place of the one there is, which ends the sign-in
     /// if the forge won't have it. Without an answer, all stays as it was.
     fn refresh(&self, state: &mut State) {
+        // A refresh token works once, so another NachoGit that's using it has
+        // to be done, and to have kept what it got, before this one looks.
+        let Some(_turn) = self.vault.turn() else {
+            log::info!("another NachoGit is busy with {}", self.app.host);
+            return;
+        };
         if self.adopt(state) {
             return;
         }
@@ -252,10 +307,6 @@ impl Own {
             }
             Renewal::Unknown(why) => log::info!("couldn't renew the sign-in to {host}: {why}"),
             Renewal::Refused(why) => {
-                // Another NachoGit may have used the refresh token just now.
-                if self.adopt(state) {
-                    return;
-                }
                 log::warn!("the sign-in to {host} is over: {why}");
                 state.sign_in = None;
                 if let Err(e) = self.vault.clear() {
@@ -379,6 +430,8 @@ pub mod tests {
     pub struct Drawer {
         pub text: Arc<Mutex<Option<String>>>,
         pub stuck: bool,
+        /// The file to take turns with.
+        pub lock: Option<std::path::PathBuf>,
     }
 
     impl Vault for Drawer {
@@ -398,6 +451,12 @@ pub mod tests {
             }
             *self.text.lock().unwrap() = None;
             Ok(())
+        }
+        fn turn(&self) -> Option<Turn> {
+            match &self.lock {
+                Some(path) => Turn::wait(path),
+                None => Some(Turn { _file: None }),
+            }
         }
     }
 
@@ -582,6 +641,66 @@ pub mod tests {
         first.renew(Kind::GitHub, "github.com", &old);
         assert!(!first.signed_in());
         assert!(script.sent.lock().unwrap().is_empty());
+    }
+
+    /// A forge that takes a while, and takes each refresh token once.
+    struct Strict(Mutex<u32>);
+
+    impl Transport for Strict {
+        fn send(&self, _: &str, _: &Token, _: &Value) -> Result<Reply, String> {
+            unreachable!("only tokens are asked for")
+        }
+        fn post(&self, _: &str, fields: &[(&str, &str)]) -> Result<Reply, String> {
+            let mut latest = self.0.lock().unwrap();
+            let sent = fields.iter().find(|(k, _)| *k == "refresh_token").unwrap();
+            let body = if sent.1 == format!("refresh-{latest}") {
+                *latest += 1;
+                renewed(*latest).unwrap()
+            } else {
+                json!({ "error": "bad_refresh_token" })
+            };
+            drop(latest);
+            // It's used up before the one who used it has heard.
+            std::thread::sleep(Duration::from_millis(100));
+            Ok(Reply {
+                status: 200,
+                limits: HashMap::new(),
+                body,
+            })
+        }
+    }
+
+    #[test]
+    fn several_nachogits_at_once_stay_signed_in() {
+        let folder = std::env::temp_dir().join(format!("nachogit-turns-{}", std::process::id()));
+        let drawer = Drawer {
+            lock: Some(folder.join("new").join("sign-in.lock")),
+            ..Drawer::default()
+        };
+        *drawer.text.lock().unwrap() = Some(kept(1, 60));
+        let web = Arc::new(Strict(Mutex::new(1)));
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let web = Arc::clone(&web) as Arc<dyn Transport>;
+                    let own = Arc::new(Own::new(&GITHUB, Box::new(drawer.clone()), web));
+                    assert!(own.signed_in());
+                    start.wait();
+                    assert_eq!(get(&own).as_deref(), Some("access-2"));
+                });
+            }
+        });
+        assert!(
+            drawer
+                .text
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .contains("refresh-2")
+        );
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

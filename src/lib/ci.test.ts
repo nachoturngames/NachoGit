@@ -243,6 +243,20 @@ describe("CiFeed", () => {
     expect(jobs).toHaveBeenCalledTimes(2);
   });
 
+  it("lists the jobs one remote knows while another can't answer", async () => {
+    const { feed, states, jobs } = setUp({ a: "passed" });
+    const some = { available: true, signIn: false, states: { a: "passed" as const }, incomplete: ["a"], retryIn: 30 };
+    states.mockResolvedValue(some);
+    jobs.mockResolvedValue({ state: "passed", jobs: [job("test", "passed")], more: false, retryIn: 30 });
+    feed.want("a");
+    feed.openJobs("a");
+    await wait(2 * MINUTE);
+    expect(feed.jobs("a")).toMatchObject({ jobs: [{ name: "test" }] });
+    // Neither keeps the other from being asked again.
+    expect(jobs.mock.calls.length).toBeGreaterThan(1);
+    expect(states.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("keeps a whole list of jobs when only part of it can be read again", async () => {
     const { feed, jobs } = setUp({ a: "failed" });
     const whole = [job("one", "failed"), job("two", "passed")];

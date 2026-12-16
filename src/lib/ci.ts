@@ -79,6 +79,8 @@ export class CiFeed {
   private hold = { until: 0, since: 0 };
   /** Whether signing in to GitHub would tell more. */
   private signInHelps = false;
+  /** Whether the jobs on screen go before the states, if both are due. */
+  private jobsNext = false;
   /** Counts the times the refs moved. */
   private refs = 0;
 
@@ -193,8 +195,14 @@ export class CiFeed {
 
     this.asking = true;
     try {
-      if (first <= 0) await this.askStates(due.filter(([, ms]) => ms <= TOGETHER).map(([id]) => id));
-      else if (this.open !== null) await this.askJobs(this.open);
+      // In turns when both are due: while one remote can't answer, the states always are.
+      if (this.open !== null && jobsDue <= 0 && (this.jobsNext || first > 0)) {
+        this.jobsNext = false;
+        await this.askJobs(this.open);
+      } else {
+        this.jobsNext = true;
+        await this.askStates(due.filter(([, ms]) => ms <= TOGETHER).map(([id]) => id));
+      }
     } catch {
       // The backend has logged why.
       this.holdFor(BROKEN);

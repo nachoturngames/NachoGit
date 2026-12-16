@@ -35,6 +35,8 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 base64 = "0.23"
 # The system keychain: Keychain, Credential Manager or Secret Service.
+# In step with the version Tauri uses, for the folder the app keeps its data in.
+dirs = "7"
 keyring = "4.2"
 
 
