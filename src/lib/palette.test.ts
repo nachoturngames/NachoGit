@@ -77,7 +77,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     openPath: vi.fn(),
     clone: vi.fn(),
     create: vi.fn(),
-    account: vi.fn(),
+    settings: vi.fn(),
     checkout: vi.fn(),
     autoFetch: 2,
     setAutoFetch: vi.fn(),
@@ -140,6 +140,7 @@ describe("buildCommands", () => {
       "Open a repository…",
       "Clone a repository…",
       "Create a repository…",
+      "Settings…",
       "GitHub account…",
       "GitLab account…",
       "Self-hosted GitLab…",
@@ -161,6 +162,26 @@ describe("buildCommands", () => {
     expect(themes.map((t) => t.detail ?? null)).toEqual([null, null, "Current"]);
     themes[1].run();
     expect(ctx.setTheme).toHaveBeenCalledWith("daylight");
+  });
+});
+
+describe("settings commands", () => {
+  it("finds an account by what it's for, and opens the settings at it", () => {
+    const ctx = context();
+    const search = (query: string) =>
+      searchPalette(
+        { commands: buildCommands(ctx), commits: [], files: [], onCommit: vi.fn(), onFile: vi.fn() },
+        query,
+      );
+    expect(search("sign in").map((i) => i.key)).toEqual(expect.arrayContaining(["github", "gitlab"]));
+    const [first] = search("sign in to gitlab");
+    expect(first.key).toBe("gitlab");
+    first.run();
+    expect(ctx.settings).toHaveBeenLastCalledWith("gitlab");
+    const [integrations] = search("integrations");
+    expect(integrations.key).toBe("settings");
+    integrations.run();
+    expect(ctx.settings).toHaveBeenLastCalledWith();
   });
 });
 

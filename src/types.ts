@@ -619,7 +619,7 @@ export interface CiStates {
 /** Where NachoGit has an account of its own. Mirrors `Kind` in src-tauri/src/forge/mod.rs. */
 export type ForgeKind = "github" | "gitlab";
 
-/** A dialog about accounts: the one on github.com or gitlab.com, or tokens for other GitLabs. Mirrors `Offer`. */
+/** An account in the settings: the one on github.com or gitlab.com, or tokens for other GitLabs. Mirrors `Offer`. */
 export type AccountPage = ForgeKind | "token";
 
 /** Whose account github.com or gitlab.com is asked with. Mirrors `Account` in src-tauri/src/forge/mod.rs. */

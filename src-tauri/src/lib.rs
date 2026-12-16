@@ -851,6 +851,8 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     let app_menu = SubmenuBuilder::new(app, &name)
         .about(Some(AboutMetadata::default()))
         .separator()
+        .item(&item("settings", "Settings…", "CmdOrCtrl+,")?)
+        .separator()
         .services()
         .separator()
         .hide()
@@ -934,8 +936,8 @@ pub fn run() {
         .on_menu_event(|app, event| {
             use tauri::{Emitter, Manager};
             match event.id().as_ref() {
-                id @ ("new-tab" | "close-tab" | "new-repository" | "open-repository"
-                | "clone-repository") => {
+                id @ ("settings" | "new-tab" | "close-tab" | "new-repository"
+                | "open-repository" | "clone-repository") => {
                     let _ = app.emit("menu", id);
                 }
                 "quit" => terminal::quit::quit(app),

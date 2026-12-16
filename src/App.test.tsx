@@ -47,6 +47,8 @@ vi.mock("./api", async () => ({
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
   logError: vi.fn(),
+  forgeAccount: () => Promise.resolve({ kind: "none" }),
+  gitlabHosts: () => Promise.resolve([]),
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
 vi.mock("./components/UpdateBanner", () => ({ UpdateBanner: () => null }));
@@ -139,5 +141,30 @@ describe("App theme", () => {
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox"), "ember{Enter}");
     await waitFor(() => expect(document.documentElement.dataset.theme).toBeUndefined());
+  });
+});
+
+describe("App settings", () => {
+  it("opens them from the keyboard, the tab bar and the command palette", async () => {
+    const user = userEvent.setup();
+    Element.prototype.scrollIntoView = () => {};
+    render(<App />);
+    await screen.findByRole("button", { name: "Open a repository" });
+    const dialog = () => screen.queryByRole("dialog", { name: "Settings" });
+
+    await user.keyboard("{Control>},{/Control}");
+    expect(dialog()).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(dialog()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(dialog()).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(dialog()).toBeNull();
+
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox"), "sign in to gitlab{Enter}");
+    expect(dialog()).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect GitLab" })).toHaveFocus());
   });
 });

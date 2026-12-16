@@ -23,7 +23,7 @@ vi.mock("../api", () => ({
   },
   signOut: () => signOut(),
 }));
-const { AccountDialog } = await import("./AccountDialog");
+const { AccountSettings } = await import("./AccountSettings");
 const { useAccountChanges } = await import("../lib/account");
 
 const OWN: Account = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/nachogit" };
@@ -34,14 +34,13 @@ function Changes() {
 }
 
 function open(kind: ForgeKind = "github") {
-  const onClose = vi.fn();
   const view = render(
     <>
       <Changes />
-      <AccountDialog kind={kind} onClose={onClose} />
+      <AccountSettings kind={kind} />
     </>,
   );
-  return { user: userEvent.setup(), onClose, ...view };
+  return { user: userEvent.setup(), ...view };
 }
 
 const button = (name: string) => screen.findByRole("button", { name });
@@ -51,12 +50,12 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("AccountDialog", () => {
+describe("AccountSettings", () => {
   it("signs in with a code", async () => {
     const { user, container } = open();
     const before = Number(container.querySelector("output")?.textContent);
-    await user.click(await button("Sign in to GitHub"));
-    expect(await button("Copy code and open GitHub")).toBeDisabled();
+    await user.click(await button("Connect GitHub"));
+    expect(await screen.findByText("Asking GitHub for a code…")).toBeVisible();
     attempt.show(PROMPT);
     expect(await screen.findByText("WDJB-MJHT")).toBeVisible();
     await user.click(await button("Copy code and open GitHub"));
@@ -66,7 +65,9 @@ describe("AccountDialog", () => {
     account = OWN;
     attempt.finish({ kind: "done", kept: true });
     expect(await screen.findByText("octo")).toBeVisible();
-    expect(await button("Done")).toHaveFocus();
+    expect(screen.getByText("Connected")).toBeVisible();
+    // Not on Disconnect, which a second Enter would press.
+    expect(screen.getByRole("region", { name: "GitHub" })).toHaveFocus();
     // Every tab asks again.
     expect(Number(container.querySelector("output")?.textContent)).toBe(before + 1);
   });
@@ -79,36 +80,37 @@ describe("AccountDialog", () => {
       [{ kind: "done", kept: false }, /until you quit/],
     ];
     for (const [result, text] of ends) {
-      await user.click(await button("Sign in to GitHub"));
+      await user.click(await button("Connect GitHub"));
       attempt.show(PROMPT);
       await screen.findByText("WDJB-MJHT");
       attempt.finish(result);
       expect(await screen.findByText(text)).toBeVisible();
       expect(screen.queryByText("WDJB-MJHT")).toBeNull();
     }
-    await user.click(await button("Sign in to GitHub"));
+    await user.click(await button("Connect GitHub"));
     attempt.fail("Couldn't sign in to GitHub: no route");
     expect(await screen.findByRole("alert")).toHaveTextContent("no route");
   });
 
-  it("calls the sign-in off when it's closed", async () => {
-    const { user, onClose, unmount } = open();
-    await user.click(await button("Sign in to GitHub"));
+  it("calls the sign-in off when asked to, or when the settings close", async () => {
+    const { user, unmount } = open();
+    await user.click(await button("Connect GitHub"));
     attempt.show(PROMPT);
     await screen.findByText("WDJB-MJHT");
-    // A stray click beside it doesn't lose the code.
-    await user.click(document.querySelector(".dialog-backdrop") as Element);
-    expect(onClose).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalled();
-    unmount();
+    await user.click(await button("Cancel"));
     expect(cancel).toHaveBeenCalledTimes(1);
+    attempt.finish({ kind: "cancelled" });
+    await waitFor(async () => expect(await button("Connect GitHub")).toHaveFocus());
+
+    await user.click(await button("Connect GitHub"));
+    unmount();
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 
   it("signs in to GitLab in the browser, without a code", async () => {
     const { user } = open("gitlab");
     const url = "https://gitlab.com/oauth/authorize?state=made-up";
-    await user.click(await button("Sign in to GitLab"));
+    await user.click(await button("Connect GitLab"));
     expect(openUrl).not.toHaveBeenCalled();
     attempt.show({ code: null, url });
     expect(await screen.findByText(/approve NachoGit on GitLab/)).toBeVisible();
@@ -124,17 +126,18 @@ describe("AccountDialog", () => {
     account = OWN;
     const { user } = open();
     signOut.mockRejectedValueOnce("Couldn't remove the sign-in from the keychain: locked");
-    await user.click(await button("Sign out"));
+    await user.click(await button("Disconnect GitHub"));
     expect(await screen.findByRole("alert")).toHaveTextContent("locked");
     await user.click(await button("open its page on GitHub"));
     expect(openUrl).toHaveBeenCalledWith("https://github.com/settings/nachogit");
     let finish = () => {};
     signOut.mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
-    await user.click(await button("Sign out"));
-    expect(await button("Sign out")).toBeDisabled();
+    await user.click(await button("Disconnect GitHub"));
+    expect(await button("Disconnect GitHub")).toBeDisabled();
     account = { kind: "tool" };
     finish();
     await waitFor(() => expect(screen.getByText(/gh command-line tool/)).toBeVisible());
+    expect(screen.queryByText("Connected")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -11,18 +11,18 @@ vi.mock("../api", () => ({
   addGitLabHost: (address: string, token: string) => addGitLabHost(address, token),
   removeGitLabHost: (host: string) => removeGitLabHost(host),
 }));
-const { GitLabTokensDialog } = await import("./GitLabTokensDialog");
+const { GitLabHostSettings } = await import("./GitLabHostSettings");
 
 beforeEach(() => {
   hosts = [];
   vi.clearAllMocks();
 });
 
-describe("GitLabTokensDialog", () => {
+describe("GitLabHostSettings", () => {
   it("takes a token, and forgets it once it's kept", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<GitLabTokensDialog onClose={onClose} />);
+    render(<GitLabHostSettings />);
+    await user.click(screen.getByRole("button", { name: "Add a self-hosted GitLab" }));
     const address = screen.getByLabelText("Address");
     const token = screen.getByLabelText("Access token");
     expect(address).toHaveFocus();
@@ -30,12 +30,9 @@ describe("GitLabTokensDialog", () => {
     await user.type(address, "code.example");
     expect(screen.getByRole("button", { name: "Add token" })).toBeDisabled();
     await user.type(token, "made-up");
-    await user.click(document.querySelector(".dialog-backdrop") as Element);
-    expect(onClose).not.toHaveBeenCalled();
 
     addGitLabHost.mockRejectedValueOnce("code.example didn't accept the token.");
     await user.keyboard("{Enter}");
-    await user.click(screen.getByRole("button", { name: "Add token" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("didn't accept");
     // Still there to correct.
     expect(token).toHaveValue("made-up");
@@ -46,16 +43,21 @@ describe("GitLabTokensDialog", () => {
     });
     await user.click(screen.getByRole("button", { name: "Add token" }));
     expect(await screen.findByText("code.example")).toBeVisible();
+    expect(screen.getByText("Connected")).toBeVisible();
     expect(addGitLabHost).toHaveBeenLastCalledWith("code.example", "made-up");
-    expect(token).toHaveValue("");
     expect(screen.queryByRole("alert")).toBeNull();
+    const again = screen.getByRole("button", { name: "Add a self-hosted GitLab" });
+    expect(again).toHaveFocus();
+    await user.click(again);
+    expect(screen.getByLabelText("Access token")).toHaveValue("");
   });
 
   it("says which token is no good any more, and removes it", async () => {
     const user = userEvent.setup();
     hosts = [{ host: "code.example", login: "octo", refused: true }];
-    render(<GitLabTokensDialog onClose={vi.fn()} />);
+    render(<GitLabHostSettings />);
     expect(await screen.findByText(/no longer accepts/)).toBeVisible();
+    expect(screen.queryByText("Connected")).toBeNull();
     removeGitLabHost.mockImplementationOnce(() => {
       hosts = [];
       return Promise.resolve();

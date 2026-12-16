@@ -43,7 +43,7 @@ export function CiJobs({ ci, id, onSignIn }: Props) {
             {OFFER[wantsSignIn]}
           </button>{" "}
           to see how CI went ·{" "}
-          <button className="link" onClick={hideSignIn} title="You can still sign in from the command palette">
+          <button className="link" onClick={hideSignIn} title="You can still sign in from the settings">
             Hide
           </button>
         </p>
