@@ -2407,6 +2407,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             matches: matches.length,
             current: matchPos,
           }}
+          ci={ci}
           nextUndo={nextStep(history, repo?.path ?? null, "undo")}
           nextRedo={nextStep(history, repo?.path ?? null, "redo")}
           onUndo={() => undoOrRedo("undo")}
