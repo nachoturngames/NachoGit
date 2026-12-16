@@ -14,10 +14,12 @@ interface Props {
   onShowChanges: () => void;
   /** Opens the menu for fetching and how often it happens by itself. */
   onFetchMenu: (e: React.MouseEvent) => void;
+  /** The terminal's button and what runs in it. */
+  terminal?: React.ReactNode;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
-export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu }: Props) {
+export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu, terminal }: Props) {
   // Re-render each minute so "Fetched 3 minutes ago" stays true.
   const [, tick] = useState(0);
   useEffect(() => {
@@ -66,6 +68,7 @@ export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges
         )}
       </span>
       <span className="status-spacer" />
+      {terminal}
       <span>
         <button
           className={`status-button${fetchProblem ? " status-problem" : ""}`}

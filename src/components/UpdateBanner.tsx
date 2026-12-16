@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { busyTerminals } from "../api";
 
 type State =
   | { phase: "idle" }
@@ -35,6 +37,18 @@ export function UpdateBanner({ hidden = false }: { hidden?: boolean }) {
   const { update } = state;
 
   async function install() {
+    // Restarting ends what runs in terminals, as quitting does.
+    const running = await busyTerminals().catch(() => []);
+    if (running.length > 0) {
+      const names = running.map((t) => t.name).join(", ");
+      const go = await ask(`Still running: ${names}. Restarting NachoGit stops what's running in its terminals.`, {
+        title: "Install and restart?",
+        kind: "warning",
+        okLabel: "Stop and Restart",
+        cancelLabel: "Cancel",
+      });
+      if (!go) return;
+    }
     let total = 0;
     let done = 0;
     setState({ phase: "installing", update, percent: null });

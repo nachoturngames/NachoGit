@@ -2,12 +2,14 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import { launchPath, repoRoot } from "./api";
+import { launchPath, logError, repoRoot } from "./api";
+import { Dialog } from "./components/Dialog";
 import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { IS_MAC } from "./lib/platform";
 import { recentRepos } from "./lib/recent";
 import { savedTabs, saveTabs } from "./lib/tabs";
+import { busyIn, hasTerminals } from "./lib/terminalSession";
 import {
   applyTheme,
   resolveTheme,
@@ -37,7 +39,7 @@ function makeTab(initial: TabTarget | null): Tab {
     : initial?.kind === "clone"
       ? `Cloning ${initial.job.name}…`
       : "New tab";
-  return { id: nextTabId++, initial, info: { path, label, busy: null } };
+  return { id: nextTabId++, initial, info: { path, label, busy: null, services: null } };
 }
 
 /** The tabs to start with: those open last time, plus the repository given on the command line. */
@@ -165,14 +167,20 @@ function App() {
       const at = ts?.findIndex((t) => t.id === id) ?? -1;
       if (!ts || at < 0) return ts;
       const old = ts[at].info;
-      if (old.path === info.path && old.label === info.label && old.busy === info.busy) return ts;
+      if (
+        old.path === info.path &&
+        old.label === info.label &&
+        old.busy === info.busy &&
+        old.services === info.services
+      )
+        return ts;
       const next = [...ts];
       next[at] = { ...ts[at], info };
       return next;
     });
   }, []);
 
-  const closeTab = useCallback((id: number) => {
+  const closeNow = useCallback((id: number) => {
     const list = tabsRef.current;
     const at = list?.findIndex((t) => t.id === id) ?? -1;
     if (!list || at < 0 || list[at].info.busy) return;
@@ -188,6 +196,29 @@ function App() {
       setActiveId((rest[at] ?? rest[at - 1] ?? fresh).id);
     }
   }, []);
+
+  // The tab waiting for an answer, and what runs in its terminals.
+  const [closing, setClosing] = useState<{ id: number; label: string; running: string[] } | null>(null);
+  /** Closes a tab, which ends what runs in its terminals. Asks first if that would interrupt anything. */
+  const closeTab = useCallback(
+    (id: number) => {
+      const info = tabsRef.current?.find((t) => t.id === id)?.info;
+      if (!info?.path || !hasTerminals(info.path)) {
+        closeNow(id);
+        return;
+      }
+      void busyIn(info.path)
+        .catch((e) => {
+          logError(`Couldn't tell what runs in ${info.path}: ${e}`);
+          return [];
+        })
+        .then((running) => {
+          if (running.length === 0) closeNow(id);
+          else setClosing({ id, label: info.label, running });
+        });
+    },
+    [closeNow],
+  );
 
   // The macOS menu's New Tab and Close Tab, whose shortcuts the menu takes.
   useEffect(() => {
@@ -256,6 +287,27 @@ function App() {
             onInfo={(info) => updateInfo(t.id, info)}
           />
         ))}
+        {closing && (
+          <Dialog
+            spec={{
+              title: `Close ${closing.label}?`,
+              message: (
+                <>
+                  Still running in its terminal:
+                  <ul>
+                    {closing.running.map((name, i) => (
+                      <li key={i}>{name}</li>
+                    ))}
+                  </ul>
+                  Closing the tab stops {closing.running.length === 1 ? "it" : "them"}.
+                </>
+              ),
+              confirmLabel: "Stop and close",
+              onConfirm: () => closeNow(closing.id),
+            }}
+            onClose={() => setClosing(null)}
+          />
+        )}
       </div>
     </ThemeContext.Provider>
   );

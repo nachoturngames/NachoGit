@@ -57,6 +57,7 @@ function context(): CommandContext {
     recent: [],
     nextUndo: null,
     nextRedo: null,
+    terminals: { open: false, services: [] },
     ...Object.fromEntries(fns.map((f) => [f, vi.fn()])),
   } as unknown as CommandContext;
 }

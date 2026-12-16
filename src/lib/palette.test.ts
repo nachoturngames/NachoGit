@@ -33,6 +33,17 @@ const status: WorkingStatus = {
   operation: null,
 };
 
+const terminals: CommandContext["terminals"] = {
+  open: false,
+  services: [],
+  toggle: vi.fn(),
+  newShell: vi.fn(),
+  show: vi.fn(),
+  start: vi.fn(),
+  stop: vi.fn(),
+  restart: vi.fn(),
+};
+
 function context(over: Partial<CommandContext> = {}): CommandContext {
   return {
     repo,
@@ -58,6 +69,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     showChanges: vi.fn(),
     searchCommits: vi.fn(),
     reload: vi.fn(),
+    terminals,
     open: vi.fn(),
     openPath: vi.fn(),
     clone: vi.fn(),
