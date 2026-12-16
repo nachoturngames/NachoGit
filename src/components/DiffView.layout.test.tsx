@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setDiffLayout } from "../lib/diffLayout";
@@ -178,7 +178,8 @@ describe("a long diff", () => {
     show();
     await screen.findByText("line 0");
     expect(screen.getAllByRole("row")).toHaveLength(200);
-    expect(watched).toHaveLength(8);
+    // The rows can be there before React has run the effects that watch them.
+    await waitFor(() => expect(watched).toHaveLength(8));
     act(() => watched[3].see());
     expect(screen.getAllByRole("row")).toHaveLength(300);
     expect(screen.getByText("line 599")).toBeInTheDocument();
