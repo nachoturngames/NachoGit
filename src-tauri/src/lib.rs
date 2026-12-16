@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use forge::{CiJobs, CiStates, Forge, GitHubAccount, Prompt, SignIn};
+use forge::{Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, Prompt, SignIn};
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
 use git::diff::{DiffSource, FileDiff, HunkPick};
@@ -702,21 +702,25 @@ async fn ci_jobs(
 #[derive(Default)]
 struct SignIns(Fetches);
 
-/// Whose account GitHub is asked with.
+/// Whose account github.com or gitlab.com is asked with.
 #[tauri::command]
-async fn github_account(forge: tauri::State<'_, Arc<Forge>>) -> Result<GitHubAccount, String> {
+async fn forge_account(
+    forge: tauri::State<'_, Arc<Forge>>,
+    kind: ForgeKind,
+) -> Result<Account, String> {
     let forge = Arc::clone(&forge);
-    blocking(move || Ok(forge.github_account())).await
+    blocking(move || Ok(forge.account(kind))).await
 }
 
-/// Signs in to GitHub: sends the code to approve it with to `on_code`, then
-/// waits until the user has, or `cancel_sign_in` stops it.
+/// Signs in to github.com or gitlab.com: sends what the user needs to approve
+/// it to `on_prompt`, then waits until they have, or `cancel_sign_in` stops it.
 #[tauri::command]
-async fn sign_in_to_github(
+async fn sign_in(
     forge: tauri::State<'_, Arc<Forge>>,
     sign_ins: tauri::State<'_, SignIns>,
     id: u64,
-    on_code: tauri::ipc::Channel<Prompt>,
+    kind: ForgeKind,
+    on_prompt: tauri::ipc::Channel<Prompt>,
 ) -> Result<SignIn, String> {
     let forge = Arc::clone(&forge);
     let stop = sign_ins.0.flag(id);
@@ -732,9 +736,9 @@ async fn sign_in_to_github(
         false
     };
     let show = move |prompt| {
-        let _ = on_code.send(prompt);
+        let _ = on_prompt.send(prompt);
     };
-    let result = blocking(move || forge.sign_in(show, pause)).await;
+    let result = blocking(move || forge.sign_in(kind, show, pause)).await;
     let mut running = sign_ins.0.0.lock().unwrap_or_else(|e| e.into_inner());
     running.remove(&id);
     result
@@ -745,11 +749,38 @@ fn cancel_sign_in(sign_ins: tauri::State<'_, SignIns>, id: u64) {
     sign_ins.0.flag(id).store(true, Ordering::Relaxed);
 }
 
-/// Signs out of the GitHub account signed in to from NachoGit.
+/// Signs out of the account signed in to from NachoGit.
 #[tauri::command]
-async fn sign_out_of_github(forge: tauri::State<'_, Arc<Forge>>) -> Result<(), String> {
+async fn sign_out(forge: tauri::State<'_, Arc<Forge>>, kind: ForgeKind) -> Result<(), String> {
     let forge = Arc::clone(&forge);
-    blocking(move || forge.sign_out()).await
+    blocking(move || forge.sign_out(kind)).await
+}
+
+/// The self-hosted GitLabs the user has given a token for, without the tokens.
+#[tauri::command]
+async fn gitlab_hosts(forge: tauri::State<'_, Arc<Forge>>) -> Result<Vec<GitLabHost>, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || Ok(forge.gitlab_hosts())).await
+}
+
+/// Keeps `token` for the GitLab at `address`, if it works there.
+#[tauri::command]
+async fn add_gitlab_host(
+    forge: tauri::State<'_, Arc<Forge>>,
+    address: String,
+    token: String,
+) -> Result<(), String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.add_gitlab_host(&address, &token)).await
+}
+
+#[tauri::command]
+async fn remove_gitlab_host(
+    forge: tauri::State<'_, Arc<Forge>>,
+    host: String,
+) -> Result<(), String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.remove_gitlab_host(&host)).await
 }
 
 /// Opens the folder holding NachoGit's log files, to attach one to a bug report.
@@ -984,10 +1015,13 @@ pub fn run() {
             cancel_clone,
             ci_states,
             ci_jobs,
-            github_account,
-            sign_in_to_github,
+            forge_account,
+            sign_in,
             cancel_sign_in,
-            sign_out_of_github,
+            sign_out,
+            gitlab_hosts,
+            add_gitlab_host,
+            remove_gitlab_host,
         ])
         .run(context);
     if let Err(e) = result {

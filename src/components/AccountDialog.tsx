@@ -1,15 +1,30 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useRef, useState } from "react";
-import { githubAccount, signInToGitHub, signOutOfGitHub } from "../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as api from "../api";
 import { accountChanged } from "../lib/account";
-import type { GitHubAccount, SignInPrompt, SignInResult } from "../types";
+import type { Account, ForgeKind, SignInPrompt, SignInResult } from "../types";
 import { useModal } from "./useModal";
 
-/** Shows which GitHub account is in use, and signs in and out. */
-export function GitHubDialog({ onClose }: { onClose: () => void }) {
+const NAME: Record<ForgeKind, string> = { github: "GitHub", gitlab: "GitLab" };
+const TOOL: Record<ForgeKind, string> = { github: "gh", gitlab: "glab" };
+/** What the forge asks the user to allow, and why. */
+const ACCESS: Record<ForgeKind, string> = {
+  github:
+    "GitHub will say that NachoGit wants full control of your private repositories. Reading their CI takes that, as GitHub offers nothing narrower.",
+  gitlab:
+    "GitLab will say that NachoGit wants to read and write everything you can reach there. So far, NachoGit only reads how CI went.",
+};
+
+interface Props {
+  kind: ForgeKind;
+  onClose: () => void;
+}
+
+/** Shows which account on github.com or gitlab.com is in use, and signs in and out. */
+export function AccountDialog({ kind, onClose }: Props) {
   /** Null while that's being looked up. */
-  const [account, setAccount] = useState<GitHubAccount | null>(null);
-  /** Set while signing in, with the code to show once it's there. */
+  const [account, setAccount] = useState<Account | null>(null);
+  /** Set while signing in, with where to approve it once that's there. */
   const [waiting, setWaiting] = useState<{ prompt: SignInPrompt | null } | null>(null);
   /** How the last try went, if there's something to say about it. */
   const [note, setNote] = useState<string | null>(null);
@@ -23,14 +38,18 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
   // Closing the dialog calls the sign-in off.
   useEffect(() => () => attempt.current?.cancel(), []);
 
-  const lookUp = () =>
-    githubAccount()
-      .then(setAccount)
-      .catch((e) => {
-        setAccount({ kind: "none" });
-        setError(String(e));
-      });
-  useEffect(() => void lookUp(), []);
+  const lookUp = useCallback(
+    () =>
+      api
+        .forgeAccount(kind)
+        .then(setAccount)
+        .catch((e) => {
+          setAccount({ kind: "none" });
+          setError(String(e));
+        }),
+    [kind],
+  );
+  useEffect(() => void lookUp(), [lookUp]);
 
   const ready = waiting ? waiting.prompt !== null : account !== null;
   useEffect(() => (ready ? primaryRef : formRef).current?.focus(), [ready, waiting, account]);
@@ -39,12 +58,16 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
     setNote(null);
     setError(null);
     setWaiting({ prompt: null });
-    const { done, cancel } = signInToGitHub((prompt) => setWaiting({ prompt }));
+    const { done, cancel } = api.signIn(kind, (prompt) => {
+      setWaiting({ prompt });
+      // With a code to type in, the user goes there once they have it.
+      if (prompt.code === null) void open(prompt.url);
+    });
     attempt.current = { cancel };
     try {
       const result = await done;
       if (result.kind === "done") accountChanged();
-      setNote(outcome(result));
+      setNote(outcome(result, NAME[kind]));
       await lookUp();
     } catch (e) {
       setError(String(e));
@@ -58,7 +81,7 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
     setNote(null);
     setError(null);
     try {
-      await signOutOfGitHub();
+      await api.signOut(kind);
       accountChanged();
     } catch (e) {
       setError(String(e));
@@ -66,12 +89,13 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
     await lookUp();
   }
 
-  const open = (url: string) => openUrl(url).catch((e) => setError(`Couldn't open ${url}: ${e}`));
+  const open = (url: string) =>
+    openUrl(url).catch((e) => setError(`Couldn't open ${NAME[kind]} in your browser: ${e}`));
 
   async function copyAndOpen({ code, url }: SignInPrompt) {
     setError(null);
     // The code is there to read, so it's no matter if this fails.
-    await navigator.clipboard.writeText(code).catch(() => {});
+    if (code !== null) await navigator.clipboard.writeText(code).catch(() => {});
     await open(url);
   }
 
@@ -82,12 +106,20 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
     else if (account) void signIn();
   }
 
+  const primary = !waiting
+    ? account?.kind === "own"
+      ? "Done"
+      : `Sign in to ${NAME[kind]}`
+    : kind === "github"
+      ? "Copy code and open GitHub"
+      : "Open GitLab again";
+
   return (
     <div
       ref={backdropRef}
       className="dialog-backdrop"
       onMouseDown={(e) => {
-        // Not while a code is waiting: a stray click would make it useless.
+        // Not while signing in: a stray click would call it off.
         if (e.target === e.currentTarget && !waiting) onClose();
       }}
     >
@@ -96,19 +128,19 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
         className="dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="GitHub account"
+        aria-label={`${NAME[kind]} account`}
         tabIndex={-1}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <h2>GitHub account</h2>
+        <h2>{NAME[kind]} account</h2>
         <div className="dialog-message" aria-live="polite">
           {waiting ? (
-            <Waiting prompt={waiting.prompt} />
+            <Waiting kind={kind} prompt={waiting.prompt} />
           ) : account ? (
-            <About account={account} onManage={(url) => void open(url)} />
+            <About kind={kind} account={account} onManage={(url) => void open(url)} />
           ) : (
             "Looking for your account…"
           )}
@@ -134,7 +166,7 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
             </button>
           )}
           <button ref={primaryRef} type="submit" className="primary" disabled={!ready}>
-            {waiting ? "Copy code and open GitHub" : account?.kind === "own" ? "Done" : "Sign in to GitHub"}
+            {primary}
           </button>
         </div>
       </form>
@@ -142,8 +174,9 @@ export function GitHubDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Waiting({ prompt }: { prompt: SignInPrompt | null }) {
-  if (!prompt) return "Asking GitHub for a code…";
+function Waiting({ kind, prompt }: { kind: ForgeKind; prompt: SignInPrompt | null }) {
+  if (!prompt) return kind === "github" ? "Asking GitHub for a code…" : "Getting ready to open GitLab…";
+  if (prompt.code === null) return `Waiting for you to approve NachoGit on ${NAME[kind]}, in your browser…`;
   return (
     <>
       Enter this code on GitHub to let NachoGit in:
@@ -153,38 +186,43 @@ function Waiting({ prompt }: { prompt: SignInPrompt | null }) {
   );
 }
 
-function About({ account, onManage }: { account: GitHubAccount; onManage: (url: string) => void }) {
+interface AboutProps {
+  kind: ForgeKind;
+  account: Account;
+  onManage: (url: string) => void;
+}
+
+function About({ kind, account, onManage }: AboutProps) {
   if (account.kind === "own") {
     return (
       <>
         Signed in{account.login && <> as {<strong>{account.login}</strong>}</>}. Signing out removes the account from
         this computer. To take back NachoGit's access altogether,{" "}
         <button type="button" className="link" onClick={() => onManage(account.manageUrl)}>
-          open its page on GitHub
+          open its page on {NAME[kind]}
         </button>
       </>
     );
   }
   return (
     <>
-      {account.kind === "gh"
-        ? "NachoGit is using the account that the gh command-line tool is signed in to. You can sign in here to use another."
+      {account.kind === "tool"
+        ? `NachoGit is using the account that the ${TOOL[kind]} command-line tool is signed in to. You can sign in here to use another.`
         : "Sign in to see how CI went on your commits."}{" "}
-      GitHub will say that NachoGit wants full control of your private repositories. Reading their CI takes that, as
-      GitHub offers nothing narrower. The sign-in is kept in your system's keychain.
+      {ACCESS[kind]} The sign-in is kept in your system's keychain.
     </>
   );
 }
 
 /** What to say about how signing in went, unless the account that's shown says it. */
-function outcome(result: SignInResult): string | null {
+function outcome(result: SignInResult, name: string): string | null {
   switch (result.kind) {
     case "done":
       return result.kept ? null : "Your keychain couldn't keep the sign-in, so it lasts until you quit NachoGit.";
     case "denied":
-      return "The sign-in was turned down on GitHub.";
+      return `The sign-in was turned down on ${name}.`;
     case "expired":
-      return "The code ran out before it was used. Sign in again for a new one.";
+      return `${name} didn't hear from you in time. Sign in again to start over.`;
     case "cancelled":
       return null;
   }

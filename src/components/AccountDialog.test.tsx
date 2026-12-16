@@ -1,12 +1,12 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitHubAccount, SignInPrompt, SignInResult } from "../types";
+import type { Account, ForgeKind, SignInPrompt, SignInResult } from "../types";
 
 const openUrl = vi.hoisted(() => vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 
-let account: GitHubAccount;
+let account: Account;
 /** The sign-in under way, for a test to carry on. */
 let attempt: {
   show: (prompt: SignInPrompt) => void;
@@ -14,31 +14,31 @@ let attempt: {
   fail: (e: string) => void;
 };
 const cancel = vi.fn();
-const signOutOfGitHub = vi.fn(() => Promise.resolve());
+const signOut = vi.fn(() => Promise.resolve());
 vi.mock("../api", () => ({
-  githubAccount: () => Promise.resolve(account),
-  signInToGitHub: (show: (prompt: SignInPrompt) => void) => {
+  forgeAccount: () => Promise.resolve(account),
+  signIn: (_kind: string, show: (prompt: SignInPrompt) => void) => {
     const done = new Promise<SignInResult>((finish, fail) => (attempt = { show, finish, fail }));
     return { done, cancel };
   },
-  signOutOfGitHub: () => signOutOfGitHub(),
+  signOut: () => signOut(),
 }));
-const { GitHubDialog } = await import("./GitHubDialog");
+const { AccountDialog } = await import("./AccountDialog");
 const { useAccountChanges } = await import("../lib/account");
 
-const OWN: GitHubAccount = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/nachogit" };
+const OWN: Account = { kind: "own", login: "octo", manageUrl: "https://github.com/settings/nachogit" };
 const PROMPT = { code: "WDJB-MJHT", url: "https://github.com/login/device" };
 
 function Changes() {
   return <output>{useAccountChanges()}</output>;
 }
 
-function open() {
+function open(kind: ForgeKind = "github") {
   const onClose = vi.fn();
   const view = render(
     <>
       <Changes />
-      <GitHubDialog onClose={onClose} />
+      <AccountDialog kind={kind} onClose={onClose} />
     </>,
   );
   return { user: userEvent.setup(), onClose, ...view };
@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("GitHubDialog", () => {
+describe("AccountDialog", () => {
   it("signs in with a code", async () => {
     const { user, container } = open();
     const before = Number(container.querySelector("output")?.textContent);
@@ -75,7 +75,7 @@ describe("GitHubDialog", () => {
     const { user } = open();
     const ends: [SignInResult, RegExp][] = [
       [{ kind: "denied" }, /turned down/],
-      [{ kind: "expired" }, /ran out/],
+      [{ kind: "expired" }, /in time/],
       [{ kind: "done", kept: false }, /until you quit/],
     ];
     for (const [result, text] of ends) {
@@ -105,16 +105,31 @@ describe("GitHubDialog", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
+  it("signs in to GitLab in the browser, without a code", async () => {
+    const { user } = open("gitlab");
+    const url = "https://gitlab.com/oauth/authorize?state=made-up";
+    await user.click(await button("Sign in to GitLab"));
+    expect(openUrl).not.toHaveBeenCalled();
+    attempt.show({ code: null, url });
+    expect(await screen.findByText(/approve NachoGit on GitLab/)).toBeVisible();
+    expect(openUrl.mock.calls).toEqual([[url]]);
+    await user.click(await button("Open GitLab again"));
+    expect(openUrl.mock.calls).toEqual([[url], [url]]);
+    account = { ...OWN, login: "tanuki" };
+    attempt.finish({ kind: "done", kept: true });
+    expect(await screen.findByText("tanuki")).toBeVisible();
+  });
+
   it("signs out, and says so when the keychain won't let go", async () => {
     account = OWN;
     const { user } = open();
-    signOutOfGitHub.mockRejectedValueOnce("Couldn't remove the sign-in from the keychain: locked");
+    signOut.mockRejectedValueOnce("Couldn't remove the sign-in from the keychain: locked");
     await user.click(await button("Sign out"));
     expect(await screen.findByRole("alert")).toHaveTextContent("locked");
     await user.click(await button("open its page on GitHub"));
     expect(openUrl).toHaveBeenCalledWith("https://github.com/settings/nachogit");
-    signOutOfGitHub.mockImplementationOnce(() => {
-      account = { kind: "gh" };
+    signOut.mockImplementationOnce(() => {
+      account = { kind: "tool" };
       return Promise.resolve();
     });
     await user.click(await button("Sign out"));

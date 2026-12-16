@@ -27,7 +27,7 @@ function feed(state: CiState, jobs: CiJob[] = [], over: Partial<Jobs> = {}) {
     states: (ids) =>
       Promise.resolve({
         available: true,
-        signIn: false,
+        signIn: null,
         states: Object.fromEntries(ids.map((id) => [id, state])),
         incomplete: [],
         retryIn: null,
@@ -46,7 +46,7 @@ describe("CiJobs", () => {
   it("offers to sign in when that's what it takes, until that's hidden", async () => {
     const user = userEvent.setup();
     const ci = new CiFeed({
-      states: () => Promise.resolve({ available: false, signIn: true, states: {}, incomplete: [], retryIn: null }),
+      states: () => Promise.resolve({ available: false, signIn: "github", states: {}, incomplete: [], retryIn: null }),
       jobs: () => Promise.resolve(null),
       commitTime: () => 0,
     });
@@ -54,7 +54,7 @@ describe("CiJobs", () => {
     const { container } = render(<CiJobs ci={ci} id="c1" onSignIn={onSignIn} />);
     expect(container).toBeEmptyDOMElement();
     await user.click(await screen.findByRole("button", { name: "Sign in to GitHub" }));
-    expect(onSignIn).toHaveBeenCalled();
+    expect(onSignIn).toHaveBeenCalledWith("github");
     await user.click(screen.getByRole("button", { name: "Hide" }));
     expect(container).toBeEmptyDOMElement();
   });

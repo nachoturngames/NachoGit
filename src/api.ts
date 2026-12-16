@@ -15,7 +15,9 @@ import type {
   DiffTarget,
   FileDiff,
   FileHistory,
-  GitHubAccount,
+  Account,
+  ForgeKind,
+  GitLabHost,
   HunkPick,
   ImageVersions,
   LfsInfo,
@@ -557,32 +559,49 @@ export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
   return invoke("ci_jobs", { path, id });
 }
 
-/** Whose account GitHub is asked with. */
-export function githubAccount(): Promise<GitHubAccount> {
-  return invoke("github_account");
+/** Whose account github.com or gitlab.com is asked with. */
+export function forgeAccount(kind: ForgeKind): Promise<Account> {
+  return invoke("forge_account", { kind });
 }
 
 let nextSignInId = 1;
 
 /**
- * Signs in to GitHub, calling `onCode` with the code the user has to approve it with. `done` resolves
+ * Signs in to github.com or gitlab.com, calling `onPrompt` with where the user can approve it. `done` resolves
  * once they have, or it ended some other way, and `cancel` calls it off.
  */
-export function signInToGitHub(onCode: (prompt: SignInPrompt) => void): {
+export function signIn(
+  kind: ForgeKind,
+  onPrompt: (prompt: SignInPrompt) => void,
+): {
   done: Promise<SignInResult>;
   cancel: () => void;
 } {
   const id = nextSignInId++;
   const channel = new Channel<SignInPrompt>();
-  channel.onmessage = onCode;
-  const done = invoke<SignInResult>("sign_in_to_github", { id, onCode: channel });
+  channel.onmessage = onPrompt;
+  const done = invoke<SignInResult>("sign_in", { id, kind, onPrompt: channel });
   const cancel = () => void invoke("cancel_sign_in", { id }).catch((e) => logError(`Couldn't stop a sign-in: ${e}`));
   return { done, cancel };
 }
 
 /** Signs out of the account signed in to from NachoGit. */
-export function signOutOfGitHub(): Promise<void> {
-  return invoke("sign_out_of_github");
+export function signOut(kind: ForgeKind): Promise<void> {
+  return invoke("sign_out", { kind });
+}
+
+/** The self-hosted GitLabs there's a token for. */
+export function gitlabHosts(): Promise<GitLabHost[]> {
+  return invoke("gitlab_hosts");
+}
+
+/** Keeps `token` for the GitLab at `address`, if it works there. */
+export function addGitLabHost(address: string, token: string): Promise<void> {
+  return invoke("add_gitlab_host", { address, token });
+}
+
+export function removeGitLabHost(host: string): Promise<void> {
+  return invoke("remove_gitlab_host", { host });
 }
 
 /** Opens the folder with NachoGit's log files, for attaching one to a bug report. */

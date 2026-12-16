@@ -1,4 +1,4 @@
-import type { CiJob, CiJobs, CiState, CiStates, JobState } from "../types";
+import type { AccountPage, CiJob, CiJobs, CiState, CiStates, JobState } from "../types";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -77,8 +77,8 @@ export class CiFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Don't ask before this, and when that was decided. */
   private hold = { until: 0, since: 0 };
-  /** Whether signing in to GitHub would tell more. */
-  private signInHelps = false;
+  /** The account that would tell more, if one is missing. */
+  private signInHelps: AccountPage | null = null;
   /** Whether the jobs on screen go before the states, if both are due. */
   private jobsNext = false;
   /** Counts the times the refs moved. */
@@ -96,8 +96,8 @@ export class CiFeed {
     return this.known.get(id)?.state;
   }
 
-  /** Whether there's a remote on GitHub, but no account to ask it with. */
-  wantsSignIn(): boolean {
+  /** Which account is missing to ask a remote with, if one is. */
+  wantsSignIn(): AccountPage | null {
     return this.signInHelps;
   }
 

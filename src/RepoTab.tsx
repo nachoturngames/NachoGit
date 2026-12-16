@@ -65,7 +65,8 @@ import { LfsBanner } from "./components/LfsBanner";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { RebaseEditor } from "./components/RebaseEditor";
-import { GitHubDialog } from "./components/GitHubDialog";
+import { AccountDialog } from "./components/AccountDialog";
+import { GitLabTokensDialog } from "./components/GitLabTokensDialog";
 import { RemoteDialog } from "./components/RemoteDialog";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -95,6 +96,7 @@ import { useAutoFetch } from "./useAutoFetch";
 import { useCi } from "./useCi";
 import { useCommitSearch } from "./useCommitSearch";
 import type {
+  AccountPage,
   CheckoutTarget,
   CloneJob,
   CloneProgress,
@@ -245,7 +247,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pullMode, setPullMode] = useState<PullMode>(savedPullMode);
   const [recent, setRecent] = useState<string[]>(recentRepos);
-  const [githubDialog, setGitHubDialog] = useState(false);
+  const [accountPage, setAccountPage] = useState<AccountPage | null>(null);
   const [cloneDialog, setCloneDialog] = useState<Partial<CloneJob> | null>(null);
   const [worktreeDialog, setWorktreeDialog] = useState<WorktreeDialogInitial | null>(null);
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
@@ -2178,7 +2180,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         open: chooseRepo,
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
-        githubAccount: () => setGitHubDialog(true),
+        account: setAccountPage,
         checkout: checkoutRef,
         autoFetch: autoFetchEvery,
         setAutoFetch: setAutoFetchMinutes,
@@ -2428,7 +2430,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 onJump={jumpTo}
                 openPath={diffTarget?.kind === "commit" ? diffTarget.file : null}
                 ci={ci}
-                onSignIn={() => setGitHubDialog(true)}
+                onSignIn={setAccountPage}
                 onOpenFile={(f) =>
                   details && openDiff({ kind: "commit", id: details.id, file: f.path, oldFile: f.oldPath })
                 }
@@ -2537,7 +2539,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           />
         )}
         {submoduleDialog && <SubmoduleDialog onAdd={createSubmodule} onClose={() => setSubmoduleDialog(false)} />}
-        {githubDialog && <GitHubDialog onClose={() => setGitHubDialog(false)} />}
+        {accountPage === "token" ? (
+          <GitLabTokensDialog onClose={() => setAccountPage(null)} />
+        ) : (
+          accountPage && <AccountDialog kind={accountPage} onClose={() => setAccountPage(null)} />
+        )}
         {cloneDialog && <CloneDialog initial={cloneDialog} onClone={startClone} onClose={() => setCloneDialog(null)} />}
         {menu && <ContextMenu spec={menu} onClose={() => setMenu(null)} />}
         {paletteContext && (

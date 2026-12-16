@@ -3331,6 +3331,7 @@ dependencies = [
  "log",
  "notify",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

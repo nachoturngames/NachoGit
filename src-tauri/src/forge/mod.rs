@@ -5,12 +5,14 @@
 //! account there, there's simply nothing to show.
 
 mod accounts;
+mod browser;
 mod device;
 mod github;
 mod gitlab;
 mod http;
 mod own;
 mod remotes;
+mod tokens;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -18,20 +20,23 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::git::cli;
-use accounts::{Accounts, Gh, Glab, Host};
+use accounts::{Accounts, Gh, Glab};
 use device::Answer;
 pub use device::Prompt;
 use http::{Gates, Transport, Trouble, Web};
-use own::{GITHUB, Keychain, Own};
+use own::{App, GITHUB, GITLAB, Keychain, Own, Vault};
+pub use tokens::GitLabHost;
+use tokens::Tokens;
 
 /// How many pages of a commit's jobs to read, at 100 to a page.
 const MAX_JOB_PAGES: usize = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     GitHub,
     GitLab,
@@ -72,8 +77,8 @@ pub enum CiState {
 pub struct CiStates {
     /// Whether the repository is on a forge some account can ask.
     available: bool,
-    /// Whether it has a remote on GitHub, and signing in there would help.
-    sign_in: bool,
+    /// What would tell more about it, if an account is missing.
+    sign_in: Option<Offer>,
     /// By commit id.
     states: HashMap<String, CiState>,
     /// The commits some project hasn't answered for yet. What `states` says
@@ -137,19 +142,30 @@ struct JobPage {
     next: Option<String>,
 }
 
-/// Whose account NachoGit asks GitHub with.
+/// Something the user could do to have a repository's forge answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Offer {
+    /// Sign in to github.com or gitlab.com.
+    GitHub,
+    GitLab,
+    /// Give a new token for a self-hosted GitLab, which refused the last.
+    Token,
+}
+
+/// Whose account NachoGit asks GitHub or GitLab with.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
-pub enum GitHubAccount {
+pub enum Account {
     /// One signed in to from NachoGit.
     #[serde(rename_all = "camelCase")]
     Own {
         login: Option<String>,
-        /// Where on GitHub to take NachoGit's access back.
-        manage_url: String,
+        /// Where to take NachoGit's access back.
+        manage_url: &'static str,
     },
-    /// The one `gh` is signed in to.
-    Gh,
+    /// The one `gh` or `glab` is signed in to.
+    Tool,
     None,
 }
 
@@ -168,8 +184,11 @@ pub enum SignIn {
 
 /// The way to GitHub and GitLab, shared by every tab.
 pub struct Forge {
-    /// The account signed in to from NachoGit. GitLab's will go beside it.
+    /// The accounts signed in to from NachoGit.
     github: Arc<Own>,
+    gitlab: Arc<Own>,
+    /// The tokens it was given.
+    tokens: Arc<Tokens>,
     accounts: Accounts,
     transport: Arc<dyn Transport>,
     gates: Gates,
@@ -178,89 +197,162 @@ pub struct Forge {
 impl Forge {
     /// `service` is what to keep sign-ins under in the keychain.
     pub fn open(service: &str) -> Self {
-        let keychain = Keychain {
-            service: service.to_owned(),
-            name: GITHUB.host,
+        let vault = |name| -> Box<dyn Vault> {
+            Box::new(Keychain {
+                service: service.to_owned(),
+                name,
+            })
         };
         let others: Vec<Box<dyn accounts::Source>> = vec![Box::new(Gh), Box::new(Glab)];
-        Self::new(Box::new(keychain), others, Arc::new(Web::default()))
+        Self::new(vault, others, Arc::new(Web::default()))
     }
 
     fn new(
-        vault: Box<dyn own::Vault>,
+        vault: impl Fn(&'static str) -> Box<dyn Vault>,
         others: Vec<Box<dyn accounts::Source>>,
         transport: Arc<dyn Transport>,
     ) -> Self {
-        let github = Arc::new(Own::new(&GITHUB, vault, Arc::clone(&transport)));
+        let own = |app: &'static App| {
+            let web = Arc::clone(&transport);
+            Arc::new(Own::new(app, vault(app.host), web))
+        };
+        let (github, gitlab) = (own(&GITHUB), own(&GITLAB));
+        let tokens = Tokens::new(vault("self-hosted GitLab"), Arc::clone(&transport));
+        let tokens = Arc::new(tokens);
         // The first with a token for a host is used, so these go in order.
-        let mut sources: Vec<Box<dyn accounts::Source>> = vec![Box::new(Arc::clone(&github))];
+        let mut sources: Vec<Box<dyn accounts::Source>> = vec![
+            Box::new(Arc::clone(&github)),
+            Box::new(Arc::clone(&gitlab)),
+            Box::new(Arc::clone(&tokens)),
+        ];
         sources.extend(others);
         Self {
             github,
+            gitlab,
+            tokens,
             accounts: Accounts::new(sources),
             transport,
             gates: Gates::default(),
         }
     }
 
-    /// Whose account GitHub is asked with.
-    pub fn github_account(&self) -> GitHubAccount {
-        if self.github.signed_in() {
-            return GitHubAccount::Own {
-                login: self.github.login(),
-                manage_url: format!(
-                    "https://github.com/settings/connections/applications/{}",
-                    GITHUB.client_id
-                ),
-            };
-        }
-        match self.accounts.token(GITHUB.kind, GITHUB.host) {
-            Some(_) => GitHubAccount::Gh,
-            None => GitHubAccount::None,
+    fn own(&self, kind: Kind) -> &Own {
+        match kind {
+            Kind::GitHub => &self.github,
+            Kind::GitLab => &self.gitlab,
         }
     }
 
-    /// Signs in to GitHub. `show` gets the code for the user to approve it
-    /// with, and `pause` waits, returning false to call it off.
+    /// Whose account github.com or gitlab.com is asked with.
+    pub fn account(&self, kind: Kind) -> Account {
+        let own = self.own(kind);
+        if own.signed_in() {
+            return Account::Own {
+                login: own.login(),
+                manage_url: own.app.manage_url,
+            };
+        }
+        match self.accounts.token(kind, own.app.host) {
+            Some(_) => Account::Tool,
+            None => Account::None,
+        }
+    }
+
+    /// Signs in to github.com or gitlab.com. `show` gets what the user needs
+    /// to approve it, and `pause` waits, returning false to call it off.
     pub fn sign_in(
         &self,
+        kind: Kind,
+        show: impl FnOnce(Prompt),
+        pause: impl Fn(Duration) -> bool,
+    ) -> Result<SignIn> {
+        self.sign_in_on(browser::PORT, kind, show, pause)
+    }
+
+    /// [`Self::sign_in`], with the browser coming back to `port`.
+    fn sign_in_on(
+        &self,
+        port: u16,
+        kind: Kind,
         show: impl FnOnce(Prompt),
         pause: impl Fn(Duration) -> bool,
     ) -> Result<SignIn> {
         let web = self.transport.as_ref();
-        let failed = |why| anyhow::anyhow!("Couldn't sign in to GitHub: {why}");
-        let request = device::start(web, &GITHUB).map_err(failed)?;
-        show(request.prompt.clone());
-        let grant = match device::wait(web, &GITHUB, &request, &pause).map_err(failed)? {
+        let own = self.own(kind);
+        let app = own.app;
+        let failed = |why| {
+            let name = match kind {
+                Kind::GitHub => "GitHub",
+                Kind::GitLab => "GitLab",
+            };
+            anyhow::anyhow!("Couldn't sign in to {name}: {why}")
+        };
+        let answer = match kind {
+            Kind::GitHub => {
+                let request = device::start(web, app).map_err(failed)?;
+                show(request.prompt.clone());
+                device::wait(web, app, &request, &pause)
+            }
+            Kind::GitLab => {
+                let request = browser::start(app, port).map_err(failed)?;
+                show(request.prompt.clone());
+                browser::wait(web, app, request, &pause)
+            }
+        };
+        let grant = match answer.map_err(failed)? {
             Answer::Granted(grant) => grant,
             Answer::Denied => return Ok(SignIn::Denied),
             Answer::Expired => return Ok(SignIn::Expired),
             Answer::Cancelled => return Ok(SignIn::Cancelled),
         };
         // Only for show, so it's no matter if this doesn't work.
-        let who = http::ask(
-            web,
-            &github::api_url(GITHUB.host),
-            grant.access(),
-            "{ viewer { login } }",
-            Value::Null,
-        );
-        let login = who.ok().and_then(|a| text(&a["data"]["viewer"]["login"]));
+        let (url, query, name) = match kind {
+            Kind::GitHub => (
+                github::api_url(app.host),
+                "{ viewer { login } }",
+                "/data/viewer/login",
+            ),
+            Kind::GitLab => (
+                gitlab::api_url(app.host),
+                "{ currentUser { username } }",
+                "/data/currentUser/username",
+            ),
+        };
+        let who = http::ask(web, &url, grant.access(), query, Value::Null);
+        let login = who.ok().and_then(|answer| text(answer.pointer(name)?));
         if !pause(Duration::ZERO) {
             return Ok(SignIn::Cancelled);
         }
-        let kept = self.github.sign_in(login, grant);
+        let kept = own.sign_in(login, grant);
         self.accounts.forget();
-        log::info!("signed in to {}", GITHUB.host);
+        log::info!("signed in to {}", app.host);
         Ok(SignIn::Done { kept })
     }
 
-    /// Signs out of the GitHub account signed in to from NachoGit. GitHub
-    /// isn't told, as that takes a client secret.
-    pub fn sign_out(&self) -> Result<()> {
-        let done = self.github.sign_out();
+    /// Signs out of the account signed in to from NachoGit. GitHub isn't
+    /// told, as that takes a client secret.
+    pub fn sign_out(&self, kind: Kind) -> Result<()> {
+        let done = self.own(kind).sign_out();
         self.accounts.forget();
         done.map_err(|why| anyhow::anyhow!("Couldn't remove the sign-in from the keychain: {why}"))
+    }
+
+    /// The self-hosted GitLabs the user has given a token for.
+    pub fn gitlab_hosts(&self) -> Vec<GitLabHost> {
+        self.tokens.list()
+    }
+
+    /// Takes a token for the GitLab at `address`, if it works.
+    pub fn add_gitlab_host(&self, address: &str, token: &str) -> Result<()> {
+        let done = self.tokens.add(address, token);
+        self.accounts.forget();
+        done.map_err(anyhow::Error::msg)
+    }
+
+    pub fn remove_gitlab_host(&self, host: &str) -> Result<()> {
+        let done = self.tokens.remove(host);
+        self.accounts.forget();
+        done.map_err(anyhow::Error::msg)
     }
 
     /// How CI went for the commits `ids` of the repository at `dir`.
@@ -342,22 +434,21 @@ impl Forge {
         Ok(answer)
     }
 
-    /// The repository's projects that some account can be used for, and
-    /// whether there are others that signing in to GitHub would do for.
-    fn projects(&self, dir: &Path) -> Result<(Vec<Project>, bool)> {
-        let mut hosts = self.accounts.hosts();
-        if !hosts.iter().any(|h| h.name == GITHUB.host) {
-            hosts.push(Host {
-                kind: GITHUB.kind,
-                name: GITHUB.host.to_owned(),
-                ssh_name: None,
-            });
-        }
-        let (projects, others): (Vec<_>, Vec<_>) = remotes::projects(dir, &hosts)?
+    /// The repository's projects that some account can be used for, and what
+    /// it would take to ask the others.
+    fn projects(&self, dir: &Path) -> Result<(Vec<Project>, Option<Offer>)> {
+        let (projects, others): (Vec<_>, Vec<_>) = remotes::projects(dir, &self.accounts.hosts())?
             .into_iter()
             .partition(|p| self.accounts.token(p.kind, &p.host).is_some());
-        let sign_in = others.iter().any(|p| p.host == GITHUB.host);
-        Ok((projects, sign_in))
+        let offer = others.iter().find_map(|p| match p.host.as_str() {
+            host if host == GITHUB.host => Some(Offer::GitHub),
+            host if host == GITLAB.host => Some(Offer::GitLab),
+            host => {
+                let given = self.tokens.list().iter().any(|h| h.is(host));
+                given.then_some(Offer::Token)
+            }
+        });
+        Ok((projects, offer))
     }
 
     /// What `project` says about the commits `ids`. If it stops answering

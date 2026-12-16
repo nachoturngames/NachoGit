@@ -28,7 +28,7 @@ xattr -dr com.apple.quarantine /Applications/NachoGit.app
 
 NachoGit uses the `git` on your PATH for every change it makes, so install [Git](https://git-scm.com/downloads) first.
 
-To show how CI went on your commits, NachoGit asks GitHub or GitLab. For GitHub, sign in from the command palette ("GitHub account…"); the sign-in is kept in your system's keychain. Without that, NachoGit uses the account that [`gh`](https://cli.github.com) is signed in to, if you have it, and for GitLab the one of [`glab`](https://docs.gitlab.com/cli/). Without any of them, everything else works the same.
+To show how CI went on your commits, NachoGit asks GitHub or GitLab. Sign in from the command palette ("GitHub account…" or "GitLab account…"), or add an access token for a GitLab of your own ("Self-hosted GitLab…"); these are kept in your system's keychain. Without that, NachoGit uses the account that [`gh`](https://cli.github.com) or [`glab`](https://docs.gitlab.com/cli/) is signed in to, if you have it. Without any of them, everything else works the same.
 
 ## Goals
 

@@ -1,4 +1,5 @@
 import type {
+  AccountPage,
   CommitRow,
   PullMode,
   RefInfo,
@@ -82,8 +83,8 @@ export interface CommandContext {
   open: () => void;
   openPath: (path: string) => void;
   clone: () => void;
-  /** Shows the GitHub account, to sign in or out. */
-  githubAccount: () => void;
+  /** Shows an account, to sign in or out. */
+  account: (page: AccountPage) => void;
   checkout: (ref: RefInfo) => void;
   /** Minutes between background fetches; 0 for never. */
   autoFetch: number;
@@ -281,7 +282,21 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       kind: "command",
       label: "GitHub account…",
       detail: "Sign in or out",
-      run: ctx.githubAccount,
+      run: () => ctx.account("github"),
+    },
+    {
+      key: "gitlab",
+      kind: "command",
+      label: "GitLab account…",
+      detail: "Sign in or out",
+      run: () => ctx.account("gitlab"),
+    },
+    {
+      key: "gitlab-token",
+      kind: "command",
+      label: "Self-hosted GitLab…",
+      detail: "Add an access token",
+      run: () => ctx.account("token"),
     },
     ...AUTO_FETCH_CHOICES.map(({ minutes, label }) => ({
       key: `autofetch:${minutes}`,

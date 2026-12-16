@@ -33,17 +33,17 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
-    /// The code to type in.
-    code: String,
+    /// The code to type in, if it takes one.
+    pub code: Option<String>,
     /// The page to do it on.
-    url: String,
+    pub url: String,
 }
 
-/// How waiting for the user ended.
+/// How waiting for the user ended. [`super::browser`] has the same ends.
 pub enum Answer {
     Granted(Grant),
     Denied,
-    /// The code is too old to use.
+    /// It took too long.
     Expired,
     /// It was called off here.
     Cancelled,
@@ -61,7 +61,7 @@ pub fn start(web: &dyn Transport, app: &App) -> Result<Request, String> {
             interval: seconds("interval").unwrap_or(SLOWER),
             expires: seconds("expires_in")?,
             prompt: Prompt {
-                code: super::text(&body["user_code"])?,
+                code: Some(super::text(&body["user_code"])?),
                 url: PAGE.to_owned(),
             },
         })
