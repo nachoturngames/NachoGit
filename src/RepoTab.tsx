@@ -92,6 +92,7 @@ import { WorktreeDialog, type WorktreeDialogInitial } from "./components/Worktre
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
+import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
 import { newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
@@ -2691,6 +2692,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   setComparing(spec);
                 }}
                 version={repo.refs}
+                onCompared={(result) => setDiffTarget((t) => followRange(t, result))}
                 openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
                 onOpenFile={openDiff}
                 onFileMenu={(e, f, rev) => fileMenu(e, { file: f.path }, rev, f.status !== "deleted")}
