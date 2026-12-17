@@ -636,65 +636,17 @@ fn changed_files(
         Ok(files) => return Ok(files),
         Err(e) => e,
     };
-    let Some(old) = old_tree else {
-        return Err(error);
+    // Telling what was renamed and changed takes the files themselves, and a
+    // clone made without them may not have them. Getting them could take long
+    // or fail, and all this is for is a list, so only files renamed as they
+    // were are told apart then.
+    log::debug!("couldn't compare files that may not be here: {error:#}");
+    let same = gix::diff::Rewrites {
+        copies: None,
+        percentage: None,
+        ..Default::default()
     };
-    // Telling what was renamed takes the files themselves, and a clone made
-    // without them has to get them from its remote, which only git does.
-    changed_files_by_git(&root_dir(repo), old.id, new_tree.id).or_else(|e| {
-        log::warn!("couldn't compare files that may not be here: {e:#}");
-        let same = gix::diff::Rewrites {
-            copies: None,
-            percentage: None,
-            ..Default::default()
-        };
-        tree_changes(repo, old_tree, new_tree, same)
-    })
-}
-
-/// [`changed_files`] as `git diff-tree` sees it.
-fn changed_files_by_git(dir: &Path, old: ObjectId, new: ObjectId) -> Result<Vec<FileChange>> {
-    let (old, new) = (old.to_string(), new.to_string());
-    let args = [
-        "diff-tree",
-        "-r",
-        "-z",
-        "-M",
-        "-C",
-        "--name-status",
-        &old,
-        &new,
-    ];
-    let out = cli::network(dir, cli::Access::Read, &args)?;
-    let text = String::from_utf8_lossy(&out);
-    let mut fields = text.split('\0').map(str::to_owned);
-    let mut files = Vec::new();
-    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
-        let first = fields.next().context("git left out a file's path")?;
-        let mut file = FileChange {
-            path: first,
-            status: FileStatus::Modified,
-            old_path: None,
-            commit: None,
-        };
-        match status.as_bytes()[0] {
-            b'A' => file.status = FileStatus::Added,
-            b'D' => file.status = FileStatus::Deleted,
-            // With how alike they are, as in R087, and the new path.
-            kind @ (b'R' | b'C') => {
-                let path = fields.next().context("git left out a file's path")?;
-                file.old_path = Some(std::mem::replace(&mut file.path, path));
-                file.status = match kind {
-                    b'R' => FileStatus::Renamed,
-                    _ => FileStatus::Copied,
-                };
-            }
-            _ => {}
-        }
-        files.push(file);
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
+    tree_changes(repo, old_tree, new_tree, same).map_err(|_| error)
 }
 
 fn tree_changes(

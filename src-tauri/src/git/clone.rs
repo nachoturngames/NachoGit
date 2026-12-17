@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use super::cli::{self, Access, Cancelled};
@@ -50,23 +50,35 @@ impl Amount {
 
 /// Gets the commits a clone of only the latest ones left out.
 pub fn deepen(dir: &Path) -> Result<()> {
-    let shallow = cli::read(dir, &["rev-parse", "--is-shallow-repository"])?;
-    if shallow.trim_ascii() != b"true" {
+    if !is_shallow(dir)? {
         return Ok(());
     }
-    // Says no to --all. The remote it was cloned from is the one that has
-    // the rest, whatever it's called by now.
+    // Says no to --all. The remote it was cloned from has the rest, and is
+    // usually called origin; another may not have all of it.
     let remotes = cli::read(dir, &["remote"])?;
     let remotes = String::from_utf8_lossy(&remotes);
-    let Some(remote) = remotes
-        .lines()
-        .find(|r| *r == "origin")
-        .or_else(|| remotes.lines().next())
-    else {
+    let mut remotes: Vec<&str> = remotes.lines().collect();
+    remotes.sort_by_key(|r| *r != "origin");
+    if remotes.is_empty() {
         bail!("this repository has no remote to get the rest from");
-    };
-    cli::network(dir, Access::Write, &["fetch", "--unshallow", remote])?;
-    Ok(())
+    }
+    let mut problem = None;
+    for remote in remotes {
+        let args = ["fetch", "--unshallow", remote];
+        match cli::network(dir, Access::Write, &args) {
+            Ok(_) if !is_shallow(dir)? => return Ok(()),
+            Ok(_) => {}
+            Err(e) => problem = problem.or(Some(e)),
+        }
+    }
+    Err(problem.unwrap_or_else(|| {
+        anyhow!("none of this repository's remotes has the rest of the history")
+    }))
+}
+
+fn is_shallow(dir: &Path) -> Result<bool> {
+    let out = cli::read(dir, &["rev-parse", "--is-shallow-repository"])?;
+    Ok(out.trim_ascii() == b"true")
 }
 
 /// Clones `url` into a new folder `name` inside `parent`, reporting git's
@@ -107,6 +119,7 @@ pub fn clone(
         }
         !cancel.load(Ordering::Relaxed)
     });
+    cli::forget_partial(&dest);
     match result {
         Ok(_) => Ok(dest),
         Err(e) => {
@@ -485,19 +498,33 @@ mod tests {
         assert_eq!(snapshot.commits.len(), 3);
         assert!(!snapshot.shallow);
         let second = &snapshot.commits[1].id;
-        // Without its remote, the files are listed as far as they're known.
-        let away = src.with_extension("away");
-        fs::rename(&src, &away).unwrap();
-        let files = repo::commit_details(&dest, second).unwrap().files.unwrap();
-        assert_eq!(files.len(), 2, "{files:?}");
-        fs::rename(&away, &src).unwrap();
+        // Listed as far as they're known, without asking the remote.
+        let files = || repo::commit_details(&dest, second).unwrap().files.unwrap();
+        assert_eq!(files().len(), 2, "{:?}", files());
+        assert_eq!(missing(), 2);
 
-        let files = repo::commit_details(&dest, second).unwrap().files.unwrap();
-        assert_eq!(files.len(), 1, "{files:?}");
-        assert_eq!(files[0].old_path.as_deref(), Some("a.txt"));
         diff::commit_file(&dest, second, "b.txt", Some("a.txt"), false).unwrap();
         assert_eq!(missing(), 0);
+        assert_eq!(files().len(), 1, "{:?}", files());
+        assert_eq!(files()[0].old_path.as_deref(), Some("a.txt"));
         let _ = fs::remove_dir_all(&src);
         let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn gets_the_rest_from_the_remote_that_has_it() {
+        let src = temp_repo("clone-src-remotes");
+        for i in 0..55 {
+            commit(&src, "a.txt", &format!("{i}\n"), "change", 1_000 + i);
+        }
+        let parent = temp_repo("clone-parent-remotes");
+        let dest = clone_some(&src, &parent, Amount::Latest);
+        git(&dest, &["remote", "rename", "origin", "upstream"]);
+        // A fork with nothing in it.
+        let fork = temp_repo("clone-fork-remotes");
+        let url = format!("file://{}", fork.display());
+        git(&dest, &["remote", "add", "origin", &url]);
+        deepen(&dest).unwrap();
+        assert!(!repo::load(&dest).unwrap().shallow);
     }
 }
