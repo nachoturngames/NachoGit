@@ -84,6 +84,7 @@ export function startRefDrag(
   const key = (ev: KeyboardEvent) => {
     if (ev.key !== "Escape" || !ghost) return;
     ev.stopPropagation();
+    ev.preventDefault();
     finish(null);
   };
 

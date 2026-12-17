@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Dialog, type DialogSpec } from "./Dialog";
@@ -115,6 +115,11 @@ describe("Dialog", () => {
     await user.keyboard("{Escape}");
     window.removeEventListener("keydown", other);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it("keeps Escape from macOS, which would leave full screen", () => {
+    render(<Dialog spec={spec()} onClose={() => {}} />);
+    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
   });
 
   it("passes the field and checkbox to onConfirm, and closes when it succeeds", async () => {

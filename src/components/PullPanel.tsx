@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ciJobs, compare, fetchPull, pullDetails, reviewPull } from "../api";
 import { fullDate, relativeTime } from "../lib/format";
-import { MERGE_LABEL, PULL_WORDS, plainText, pullNumber } from "../lib/pulls";
+import { plainText, startOf } from "../lib/markup";
+import { MERGE_LABEL, PULL_WORDS, pullNumber } from "../lib/pulls";
 import { rangeTarget } from "../lib/range";
 import type {
   CiJobs,
@@ -22,6 +23,9 @@ const RETRY = 3000;
 const RETRIES = 10;
 /** How often to look at jobs that are still running. */
 const JOBS_EVERY = 30_000;
+/** How much of a long description or comment to show at first, in lines. */
+const BODY_LINES = 14;
+const COMMENT_LINES = 5;
 
 interface Props {
   repoPath: string;
@@ -126,7 +130,7 @@ export function PullPanel(props: Props) {
       {!details && !error && <p className="muted">Loading…</p>}
       {details && (
         <>
-          {body && <p className="pull-text">{body}</p>}
+          {body && <LongText text={body} lines={BODY_LINES} />}
           <Merging
             pull={pull}
             details={details}
@@ -174,7 +178,7 @@ export function PullPanel(props: Props) {
               <div className="muted" title={fullDate(Date.parse(c.at) / 1000)}>
                 <b>{c.author ?? "Someone"}</b> · {relativeTime(Date.parse(c.at) / 1000)}
               </div>
-              <p className="pull-text">{c.body}</p>
+              <LongText text={c.body} lines={COMMENT_LINES} />
             </div>
           ))}
           <ReviewForm
@@ -188,6 +192,22 @@ export function PullPanel(props: Props) {
         </>
       )}
     </aside>
+  );
+}
+
+/** Text that someone wrote, cut short until asked for all of it. Bots write pages. */
+function LongText({ text, lines }: { text: string; lines: number }) {
+  const [all, setAll] = useState(false);
+  const start = useMemo(() => startOf(text, lines), [text, lines]);
+  return (
+    <div className="pull-text">
+      <p>{all ? text : (start ?? text)}</p>
+      {start !== null && (
+        <button className="link" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
   );
 }
 

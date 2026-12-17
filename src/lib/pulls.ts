@@ -13,24 +13,6 @@ export const MERGE_LABEL: Record<MergeMethod, string> = {
   rebase: "Rebase",
 };
 
-/** A description or comment as plain text: without the notes that templates hide in HTML comments. */
-export function plainText(body: string): string {
-  // Anyone can write one, so this mustn't get slow on thousands of notes that never end.
-  let text = "";
-  let at = 0;
-  for (;;) {
-    const start = body.indexOf("<!--", at);
-    const end = start < 0 ? -1 : body.indexOf("-->", start + 4);
-    if (end < 0) break;
-    text += body.slice(at, start);
-    at = end + 3;
-  }
-  return (text + body.slice(at))
-    .replace(/\r\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 /** "#12" on GitHub, "!12" on GitLab. */
 export function pullNumber({ kind, number }: Pick<PullRequest, "kind" | "number">): string {
   return PULL_WORDS[kind].sign + number;

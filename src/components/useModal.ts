@@ -26,6 +26,8 @@ export function useModal(
       // Escape while an input method is composing text cancels that, not the dialog.
       if (e.key !== "Escape" || e.isComposing) return;
       e.stopPropagation();
+      // Or macOS takes the window out of full screen too.
+      e.preventDefault();
       if (!busyRef.current) onClose();
     };
     window.addEventListener("keydown", onKey, true);

@@ -45,6 +45,8 @@ export function ContextMenu({ spec, onClose }: { spec: MenuSpec; onClose: () => 
       if (e.key !== "Escape") return;
       // Capture phase: close the menu without also closing the diff view.
       e.stopPropagation();
+      // Or macOS takes the window out of full screen too.
+      e.preventDefault();
       onClose();
     };
     window.addEventListener("mousedown", outside, true);

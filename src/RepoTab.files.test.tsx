@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RepoSnapshot, WorkingStatus } from "./types";
+import type { RepoSnapshot, UndoStep, WorkingStatus } from "./types";
 
 const snapshot = (): RepoSnapshot => ({
   path: "/code/app",
@@ -35,7 +35,8 @@ const api = {
   revealFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   ignoreFile: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   setIdentity: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
-  fixupCommit: vi.fn<(...args: unknown[]) => Promise<null>>(() => Promise.resolve(null)),
+  fixupCommit: vi.fn<(...args: unknown[]) => Promise<UndoStep | null>>(() => Promise.resolve(null)),
+  undoStep: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   stashFiles: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
 };
 vi.mock("./api", async () => ({
@@ -129,6 +130,27 @@ describe("a commit's menu", () => {
     await user.click(screen.getByRole("menuitem", { name: "Add staged changes to this commit" }));
     await waitFor(() => expect(api.fixupCommit).toHaveBeenCalledWith("/code/app", "c1", "main"));
     expect(await screen.findByText(/are now part of “first”/)).toBeVisible();
+  });
+
+  it("stops saying so once that's undone", async () => {
+    api.fixupCommit.mockResolvedValueOnce({
+      kind: "moveHead",
+      operation: "rebase",
+      branch: "main",
+      before: "c1",
+      after: "c2",
+    });
+    const user = userEvent.setup();
+    await openTab();
+    const row = screen.getAllByText("first").find((el) => el.closest(".graph"));
+    if (!row) throw new Error("no row for the commit");
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    await user.click(screen.getByRole("menuitem", { name: "Add staged changes to this commit" }));
+    await screen.findByText(/are now part of “first”/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.undoStep).toHaveBeenCalled());
+    expect(screen.queryByText(/are now part of “first”/)).toBeNull();
   });
 });
 

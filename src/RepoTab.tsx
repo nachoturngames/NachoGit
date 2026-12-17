@@ -1590,6 +1590,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     const step = nextStep(historyRef.current, path, direction);
     if (!path || !step || (expected && step !== expected)) return;
     const what = describeStep(step);
+    // It may be about the very change this takes back.
+    setNotice(null);
     const run = direction === "undo" ? undoStep : redoStep;
     void runGit(`${direction === "undo" ? "Undoing" : "Redoing"} ${what}…`, (p) => run(p, step, force), {
       selectHead: true,
@@ -1784,7 +1786,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       confirmLabel: "Merge",
       onConfirm: async (_, deleteBranch) => {
         let done = false;
-        const failed = await withLock(`Merging ${number}…`, async () => {
+        let refused = false;
+        const busy = await withLock(`Merging ${number}…`, async () => {
           try {
             const merged = await mergePull(path, pull, {
               head: details.head,
@@ -1796,11 +1799,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             const kept = merged.branchKept ? `\n${pull.branch} wasn't deleted: ${merged.branchKept}` : "";
             setNotice(done ? `Merged ${number} into ${pull.base}.${kept}` : `${site} is merging ${number}.`);
           } catch (e) {
-            return String(e);
+            // What was asked about may have changed, so this shows the pull request as it is now instead.
+            refused = true;
+            const why = String(e);
+            setError(why.startsWith(INTERNAL_ERROR) ? why : `Couldn't merge ${number}. ${why}`);
           }
         });
-        if (failed) return failed;
+        if (busy) return busy;
         then();
+        if (refused) return;
         refreshPulls();
         if (done) fetchMerged();
       },
