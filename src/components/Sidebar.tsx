@@ -11,6 +11,7 @@ import { submoduleStatus, submoduleTitle } from "../lib/submodule";
 import { relativeTime } from "../lib/format";
 import type {
   AccountPage,
+  FileLock,
   PullRequest,
   PullRequests,
   RefInfo,
@@ -22,6 +23,7 @@ import type {
 } from "../types";
 import { CiMark } from "./CiMark";
 import { Icon } from "./Icon";
+import { holder } from "../lockActions";
 
 interface Props {
   repo: RepoSnapshot;
@@ -63,6 +65,10 @@ interface Props {
   onNewPull?: () => void;
   noNewPull?: string;
   onSignIn?: (page: AccountPage) => void;
+  /** Files locked with Git LFS; none hides them. */
+  locks?: FileLock[];
+  /** Click or right-click on a locked file: unlock it, or see its history. */
+  onLockMenu?: (e: React.MouseEvent, lock: FileLock) => void;
   /** Marks each branch with how CI went on its newest commit. */
   ci?: CiFeed | null;
 }
@@ -168,7 +174,9 @@ export function Sidebar(props: Props) {
 
   const hasPulls = pulls?.kind != null || offer !== null;
   const words = PULL_WORDS[pulls?.kind ?? (offer === "github" ? "github" : "gitlab")];
-  const sections = hasPulls ? 7 : 6;
+  const hasLocks = (props.locks?.length ?? 0) > 0;
+  const shownLocks = (props.locks ?? []).filter((l) => matches(l.path) || matches(l.owner ?? ""));
+  const sections = 6 + (hasPulls ? 1 : 0) + (hasLocks ? 1 : 0);
   /** Where a section after the pull requests comes, which aren't always there. */
   const after = (index: number) => (hasPulls ? index + 1 : index);
   return (
@@ -350,9 +358,29 @@ export function Sidebar(props: Props) {
             />
           ))}
         </Section>
+        {hasLocks && (
+          <Section title="Locked files" count={shownLocks.length} index={after(6)} of={sections}>
+            {shownLocks.map((l) => (
+              <Item
+                key={l.id}
+                label={l.path.slice(l.path.lastIndexOf("/") + 1)}
+                icon="lock"
+                meta={holder(l)}
+                title={lockTitle(l)}
+                onClick={(e) => props.onLockMenu?.(e, l)}
+                onContextMenu={(e) => props.onLockMenu?.(e, l)}
+              />
+            ))}
+          </Section>
+        )}
       </div>
     </aside>
   );
+}
+
+function lockTitle(lock: FileLock): string {
+  const at = Date.parse(lock.lockedAt ?? "") / 1000;
+  return `${lock.path} · locked by ${holder(lock)}${Number.isNaN(at) ? "" : ` ${relativeTime(at)}`}`;
 }
 
 /** Height of a top-level section header, in px; keep in step with `.section-head.pinned` in App.css. */
@@ -492,7 +520,7 @@ function Item(props: {
   label: string;
   /** A lane-colored dot, or else an icon. */
   dot?: string;
-  icon?: "tag" | "stash" | "folder" | "pullRequest";
+  icon?: "tag" | "stash" | "folder" | "pullRequest" | "lock";
   meta?: string;
   /** At the very end of the row. */
   mark?: React.ReactNode;

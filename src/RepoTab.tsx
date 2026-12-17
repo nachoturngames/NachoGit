@@ -29,6 +29,9 @@ import {
   lfsPull,
   lfsSetUp,
   lfsTrack,
+  listLocks,
+  lockableFiles,
+  lockFile,
   logError,
   markBisect,
   mergeBranch,
@@ -119,6 +122,7 @@ import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/work
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
 import { changedFileItems, outsideItems } from "./fileActions";
+import { lockItems, otherHolder } from "./lockActions";
 import { useEditors } from "./lib/editor";
 import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
@@ -144,6 +148,7 @@ import type {
   OperationStep,
   PullDraft,
   PullMode,
+  FileLock,
   Identity,
   LostCommit,
   PullRequest,
@@ -225,6 +230,7 @@ function commitCount(n: number): string {
 
 const EMPTY_COMMITS: CommitRow[] = [];
 
+const NO_LOCKS: FileLock[] = [];
 const BUSY_MESSAGE = "Another git operation is still running. Try again when it finishes.";
 
 function baseName(path: string): string {
@@ -295,6 +301,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
   const [remoteDialog, setRemoteDialog] = useState(false);
   const [identity, setIdentityShown] = useState<{ path: string; now: Identity } | null>(null);
+  const [locks, setLocks] = useState<{ path: string; list: FileLock[] } | null>(null);
   const [identityDialog, setIdentityDialog] = useState(false);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
@@ -692,6 +699,20 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   useEffect(() => {
     if (committingIn) void loadIdentity(committingIn);
   }, [committingIn, loadIdentity]);
+
+  // Locks live on the remote, so they're read again after each fetch. One
+  // without any support for them is no error: it just has none.
+  const lfsReady = repo?.lfs.state === "ready" ? repo.path : undefined;
+  const loadLocks = useCallback(async (path: string) => {
+    const list = await listLocks(path).catch(() => null);
+    // Out of reach for now, so what was known still stands.
+    if (list && path === activePath.current) setLocks({ path, list });
+  }, []);
+  const { lastFetch } = autoFetch;
+  useEffect(() => {
+    if (lfsReady) void loadLocks(lfsReady);
+  }, [lfsReady, lastFetch, loadLocks]);
+  const locksHere = locks && locks.path === lfsReady ? locks.list : NO_LOCKS;
 
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
@@ -2044,6 +2065,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const pattern = suggestedPattern(file.file);
     const trackedWith = trackedBy(repo.lfs.patterns, file.file);
+    const lock = locksHere.find((l) => l.path === file.file);
     // What's unstaged comes after what's staged: a file can be back after its deletion was staged.
     const change = [...(status?.unstaged ?? []), ...(status?.staged ?? [])].find((c) => c.path === file.file);
     setMenu({
@@ -2056,6 +2078,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           editors.chosen,
           change?.status === "deleted" ? "This file was deleted from the working folder" : undefined,
           setError,
+          (open) => {
+            if (!lock || lock.ours) return open();
+            openDialog({
+              title: `${otherHolder(lock)} has locked this file`,
+              message: "You can't push a change to it until they unlock it, and it can't be merged with theirs.",
+              confirmLabel: "Open anyway",
+              onConfirm: open,
+            });
+          },
         ),
         "separator",
         {
@@ -2071,6 +2102,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         },
         "separator",
         ...(entry ? changedFileItems(actionHost(repo), entry) : []),
+        ...(repo.lfs.state === "ready" && (trackedWith || lock)
+          ? lockItems(actionHost(repo), file.file, lock, () => loadLocks(repo.path))
+          : []),
         {
           label: `Track ${pattern} with Git LFS…`,
           disabled: trackedWith !== undefined,
@@ -2215,15 +2249,55 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         </>
       ),
       input: { value: pattern, placeholder: "*.psd" },
+      checkbox: { label: "Read-only until locked, for files that can't be merged", checked: false },
       confirmLabel: "Track",
-      onConfirm: (value) =>
+      onConfirm: (value, lockable) =>
         withLock("Tracking with Git LFS…", async () => {
           try {
-            await lfsTrack(path, value);
+            await lfsTrack(path, value, lockable);
           } catch (e) {
             return String(e);
           }
           await load(path, true, true);
+        }),
+    });
+  }
+
+  function lockMenu(e: React.MouseEvent, lock: FileLock) {
+    e.preventDefault();
+    if (!repo) return;
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: "File history", onSelect: () => showFileView({ file: lock.path, mode: "history", rev: null }) },
+        ...lockItems(actionHost(repo), lock.path, lock, () => loadLocks(repo.path)),
+      ],
+    });
+  }
+
+  /** Asks for a file to lock, out of those stored with LFS. */
+  async function lockAFile() {
+    if (!repo) return;
+    const { path } = repo;
+    const files = await lockableFiles(path).catch(() => []);
+    if (path !== activePath.current) return;
+    openDialog({
+      title: "Lock a file",
+      message:
+        "Keeps everyone else from pushing changes to it until you unlock it. Meant for files that can't be merged, such as images and models.",
+      input: { value: "", placeholder: "Path of the file", suggestions: files.slice(0, 2000) },
+      confirmLabel: "Lock",
+      onConfirm: (value) =>
+        withLock("Locking…", async () => {
+          try {
+            await online((p) => lockFile(p, value.trim()))(path);
+          } catch (e) {
+            return String(e);
+          } finally {
+            await loadLocks(path);
+          }
+          setNotice(`Locked ${value.trim()}. Unlock it once your changes are pushed.`);
         }),
     });
   }
@@ -2582,6 +2656,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
         recover: showLost,
+        lockFile: () => void lockAFile(),
         findBroken: () => findBroken(),
         deepen: repo?.shallow ? getFullHistory : null,
         addRemote: openRemoteDialog,
@@ -2773,6 +2848,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onCheckout={checkoutRef}
               onRefMenu={refMenu}
               onStashMenu={stashMenu}
+              locks={locksHere}
+              onLockMenu={lockMenu}
               onRefDragStart={startDrag}
               onNewBranch={() => newBranch()}
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
@@ -2911,6 +2988,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
                 draft={draft}
                 onDraftChange={setDraft}
+                locks={locksHere}
                 identity={identity?.path === repo.path ? identity.now : null}
                 onIdentity={() => setIdentityDialog(true)}
               />

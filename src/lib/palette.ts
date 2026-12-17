@@ -72,6 +72,8 @@ export interface CommandContext {
   addRemote: () => void;
   /** Lists commits nothing points to any more. */
   recover: () => void;
+  /** Asks for a file to lock with Git LFS. */
+  lockFile: () => void;
   /** Looks for the commit that broke something. */
   findBroken: () => void;
   /** Gets the rest of the history; null when it's all here. */
@@ -328,6 +330,14 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     );
     // Also how to try again after setting up downloaded nothing.
     if (repo.lfs.state === "ready") {
+      repoCommands.push({
+        key: "lfs:lock",
+        kind: "command",
+        label: "Lock a file…",
+        detail: "Git LFS",
+        disabled: notIdle,
+        run: ctx.lockFile,
+      });
       repoCommands.push({
         key: "lfs:pull",
         kind: "command",

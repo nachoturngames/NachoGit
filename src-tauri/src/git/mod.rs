@@ -16,6 +16,7 @@ pub mod identity;
 pub mod images;
 pub mod index;
 pub mod lfs;
+pub mod locks;
 pub mod merge;
 pub mod pick;
 pub mod pull_request;

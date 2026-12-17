@@ -125,6 +125,12 @@ const PATHS = {
       <circle cx="8" cy="17" r="3" />
     </>
   ),
+  lock: (
+    <>
+      <path d="M5 11h14v10H5z" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  ),
   grip: (
     <>
       <circle cx="9" cy="6" r="1" />

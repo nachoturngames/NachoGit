@@ -265,6 +265,18 @@ export interface WorkingStatus {
   bisect?: Bisect | null;
 }
 
+// Mirrors src-tauri/src/git/locks.rs.
+
+/** A file locked with Git LFS, so only whoever holds the lock can push a change to it. */
+export interface FileLock {
+  id: string;
+  path: string;
+  owner: string | null;
+  /** When it was taken, as in `2026-12-16T10:00:00Z`. */
+  lockedAt: string | null;
+  ours: boolean;
+}
+
 // Mirrors src-tauri/src/git/bisect.rs.
 
 export interface BisectCommit {

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LfsState, RepoSnapshot, WorkingStatus } from "./types";
+import type { FileLock, LfsState, RepoSnapshot, WorkingStatus } from "./types";
 
 let lfsState: LfsState = "notSetUp";
 const snapshot = (): RepoSnapshot => ({
@@ -19,7 +19,10 @@ const snapshot = (): RepoSnapshot => ({
 });
 const status: WorkingStatus = {
   staged: [],
-  unstaged: [{ path: "art/cover.png", oldPath: null, status: "untracked" }],
+  unstaged: [
+    { path: "art/cover.png", oldPath: null, status: "untracked" },
+    { path: "art/menu.psd", oldPath: null, status: "modified" },
+  ],
   conflicted: [],
   headId: "c1",
   headBranch: "main",
@@ -30,6 +33,9 @@ const status: WorkingStatus = {
 };
 const lfsSetUp = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const lfsInfo = vi.fn(() => Promise.resolve(snapshot().lfs));
+const listLocks = vi.fn<(...args: unknown[]) => Promise<FileLock[]>>(() => Promise.resolve([]));
+const lockFile = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const unlockFile = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const lfsTrack = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 vi.mock("./api", async () => ({
   ...(await import("./test/liveApi")).liveApi,
@@ -39,6 +45,10 @@ vi.mock("./api", async () => ({
   workingFileDiff: () => new Promise(() => {}),
   lfsSetUp,
   lfsTrack,
+  listLocks,
+  lockFile,
+  unlockFile,
+  lockableFiles: () => Promise.resolve(["art/menu.psd"]),
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
   lfsInfo,
@@ -120,6 +130,60 @@ describe("Git LFS", () => {
     const input = within(dialog).getByRole("textbox");
     expect(input).toHaveValue("*.png");
     await user.click(screen.getByRole("button", { name: "Track" }));
-    await waitFor(() => expect(lfsTrack).toHaveBeenCalledWith("/code/app", "*.png"));
+    await waitFor(() => expect(lfsTrack).toHaveBeenCalledWith("/code/app", "*.png", false));
+  });
+});
+
+describe("locked files", () => {
+  const theirs: FileLock = { id: "3", path: "art/menu.psd", owner: "Bo", lockedAt: null, ours: false };
+
+  beforeEach(() => {
+    lfsState = "ready";
+  });
+
+  async function menuOfChange() {
+    const user = userEvent.setup();
+    await openTab();
+    await user.click(screen.getByTitle("Show your changes, ready to commit"));
+    await screen.findByRole("heading", { name: "Working changes" });
+    const row = document.querySelector<HTMLElement>('.staging .file-row[title="art/menu.psd"]');
+    if (!row) throw new Error("no row for art/menu.psd");
+    await user.pointer({ keys: "[MouseRight]", target: row });
+    return user;
+  }
+
+  it("warns about a change to a file someone else has locked, and can take the lock", async () => {
+    listLocks.mockResolvedValue([theirs]);
+    const user = await menuOfChange();
+    expect(screen.getByText(/Bo has locked menu.psd/)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Locked files/ })).toBeVisible();
+
+    await user.click(screen.getByRole("menuitem", { name: "Open in a text editor" }));
+    expect(await screen.findByRole("dialog", { name: "Bo has locked this file" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const row = document.querySelector<HTMLElement>('.staging .file-row[title="art/menu.psd"]');
+    await user.pointer({ keys: "[MouseRight]", target: row! });
+    await user.click(screen.getByRole("menuitem", { name: "Unlock although Bo has it…" }));
+    listLocks.mockResolvedValue([]);
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(unlockFile).toHaveBeenCalledWith("/code/app", "3", true));
+    await waitFor(() => expect(screen.queryByText(/Bo has locked/)).toBeNull());
+  });
+
+  it("locks a file from its menu", async () => {
+    listLocks.mockResolvedValue([]);
+    const user = await menuOfChange();
+    await user.click(screen.getByRole("menuitem", { name: "Lock this file" }));
+    await waitFor(() => expect(lockFile).toHaveBeenCalledWith("/code/app", "art/menu.psd"));
+    expect(await screen.findByText(/^Locked art\/menu.psd/)).toBeVisible();
+    expect(listLocks).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes without when the remote has no locks", async () => {
+    listLocks.mockRejectedValue("Locking is not supported by this server");
+    await openTab();
+    expect(screen.queryByText(/not supported/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Locked files/ })).toBeNull();
   });
 });

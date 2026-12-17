@@ -1,10 +1,21 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
 import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { MOD } from "../lib/platform";
 import { changeCount } from "../lib/status";
-import type { ChangeKind, DiffSource, DiffTarget, Identity, StatusEntry, UndoStep, WorkingStatus } from "../types";
+import type {
+  ChangeKind,
+  DiffSource,
+  DiffTarget,
+  FileLock,
+  Identity,
+  StatusEntry,
+  UndoStep,
+  WorkingStatus,
+} from "../types";
+import { holder, otherHolder } from "../lockActions";
+import { Icon } from "./Icon";
 import type { DialogSpec } from "./Dialog";
 
 interface Props {
@@ -35,6 +46,8 @@ interface Props {
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
+  /** Files locked with Git LFS. */
+  locks?: FileLock[];
   /** Who the commit is made as, once that's known. */
   identity?: Identity | null;
   /** Asks who commits here are made as. */
@@ -60,6 +73,13 @@ export function StagingPanel(props: Props) {
   const update = (change: Partial<CommitDraft>) => props.onDraftChange({ ...props.draft, ...change });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const lockOf = useMemo(() => new Map((props.locks ?? []).map((l) => [l.path, l])), [props.locks]);
+  // Their change can't be pushed while someone else has the lock.
+  const taken = [...new Set([...status.staged, ...status.unstaged].map((e) => e.path))].flatMap((path) => {
+    const lock = lockOf.get(path);
+    return lock && !lock.ours ? [lock] : [];
+  });
 
   const total = changeCount(status);
   const message = draftMessage(props.draft);
@@ -175,6 +195,7 @@ export function StagingPanel(props: Props) {
           row={(e) => (
             <FileRow
               entry={e}
+              lock={lockOf.get(e.path)}
               onMenu={props.onFileMenu}
               active={isOpen(e, "unstaged")}
               onOpen={() => open(e, "unstaged")}
@@ -202,6 +223,7 @@ export function StagingPanel(props: Props) {
         row={(e) => (
           <FileRow
             entry={e}
+            lock={lockOf.get(e.path)}
             onMenu={props.onFileMenu}
             active={isOpen(e, "unstaged")}
             onOpen={() => open(e, "unstaged")}
@@ -224,6 +246,7 @@ export function StagingPanel(props: Props) {
         row={(e) => (
           <FileRow
             entry={e}
+            lock={lockOf.get(e.path)}
             onMenu={props.onFileMenu}
             active={isOpen(e, "staged")}
             onOpen={() => open(e, "staged")}
@@ -273,6 +296,14 @@ export function StagingPanel(props: Props) {
           />
           Amend previous commit
         </label>
+        {taken.length > 0 && (
+          <p className="commit-warning" role="status">
+            {taken.length === 1
+              ? `${otherHolder(taken[0])} has locked ${taken[0].path.slice(taken[0].path.lastIndexOf("/") + 1)}`
+              : `Others have locked ${taken.length} of these files`}
+            . Talk to them first: you can't push your change to a file someone else has locked.
+          </p>
+        )}
         {props.identity && (
           <div className="commit-identity muted">
             {props.identity.name && props.identity.email ? (
@@ -361,6 +392,7 @@ function FileRow(props: {
   onDiscard?: () => void;
   onMenu?: (e: React.MouseEvent, entry: StatusEntry) => void;
   disabled: boolean;
+  lock?: FileLock;
 }) {
   const { entry } = props;
   const slash = entry.path.lastIndexOf("/");
@@ -376,6 +408,11 @@ function FileRow(props: {
         <span className="file-dir">{slash < 0 ? "" : entry.path.slice(0, slash + 1)}</span>
         {entry.path.slice(slash + 1)}
       </span>
+      {props.lock && (
+        <span className={`lock-mark${props.lock.ours ? "" : " theirs"}`} title={`Locked by ${holder(props.lock)}`}>
+          <Icon name="lock" size={12} />
+        </span>
+      )}
       {props.onDiscard && (
         <button
           className="row-action discard-btn"

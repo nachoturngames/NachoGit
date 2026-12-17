@@ -61,6 +61,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     newWorktree: vi.fn(),
     compare: vi.fn(),
     recover: vi.fn(),
+    lockFile: vi.fn(),
     findBroken: vi.fn(),
     deepen: null,
     addRemote: vi.fn(),

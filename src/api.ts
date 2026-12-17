@@ -21,6 +21,7 @@ import type {
   Editor,
   FileDiff,
   FileHistory,
+  FileLock,
   ForgeKind,
   GitLabHost,
   HunkPick,
@@ -257,8 +258,27 @@ export function addSubmodule(path: string, url: string, folder: string): Promise
 }
 
 /** Stores files matching `pattern` with Git LFS from their next commit, adding it to `.gitattributes`. */
-export function lfsTrack(path: string, pattern: string): Promise<void> {
-  return invoke("lfs_track", { path, pattern });
+export function lfsTrack(path: string, pattern: string, lockable: boolean): Promise<void> {
+  return invoke("lfs_track", { path, pattern, lockable });
+}
+
+/** The files locked on the remote, and by whom. */
+export function listLocks(path: string): Promise<FileLock[]> {
+  return invoke("list_locks", { path });
+}
+
+export function lockFile(path: string, file: string): Promise<void> {
+  return invoke("lock_file", { path, file });
+}
+
+/** Gives back a lock; `force` also takes someone else's away. */
+export function unlockFile(path: string, id: string, force: boolean): Promise<void> {
+  return invoke("unlock_file", { path, id, force });
+}
+
+/** The files stored with Git LFS, which are the ones to lock. */
+export function lockableFiles(path: string): Promise<string[]> {
+  return invoke("lockable_files", { path });
 }
 
 /** Downloads the large files of the commit checked out, in place of their pointers. */

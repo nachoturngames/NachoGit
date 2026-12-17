@@ -136,8 +136,9 @@ fn filter_configured(dir: &Path) -> Result<bool> {
 
 /// Stores files matching `pattern` with LFS from their next commit, by
 /// adding it to `.gitattributes`, which is left to commit. Files already
-/// committed stay as they are.
-pub fn track(root: &Path, pattern: &str) -> Result<()> {
+/// committed stay as they are. With `lockable`, git-lfs keeps them read-only
+/// while they aren't locked, so nobody changes one without a lock.
+pub fn track(root: &Path, pattern: &str, lockable: bool) -> Result<()> {
     let pattern = pattern.trim();
     if pattern.is_empty() {
         bail!("enter a pattern, such as *.psd");
@@ -154,10 +155,16 @@ pub fn track(root: &Path, pattern: &str) -> Result<()> {
     // git-lfs rewrites backslashes in a pattern (doubling them, or turning
     // them into `/` on Windows), so a file's own name, its glob characters
     // escaped, goes through `--filename`, which escapes them itself.
-    match literal(pattern) {
-        Some(name) => cli::write(root, &["lfs", "track", "--filename", &name], None)?,
-        None => cli::write(root, &["lfs", "track", pattern], None)?,
-    };
+    let mut args = vec!["lfs", "track"];
+    if lockable {
+        args.push("--lockable");
+    }
+    let name = literal(pattern);
+    match &name {
+        Some(name) => args.extend(["--filename", name]),
+        None => args.push(pattern),
+    }
+    cli::write(root, &args, None)?;
     Ok(())
 }
 
@@ -275,7 +282,7 @@ mod tests {
         assert_eq!(info.patterns, ["*.psd"]);
         if !lfs_installed() {
             assert_eq!(info.state, LfsState::NotInstalled);
-            let err = track(&dir, "*.zip").unwrap_err().to_string();
+            let err = track(&dir, "*.zip", false).unwrap_err().to_string();
             assert!(err.contains("isn't installed"), "{err}");
             let _ = fs::remove_dir_all(&dir);
             return;
@@ -307,7 +314,7 @@ mod tests {
     fn track_adds_a_pattern() {
         let dir = temp_repo("lfs-track");
         commit(&dir, "a.txt", "1\n", "first", 1_000);
-        let err = |p: &str| track(&dir, p).unwrap_err().to_string();
+        let err = |p: &str| track(&dir, p, false).unwrap_err().to_string();
         assert!(err(" ").contains("enter a pattern"));
         assert!(err("-x").contains("'-'"));
         assert!(err("a\nb").contains("one line"));
@@ -315,17 +322,23 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             return;
         }
-        track(&dir, "*.psd").unwrap();
+        track(&dir, "*.psd", false).unwrap();
         let attrs = fs::read_to_string(dir.join(".gitattributes")).unwrap();
         assert!(attrs.contains("*.psd filter=lfs"), "{attrs}");
         assert_eq!(super::info(&dir).unwrap().patterns, ["*.psd"]);
 
         // A file whose name has glob characters is tracked by that name.
-        track(&dir, "\\[draft\\]").unwrap();
+        track(&dir, "\\[draft\\]", false).unwrap();
         let filter = |file: &str| git(&dir, &["check-attr", "filter", "--", file]);
         assert_eq!(filter("[draft]"), "[draft]: filter: lfs");
         assert_eq!(filter("d"), "d: filter: unspecified");
         assert_eq!(filter("a.psd"), "a.psd: filter: lfs");
+
+        track(&dir, "*.fbx", true).unwrap();
+        assert_eq!(
+            git(&dir, &["check-attr", "lockable", "--", "a.fbx"]),
+            "a.fbx: lockable: set"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
