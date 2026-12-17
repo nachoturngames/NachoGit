@@ -276,8 +276,10 @@ export interface BisectCommit {
 export interface Bisect {
   /** The branch or commit that was checked out before, to go back to. */
   start: string;
-  /** The commit checked out, to try. */
+  /** The commit to try. */
   current: BisectCommit;
+  /** Whether that's checked out, which it isn't with git's `--no-checkout`. */
+  checkedOut: boolean;
   /** How many commits it can still be; null until git knows one that works and one that doesn't. */
   left: number | null;
   /** About how many more to try, this one included. */
@@ -286,6 +288,8 @@ export interface Bisect {
   found: BisectCommit | null;
   /** The commits it can be when all that are left were skipped. */
   suspects: BisectCommit[];
+  /** What was said of the commits can't all be true. */
+  contradiction: boolean;
 }
 
 /** What trying a commit showed: it works, it's broken, or it can't be told. */

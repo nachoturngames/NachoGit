@@ -21,8 +21,11 @@ const MAX_SUSPECTS: usize = 50;
 pub struct Bisect {
     /// The branch or commit that was checked out before, to go back to.
     pub start: String,
-    /// The commit checked out, to try.
+    /// The commit to try.
     pub current: Commit,
+    /// Whether that's checked out. Not when it was started in a terminal with
+    /// `--no-checkout`.
+    pub checked_out: bool,
     /// How many commits it can still be; None until git knows one that works
     /// and one that doesn't.
     pub left: Option<u32>,
@@ -32,6 +35,9 @@ pub struct Bisect {
     pub found: Option<Commit>,
     /// The commits it can be when all that are left were skipped.
     pub suspects: Vec<Commit>,
+    /// What was said of the commits can't all be true, so there's nothing left
+    /// but to stop.
+    pub contradiction: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -65,12 +71,15 @@ pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
         return Ok(None);
     };
     let start = start.trim().to_owned();
-    let Some(current) = commits(dir, &["-1", "HEAD"])?.pop() else {
+    let checked_out = !git_dir.join("BISECT_HEAD").exists();
+    let Some(current) = commits(dir, &["-1", next_to_try(checked_out)])?.pop() else {
         return Ok(None);
     };
     let mut state = Bisect {
         start,
         current,
+        checked_out,
+        contradiction: false,
         left: None,
         tries: 0,
         found: None,
@@ -102,9 +111,25 @@ pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
         return Ok(Some(state));
     };
 
-    let mut args = vec!["rev-list", "--bisect-vars", bad];
-    args.extend(good.iter().map(String::as_str));
-    let vars = cli::read(dir, &args)?;
+    // The commits it's about, as narrowed down when it was started.
+    let paths = paths(git_dir);
+    let mut range = Vec::new();
+    if git_dir.join("BISECT_FIRST_PARENT").exists() {
+        range.push("--first-parent");
+    }
+    range.push(bad);
+    range.extend(good.iter().map(String::as_str));
+    range.push("--");
+    range.extend(paths.iter().map(String::as_str));
+
+    let mut args = vec!["rev-list", "--bisect-vars"];
+    args.extend(&range);
+    let Ok(vars) = cli::read(dir, &args) else {
+        // Such as when a commit that works has the broken one in it. The rest
+        // of the status is still of use, and so is a way to stop.
+        state.contradiction = true;
+        return Ok(Some(state));
+    };
     let vars = String::from_utf8_lossy(&vars);
     let var = |name: &str| {
         vars.lines()
@@ -125,20 +150,48 @@ pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
         return Ok(Some(state));
     }
     if left as usize <= skipped.len() + 1 {
-        let mut args = vec!["rev-list", bad];
-        args.extend(good.iter().map(String::as_str));
+        let mut args = vec!["rev-list"];
+        args.extend(&range);
         let ids = cli::read(dir, &args)?;
         let ids = String::from_utf8_lossy(&ids);
         if ids.lines().all(|id| id == bad || skipped.contains(&id)) {
             let max = format!("--max-count={MAX_SUSPECTS}");
-            let mut args = vec![max.as_str(), bad];
-            args.extend(good.iter().map(String::as_str));
+            let mut args = vec![max.as_str()];
+            args.extend(&range);
             state.suspects = commits(dir, &args)?;
             return Ok(Some(state));
         }
     }
     state.tries = var("bisect_steps") + 1;
     Ok(Some(state))
+}
+
+/// What names the commit to try.
+fn next_to_try(checked_out: bool) -> &'static str {
+    if checked_out { "HEAD" } else { "BISECT_HEAD" }
+}
+
+/// The paths this bisect is limited to, which can be given when it's started
+/// in a terminal. Git keeps them quoted for a shell.
+fn paths(git_dir: &Path) -> Vec<String> {
+    let text = fs::read_to_string(git_dir.join("BISECT_NAMES")).unwrap_or_default();
+    let mut paths = Vec::new();
+    let mut path: Option<String> = None;
+    let mut quoted = false;
+    let mut chars = text.trim().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                path.get_or_insert_default();
+            }
+            '\\' if !quoted => path.get_or_insert_default().extend(chars.next()),
+            c if c.is_whitespace() && !quoted => paths.extend(path.take()),
+            c => path.get_or_insert_default().push(c),
+        }
+    }
+    paths.extend(path);
+    paths
 }
 
 /// What this bisect calls a broken commit and one that works, which can be
@@ -197,14 +250,14 @@ pub fn start(dir: &Path, good: &str, bad: &str) -> Result<()> {
     Ok(())
 }
 
-/// Says of commit `id`, or of the one checked out, whether it works, and
+/// Says of commit `id`, or of the one to try, whether it works, and
 /// checks out the next to try unless that settles it.
 pub fn mark(dir: &Path, verdict: Verdict, id: Option<&str>) -> Result<()> {
-    if state(dir)?.is_none() {
+    let Some(now) = state(dir)? else {
         bail!("The search for a broken commit is over.");
-    }
+    };
     let (bad, good) = terms(&merge::git_dir(dir)?);
-    let id = merge::commit_of(dir, id.unwrap_or("HEAD"))?;
+    let id = merge::commit_of(dir, id.unwrap_or(next_to_try(now.checked_out)))?;
     let word = match verdict {
         Verdict::Good => &good,
         Verdict::Bad => &bad,
@@ -331,5 +384,56 @@ mod tests {
         stop(&dir).unwrap();
         assert_eq!(git(&dir, &["branch", "--show-current"]), "side");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follows_a_bisect_limited_to_paths_or_first_parents() {
+        let dir = broken("bisect-paths");
+        commit(&dir, "it's b.txt", "b\n", "c11", 2_000);
+        commit(&dir, "a.txt", "c12\n", "c12", 2_001);
+        let good = rev(&dir, "HEAD~11");
+        git(
+            &dir,
+            &["bisect", "start", "main", &good, "--", "it's b.txt"],
+        );
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!(now.left, Some(1));
+        stop(&dir).unwrap();
+
+        git(&dir, &["switch", "-q", "-c", "side", &good]);
+        for i in 0..4 {
+            commit(&dir, "side.txt", &format!("{i}\n"), "side", 1_100 + i);
+        }
+        git(&dir, &["switch", "-q", "main"]);
+        git(&dir, &["merge", "-q", "--no-ff", "-m", "merge", "side"]);
+        git(&dir, &["bisect", "start", "--first-parent", "main", &good]);
+        // The merge and the eleven before it, without the side branch.
+        assert_eq!(state(&dir).unwrap().unwrap().left, Some(12));
+        stop(&dir).unwrap();
+    }
+
+    #[test]
+    fn follows_a_bisect_that_checks_nothing_out() {
+        let dir = broken("bisect-no-checkout");
+        let head = rev(&dir, "HEAD");
+        let good = rev(&dir, "HEAD~9");
+        git(&dir, &["bisect", "start", "--no-checkout", "main", &good]);
+        let now = state(&dir).unwrap().unwrap();
+        assert!(!now.checked_out && now.current.id != head);
+        mark(&dir, Verdict::Good, None).unwrap();
+        assert!(state(&dir).unwrap().unwrap().left < now.left);
+        assert_eq!(rev(&dir, "HEAD"), head);
+        stop(&dir).unwrap();
+    }
+
+    #[test]
+    fn can_still_be_stopped_after_a_contradiction() {
+        let dir = broken("bisect-contradiction");
+        start(&dir, &rev(&dir, "main~9"), "main~2").unwrap();
+        assert!(mark(&dir, Verdict::Good, Some("main")).is_err());
+        let now = status::read(&dir).unwrap().bisect.unwrap();
+        assert!(now.contradiction);
+        stop(&dir).unwrap();
+        assert_eq!(state(&dir).unwrap(), None);
     }
 }

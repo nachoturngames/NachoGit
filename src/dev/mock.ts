@@ -153,6 +153,8 @@ mockIPC(
           tries: 3,
           found: null,
           suspects: [],
+          checkedOut: true,
+          contradiction: false,
         };
         return null;
       case "mark_bisect":
