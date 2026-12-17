@@ -214,6 +214,10 @@ async fn open_in_editor(path: PathBuf, file: String, editor: Option<String>) -> 
 async fn reveal_file(path: PathBuf, file: String) -> Result<(), String> {
     blocking(move || {
         let full = git::files::working_file(&path, &file)?;
+        // What a link leads to would be shown instead, or nothing if it's gone.
+        if let (true, Some(folder)) = (full.is_symlink(), full.parent()) {
+            return Ok(tauri_plugin_opener::open_path(folder, None::<&str>)?);
+        }
         Ok(tauri_plugin_opener::reveal_item_in_dir(full)?)
     })
     .await
