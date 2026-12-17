@@ -178,6 +178,8 @@ mockIPC(
           tries: 3,
           found: null,
           suspects: [],
+          checkedOut: true,
+          contradiction: false,
         };
         return null;
       case "mark_bisect":
@@ -223,6 +225,7 @@ mockIPC(
           from: snapshot.commits[4].id,
           to: snapshot.commits[0].id,
           unrelated: false,
+          shallow: false,
           commits: snapshot.commits.slice(0, 4),
           ahead: 4,
           behind: 2,

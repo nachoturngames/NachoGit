@@ -1,8 +1,8 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { lostCommits } from "../api";
 import { fullDate, relativeTime, shortId } from "../lib/format";
 import { whyLost } from "../lib/lost";
-import type { LostCommit, LostCommits } from "../types";
+import type { LostCommit, LostCommits, StashInfo } from "../types";
 import { Icon } from "./Icon";
 import { TabActive } from "./TabActive";
 
@@ -10,9 +10,9 @@ interface Props {
   repoPath: string;
   /** Something is shown in front of it. */
   hidden: boolean;
-  /** These change when something may have been lost or brought back. */
-  version: unknown;
-  stashes: unknown;
+  /** Changes when something may have been lost or brought back. */
+  version: string;
+  stashes: StashInfo[];
   /** The commit whose details are shown beside it. */
   picked: string | null;
   onPick: (id: string | null) => void;
@@ -27,23 +27,43 @@ export function LostCommitsView(props: Props) {
   const [deep, setDeep] = useState(false);
   const [found, setFound] = useState<{ lost: LostCommits; deep: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [looking, setLooking] = useState(true);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     let current = true;
     setError(null);
-    lostCommits(repoPath, deep)
+    setLooking(true);
+    const search = lostCommits(repoPath, deep);
+    search.done
       .then((lost) => current && setFound({ lost, deep }))
-      .catch((e) => current && setError(String(e)));
+      .catch((e) => current && setError(String(e)))
+      .finally(() => {
+        if (current) setLooking(false);
+        current = false;
+      });
     return () => {
+      // A deep one would go on for minutes.
+      if (current) search.cancel();
       current = false;
     };
-  }, [repoPath, deep, version, stashes]);
+  }, [repoPath, deep, version]);
 
-  // The first one, and the next once the one picked is back.
-  const commits = found?.lost.commits;
+  // A stash that was put back is no longer lost, even while looking again.
+  const commits = useMemo(() => {
+    const kept = new Set(stashes.map((s) => s.id));
+    return found?.lost.commits.filter((c) => !kept.has(c.id));
+  }, [found, stashes]);
+
+  // The first one, and the next once the one picked is back. One that was
+  // never listed is a parent whose details were opened from another's.
+  const listed = useRef<LostCommit[]>([]);
   useEffect(() => {
-    if (commits && !commits.some((c) => c.id === picked)) onPick(commits[0]?.id ?? null);
+    if (!commits) return;
+    const before = listed.current;
+    listed.current = commits;
+    if (commits.some((c) => c.id === picked)) return;
+    if (picked === null || before.some((c) => c.id === picked)) onPick(commits[0]?.id ?? null);
   }, [commits, picked, onPick]);
 
   const active = useContext(TabActive);
@@ -67,7 +87,7 @@ export function LostCommitsView(props: Props) {
     listRef.current?.children[next]?.scrollIntoView({ block: "nearest" });
   }
 
-  const searching = !error && found?.deep !== deep;
+  const searching = !error && looking;
   return (
     <div className="diff-view lost" hidden={hidden}>
       <header className="diff-header">
@@ -140,7 +160,7 @@ export function LostCommitsView(props: Props) {
               </button>
             </li>
           ))}
-          {found.lost.truncated && (
+          {found?.lost.truncated && (
             <li className="history-more muted">Only the {commits.length} lost most recently are listed.</li>
           )}
         </ul>

@@ -12,6 +12,11 @@ const STATES: Record<Signature["state"], { text: string; tone: "good" | "bad" | 
   expired: { text: "Matches, but expired", tone: "muted", title: "The signature or its key has expired." },
   revoked: { text: "Key revoked", tone: "bad", title: "The key it was signed with has been revoked." },
   bad: { text: "Doesn't match the commit", tone: "bad", title: "The commit isn't what was signed." },
+  refused: {
+    text: "Signature not accepted",
+    tone: "bad",
+    title: "The commit isn't what was signed, or its key has been revoked or isn't allowed to sign commits.",
+  },
   unchecked: {
     text: "Signed, not checked",
     tone: "muted",

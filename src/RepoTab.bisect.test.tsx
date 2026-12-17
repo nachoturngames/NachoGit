@@ -31,7 +31,16 @@ const status: WorkingStatus = {
   operation: null,
 };
 const c1 = { id: "c1", summary: "first", author: "Ana" };
-const search: Bisect = { start: "main", current: c1, left: 5, tries: 3, found: null, suspects: [] };
+const search: Bisect = {
+  start: "main",
+  current: c1,
+  left: 5,
+  tries: 3,
+  found: null,
+  suspects: [],
+  checkedOut: true,
+  contradiction: false,
+};
 let bisect: Bisect | null = null;
 const startBisect = vi.fn<(...args: unknown[]) => Promise<void>>(() => {
   bisect = search;

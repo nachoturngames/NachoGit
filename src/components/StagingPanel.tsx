@@ -334,7 +334,7 @@ export function StagingPanel(props: Props) {
                 As {props.identity.name} &lt;{props.identity.email}&gt;
               </span>
             ) : (
-              <span>Git needs your name and email to commit.</span>
+              <span>Git doesn't have your name and email yet.</span>
             )}
             <button type="button" className="link" onClick={props.onIdentity}>
               {props.identity.name && props.identity.email ? "Change…" : "Set…"}

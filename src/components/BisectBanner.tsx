@@ -20,11 +20,15 @@ export function BisectBanner({ bisect, busy, onMark, onStop, onShow }: Props) {
       {c.summary || shortId(c.id)}
     </button>
   );
-  const over = found !== null || suspects.length > 0;
+  const over = found !== null || suspects.length > 0 || bisect.contradiction;
+  const unlisted = (left ?? 0) - suspects.length;
 
   let title = "Finding the commit that broke it";
   let text: React.ReactNode;
-  if (found) {
+  if (bisect.contradiction) {
+    title = "Those answers can't all be right";
+    text = <span>A commit said to work has the broken one in it. Go back, and start again.</span>;
+  } else if (found) {
     title = "Found the commit that broke it";
     text = (
       <span>
@@ -40,6 +44,7 @@ export function BisectBanner({ bisect, busy, onMark, onStop, onShow }: Props) {
           {suspects.map((c) => (
             <li key={c.id}>{commit(c)}</li>
           ))}
+          {unlisted > 0 && <li>or one of {unlisted} older ones</li>}
         </ul>
       </>
     );
@@ -48,8 +53,8 @@ export function BisectBanner({ bisect, busy, onMark, onStop, onShow }: Props) {
   } else {
     text = (
       <span>
-        {commit(current)} is checked out. Try it, then say how it went. It's one of {left} commits, about{" "}
-        {tries === 1 ? "1 try" : `${tries} tries`} to go.
+        {commit(current)} is {bisect.checkedOut ? "checked out" : "next"}. Try it, then say how it went. It's one of{" "}
+        {left} commits, about {tries === 1 ? "1 try" : `${tries} tries`} to go.
       </span>
     );
   }
