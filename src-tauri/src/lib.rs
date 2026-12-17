@@ -284,6 +284,28 @@ async fn commit_signature(path: PathBuf, id: String) -> Result<git::identity::Si
     blocking(move || git::identity::signature(&path, &id)).await
 }
 
+/// Starts looking for the commit that broke something between two others.
+#[tauri::command]
+async fn start_bisect(path: PathBuf, good: String, bad: String) -> Result<(), String> {
+    blocking(move || git::bisect::start(&path, &good, &bad)).await
+}
+
+/// Says whether a commit works, the one checked out unless `id` is given.
+#[tauri::command]
+async fn mark_bisect(
+    path: PathBuf,
+    verdict: git::bisect::Verdict,
+    id: Option<String>,
+) -> Result<(), String> {
+    blocking(move || git::bisect::mark(&path, verdict, id.as_deref())).await
+}
+
+/// Ends the search, and checks out what was checked out before it.
+#[tauri::command]
+async fn stop_bisect(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::bisect::stop(&path)).await
+}
+
 #[tauri::command]
 async fn create_branch(
     path: PathBuf,
@@ -1198,6 +1220,9 @@ pub fn run() {
             stash_drop,
             commit,
             fixup_commit,
+            start_bisect,
+            mark_bisect,
+            stop_bisect,
             identity,
             set_identity,
             commit_signature,

@@ -1,6 +1,6 @@
 // Runs the UI in a plain browser on recorded git data, for screenshots and design work.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Account, ForgeKind, GitLabHost } from "../types";
+import type { Account, Bisect, ForgeKind, GitLabHost } from "../types";
 import fixture from "./fixture.json";
 
 const data = fixture as Record<string, unknown>;
@@ -45,6 +45,7 @@ const tauri = () =>
 /** Whose accounts the forges are asked with, as far as the mock goes. */
 const accounts: Record<ForgeKind, Account> = { github: { kind: "tool" }, gitlab: { kind: "none" } };
 let gitlabs: GitLabHost[] = [{ host: "git.example.org", login: "octo", refused: true }];
+let bisect: Bisect | null = null;
 let identity = {
   name: "Ada Lovelace",
   email: "ada@example.com",
@@ -143,7 +144,27 @@ mockIPC(
       case "open_repo":
         return data.snapshot;
       case "working_status":
-        return data.status;
+        return { ...(data.status as object), bisect };
+      case "start_bisect":
+        bisect = {
+          start: "main",
+          current: snapshot.commits[6],
+          left: 9,
+          tries: 3,
+          found: null,
+          suspects: [],
+        };
+        return null;
+      case "mark_bisect":
+        if (bisect && args.verdict !== "skip") {
+          const left = Math.ceil((bisect.left ?? 1) / 2);
+          const next = snapshot.commits[left + 2];
+          bisect = { ...bisect, current: next, left, tries: bisect.tries - 1, found: left === 1 ? next : null };
+        }
+        return null;
+      case "stop_bisect":
+        bisect = null;
+        return null;
       case "commit_details":
         return { ...(data[`details:${args.id}`] as object), signed: true };
       case "commit_signature":

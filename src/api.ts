@@ -55,6 +55,7 @@ import type {
   TrackedFiles,
   Signature,
   UndoStep,
+  Verdict,
   UpdatedBranch,
   WorkingStatus,
   WorktreeInfo,
@@ -453,6 +454,21 @@ export function commit(
  */
 export function fixupCommit(path: string, id: string, branch: string): Promise<UndoStep | null> {
   return invoke("fixup_commit", { path, id, branch });
+}
+
+/** Starts looking for the commit that broke something, between `good`, which works, and `bad`. */
+export function startBisect(path: string, good: string, bad: string): Promise<void> {
+  return invoke("start_bisect", { path, good, bad });
+}
+
+/** Says whether a commit works, the one checked out unless `id` is given. */
+export function markBisect(path: string, verdict: Verdict, id: string | null = null): Promise<void> {
+  return invoke("mark_bisect", { path, verdict, id });
+}
+
+/** Ends the search, and checks out what was checked out before it. */
+export function stopBisect(path: string): Promise<void> {
+  return invoke("stop_bisect", { path });
 }
 
 /** Who commits in this repository are made as. */

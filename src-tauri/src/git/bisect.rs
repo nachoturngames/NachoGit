@@ -1,0 +1,335 @@
+//! Finding the commit that broke something with `git bisect`: git checks out
+//! commits between one that works and one that doesn't, and is told of each
+//! whether it works. Git keeps the state, so a bisect started in a terminal
+//! shows here too, and the other way round.
+
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+
+use super::cli::{self, Access};
+use super::merge;
+
+/// The most commits listed when skipping left several it could be.
+const MAX_SUSPECTS: usize = 50;
+
+/// A bisect going on.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Bisect {
+    /// The branch or commit that was checked out before, to go back to.
+    pub start: String,
+    /// The commit checked out, to try.
+    pub current: Commit,
+    /// How many commits it can still be; None until git knows one that works
+    /// and one that doesn't.
+    pub left: Option<u32>,
+    /// About how many more to try, this one included.
+    pub tries: u32,
+    /// The commit that broke it, once that's certain.
+    pub found: Option<Commit>,
+    /// The commits it can be when all that are left were skipped.
+    pub suspects: Vec<Commit>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub id: String,
+    pub summary: String,
+    pub author: String,
+}
+
+/// What trying a commit showed.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    /// It works.
+    Good,
+    /// It's broken.
+    Bad,
+    /// It can't be told, such as when it doesn't build.
+    Skip,
+}
+
+/// The bisect going on in this worktree, whoever started it.
+pub fn state(dir: &Path) -> Result<Option<Bisect>> {
+    state_in(dir, &merge::git_dir(dir)?)
+}
+
+/// [`state`], given the worktree's own git directory too.
+pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
+    let Ok(start) = fs::read_to_string(git_dir.join("BISECT_START")) else {
+        return Ok(None);
+    };
+    let start = start.trim().to_owned();
+    let Some(current) = commits(dir, &["-1", "HEAD"])?.pop() else {
+        return Ok(None);
+    };
+    let mut state = Bisect {
+        start,
+        current,
+        left: None,
+        tries: 0,
+        found: None,
+        suspects: Vec::new(),
+    };
+
+    let (bad_term, good_term) = terms(git_dir);
+    let good_prefix = format!("refs/bisect/{good_term}-");
+    let refs = cli::read(
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/bisect/",
+        ],
+    )?;
+    let refs = String::from_utf8_lossy(&refs);
+    let (mut bad, mut good, mut skipped) = (None, Vec::new(), Vec::new());
+    for (name, id) in refs.lines().filter_map(|l| l.split_once(' ')) {
+        if name == format!("refs/bisect/{bad_term}") {
+            bad = Some(id);
+        } else if name.starts_with(&good_prefix) {
+            good.push(format!("^{id}"));
+        } else if name.starts_with("refs/bisect/skip-") {
+            skipped.push(id);
+        }
+    }
+    let Some(bad) = bad.filter(|_| !good.is_empty()) else {
+        return Ok(Some(state));
+    };
+
+    let mut args = vec!["rev-list", "--bisect-vars", bad];
+    args.extend(good.iter().map(String::as_str));
+    let vars = cli::read(dir, &args)?;
+    let vars = String::from_utf8_lossy(&vars);
+    let var = |name: &str| {
+        vars.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    let left = var("bisect_all");
+    state.left = Some(left);
+    // Git first tries where the two parted, when neither is built on the
+    // other, and notes here that there's no more need to.
+    if !git_dir.join("BISECT_ANCESTORS_OK").exists() {
+        state.tries = var("bisect_steps") + 2;
+        return Ok(Some(state));
+    }
+    if left <= 1 {
+        state.found = commits(dir, &["-1", bad])?.pop();
+        return Ok(Some(state));
+    }
+    if left as usize <= skipped.len() + 1 {
+        let mut args = vec!["rev-list", bad];
+        args.extend(good.iter().map(String::as_str));
+        let ids = cli::read(dir, &args)?;
+        let ids = String::from_utf8_lossy(&ids);
+        if ids.lines().all(|id| id == bad || skipped.contains(&id)) {
+            let max = format!("--max-count={MAX_SUSPECTS}");
+            let mut args = vec![max.as_str(), bad];
+            args.extend(good.iter().map(String::as_str));
+            state.suspects = commits(dir, &args)?;
+            return Ok(Some(state));
+        }
+    }
+    state.tries = var("bisect_steps") + 1;
+    Ok(Some(state))
+}
+
+/// What this bisect calls a broken commit and one that works, which can be
+/// chosen when it's started in a terminal.
+fn terms(git_dir: &Path) -> (String, String) {
+    let text = fs::read_to_string(git_dir.join("BISECT_TERMS")).unwrap_or_default();
+    let mut lines = text.lines().map(|l| l.trim().to_owned());
+    match (lines.next(), lines.next()) {
+        (Some(bad), Some(good)) if !bad.is_empty() && !good.is_empty() => (bad, good),
+        _ => ("bad".to_owned(), "good".to_owned()),
+    }
+}
+
+fn commits(dir: &Path, revs: &[&str]) -> Result<Vec<Commit>> {
+    let mut args = vec![
+        "log",
+        "-z",
+        "--no-show-signature",
+        "--format=%H%x1f%s%x1f%an",
+    ];
+    args.extend(revs);
+    let out = cli::read(dir, &args)?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter_map(|record| {
+            let mut fields = record.trim_matches('\n').splitn(3, '\x1f');
+            Some(Commit {
+                id: fields.next().filter(|id| !id.is_empty())?.to_owned(),
+                summary: fields.next()?.to_owned(),
+                author: fields.next()?.to_owned(),
+            })
+        })
+        .collect())
+}
+
+/// Starts looking for what broke between `good`, which works, and `bad`,
+/// which doesn't, and checks out the first commit to try.
+pub fn start(dir: &Path, good: &str, bad: &str) -> Result<()> {
+    if state(dir)?.is_some() {
+        bail!("A search for a broken commit is already going on. Stop it first.");
+    }
+    merge::ready(dir)?;
+    let good = merge::commit_of(dir, good)?;
+    let bad = merge::commit_of(dir, bad)?;
+    if good == bad {
+        bail!("That's the same commit twice. Pick one that works and a later one that doesn't.");
+    }
+    if cli::read(dir, &["merge-base", "--is-ancestor", &bad, &good]).is_ok() {
+        bail!("The commit that works has to come before the one that doesn't.");
+    }
+    if let Err(e) = cli::write(dir, &["bisect", "start", &bad, &good], None) {
+        // It can fail after it has begun, and leave it at that.
+        let _ = cli::write(dir, &["bisect", "reset"], None);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Says of commit `id`, or of the one checked out, whether it works, and
+/// checks out the next to try unless that settles it.
+pub fn mark(dir: &Path, verdict: Verdict, id: Option<&str>) -> Result<()> {
+    if state(dir)?.is_none() {
+        bail!("The search for a broken commit is over.");
+    }
+    let (bad, good) = terms(&merge::git_dir(dir)?);
+    let id = merge::commit_of(dir, id.unwrap_or("HEAD"))?;
+    let word = match verdict {
+        Verdict::Good => &good,
+        Verdict::Bad => &bad,
+        Verdict::Skip => "skip",
+    };
+    // Exit code 2: all that are left were skipped, which `state` tells.
+    cli::run(dir, Access::Write, &["bisect", word, &id], None, &[2])?;
+    Ok(())
+}
+
+/// Ends the bisect, and checks out what was checked out before it.
+pub fn stop(dir: &Path) -> Result<()> {
+    cli::write(dir, &["bisect", "reset"], None)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::git::status;
+    use crate::git::test_support::{commit, git, temp_repo};
+
+    /// Ten commits, "c1" to "c10", of which the seventh broke it.
+    fn broken(name: &str) -> PathBuf {
+        let dir = temp_repo(name);
+        for i in 1..=10 {
+            let text = if i < 7 { "fine" } else { "broken" };
+            let text = format!("{text} {i}\n");
+            commit(&dir, "a.txt", &text, &format!("c{i}"), 1_000 + i);
+        }
+        dir
+    }
+
+    fn rev(dir: &Path, name: &str) -> String {
+        git(dir, &["rev-parse", name])
+    }
+
+    #[test]
+    fn finds_the_commit_that_broke_it() {
+        let dir = broken("bisect");
+        assert_eq!(state(&dir).unwrap(), None);
+        start(&dir, &rev(&dir, "HEAD~9"), "main").unwrap();
+        let first = status::read(&dir).unwrap().bisect.unwrap();
+        assert_eq!(first.start, "main");
+        assert_eq!(first.left, Some(9));
+        let mut tried = 0;
+        let found = loop {
+            let now = state(&dir).unwrap().unwrap();
+            if let Some(found) = now.found {
+                break found;
+            }
+            assert!(now.tries > 0);
+            tried += 1;
+            assert!(tried < 6);
+            let works = fs::read_to_string(dir.join("a.txt"))
+                .unwrap()
+                .starts_with("fine");
+            let verdict = if works { Verdict::Good } else { Verdict::Bad };
+            mark(&dir, verdict, None).unwrap();
+        };
+        assert_eq!(found.summary, "c7");
+        stop(&dir).unwrap();
+        assert_eq!(state(&dir).unwrap(), None);
+        assert_eq!(git(&dir, &["branch", "--show-current"]), "main");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_what_it_can_be_when_the_rest_was_skipped() {
+        let dir = broken("bisect-skip");
+        start(&dir, &rev(&dir, "HEAD~3"), "main").unwrap();
+        mark(&dir, Verdict::Skip, None).unwrap();
+        assert!(state(&dir).unwrap().unwrap().suspects.is_empty());
+        mark(&dir, Verdict::Skip, None).unwrap();
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!(now.found, None);
+        let names: Vec<&str> = now.suspects.iter().map(|c| c.summary.as_str()).collect();
+        assert_eq!(names, ["c10", "c9", "c8"]);
+        stop(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shows_one_started_in_a_terminal_with_words_of_its_own() {
+        let dir = broken("bisect-terms");
+        git(&dir, &["bisect", "start", "--term-old=ok", "--term-new=no"]);
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!((now.left, now.found), (None, None));
+        mark(&dir, Verdict::Bad, None).unwrap();
+        mark(&dir, Verdict::Good, Some(&rev(&dir, "main~2"))).unwrap();
+        assert_eq!(state(&dir).unwrap().unwrap().current.summary, "c9");
+        mark(&dir, Verdict::Good, None).unwrap();
+        assert_eq!(state(&dir).unwrap().unwrap().found.unwrap().summary, "c10");
+        stop(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_search() {
+        let dir = broken("bisect-refuse");
+        let err = |good: &str, bad: &str| start(&dir, good, bad).unwrap_err().to_string();
+        assert!(err("main", "main").contains("same commit"));
+        assert!(err("main", "main~3").contains("has to come before"));
+        assert!(mark(&dir, Verdict::Good, None).is_err());
+        fs::write(dir.join("a.txt"), "edited\n").unwrap();
+        assert!(err("main~3", "main").contains("uncommitted changes"));
+        assert_eq!(state(&dir).unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tries_where_two_branches_parted_first() {
+        let dir = broken("bisect-parted");
+        git(&dir, &["switch", "-q", "-c", "side", "main~7"]);
+        commit(&dir, "b.txt", "b\n", "side", 5_000);
+        start(&dir, "side", "main").unwrap();
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!(now.current.summary, "c3");
+        assert_eq!(now.found, None);
+        mark(&dir, Verdict::Good, None).unwrap();
+        assert!(state(&dir).unwrap().unwrap().tries > 0);
+        stop(&dir).unwrap();
+        assert_eq!(git(&dir, &["branch", "--show-current"]), "side");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

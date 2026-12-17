@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
+use super::bisect::{self, Bisect};
 use super::cli;
 use super::merge::{self, Operation};
 
@@ -34,6 +35,8 @@ pub struct WorkingStatus {
     pub behind: u32,
     /// A merge or rebase stopped halfway, usually on conflicts.
     pub operation: Option<Operation>,
+    /// A search for the commit that broke something.
+    pub bisect: Option<Bisect>,
 }
 
 #[cfg(test)]
@@ -93,7 +96,9 @@ pub fn read(dir: &Path) -> Result<WorkingStatus> {
         ],
     )?;
     let mut status = parse(&String::from_utf8_lossy(&out));
-    status.operation = merge::in_progress(dir)?;
+    let git_dir = merge::git_dir(dir)?;
+    status.operation = merge::in_progress_in(&git_dir)?;
+    status.bisect = bisect::state_in(dir, &git_dir)?;
     status.no_remote = status.head_branch.is_some()
         && status.upstream.is_none()
         && cli::read(dir, &["remote"])?.is_empty();

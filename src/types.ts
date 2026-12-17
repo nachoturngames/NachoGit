@@ -261,7 +261,35 @@ export interface WorkingStatus {
   behind: number;
   /** A merge, rebase, cherry-pick or revert stopped halfway, usually on conflicts; null when there's none. */
   operation: RepoOperation | null;
+  /** A search for the commit that broke something. */
+  bisect?: Bisect | null;
 }
+
+// Mirrors src-tauri/src/git/bisect.rs.
+
+export interface BisectCommit {
+  id: string;
+  summary: string;
+  author: string;
+}
+
+export interface Bisect {
+  /** The branch or commit that was checked out before, to go back to. */
+  start: string;
+  /** The commit checked out, to try. */
+  current: BisectCommit;
+  /** How many commits it can still be; null until git knows one that works and one that doesn't. */
+  left: number | null;
+  /** About how many more to try, this one included. */
+  tries: number;
+  /** The commit that broke it, once that's certain. */
+  found: BisectCommit | null;
+  /** The commits it can be when all that are left were skipped. */
+  suspects: BisectCommit[];
+}
+
+/** What trying a commit showed: it works, it's broken, or it can't be told. */
+export type Verdict = "good" | "bad" | "skip";
 
 // Mirrors src-tauri/src/git/merge.rs.
 

@@ -30,6 +30,7 @@ import {
   lfsSetUp,
   lfsTrack,
   logError,
+  markBisect,
   mergeBranch,
   openLogFolder,
   openRepo,
@@ -52,6 +53,8 @@ import {
   resetBranch,
   restoreStash,
   setIdentity,
+  startBisect,
+  stopBisect,
   resolveOperation,
   revertCommit,
   STALE_UNDO,
@@ -67,6 +70,7 @@ import {
   watchRepo,
   workingStatus,
 } from "./api";
+import { BisectBanner } from "./components/BisectBanner";
 import { CloneDialog } from "./components/CloneDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { CommitGraph } from "./components/CommitGraph";
@@ -154,6 +158,7 @@ import type {
   TabTarget,
   TodoItem,
   UndoStep,
+  Verdict,
   UpdatedBranch,
   WorkingStatus,
   WorktreeInfo,
@@ -2128,6 +2133,54 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     return items;
   }
 
+  // ---------- Finding what broke ----------
+
+  /** Asks for a commit that works, unless `good` is one, and looks between it and what's checked out. */
+  function findBroken(good?: { id: string; label: string }) {
+    if (!repo) return;
+    setMenu(null);
+    const { path, refs } = repo;
+    const head = headSide();
+    openDialog({
+      title: "Find the commit that broke it",
+      message: (
+        <>
+          {good ? (
+            <>
+              For something that works at <code>{good.label}</code> but not at <code>{head.label}</code>.
+            </>
+          ) : (
+            <>
+              For something that doesn't work at <code>{head.label}</code> but used to. Enter a commit, branch or tag
+              where it still works.
+            </>
+          )}{" "}
+          NachoGit checks out commits in between, one at a time, for you to try. Each one halves how many are left.
+        </>
+      ),
+      input: good
+        ? undefined
+        : { value: "", placeholder: "Commit, branch or tag", suggestions: refs.map((r) => r.short) },
+      confirmLabel: "Start",
+      onConfirm: (value) =>
+        withLock("Starting the search…", async () => {
+          const typed = value.trim();
+          try {
+            await startBisect(path, good?.id ?? refs.find((r) => r.short === typed)?.name ?? typed, head.rev);
+          } catch (e) {
+            return String(e);
+          } finally {
+            await load(path, false, true);
+          }
+        }),
+    });
+  }
+
+  function markCommit(verdict: Verdict, id: string | null = null) {
+    setNotice(null);
+    void runGit("Checking out the next commit to try…", (path) => markBisect(path, verdict, id), { selectHead: true });
+  }
+
   // ---------- Lost commits ----------
 
   function showLost() {
@@ -2448,6 +2501,19 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         disabled: editCommitsBlocked(c.id) !== null,
         onSelect: () => void editCommitsAfter(c.id),
       },
+      ...(status?.bisect && !status.bisect.found
+        ? [
+            { label: "Say this commit works", disabled: busy !== null, onSelect: () => markCommit("good", c.id) },
+            { label: "Say this commit is broken", disabled: busy !== null, onSelect: () => markCommit("bad", c.id) },
+          ]
+        : [
+            {
+              label: "Find what broke since this commit…",
+              title: integrationBlocked() ?? "Tries the commits after it, to find the one that broke something",
+              disabled: integrationBlocked() !== null || c.id === repo.headId || status?.bisect != null,
+              onSelect: () => findBroken({ id: c.id, label: shortId(c.id) }),
+            },
+          ]),
       "separator",
       {
         label: "Copy commit SHA",
@@ -2516,6 +2582,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
         recover: showLost,
+        findBroken: () => findBroken(),
         deepen: repo?.shallow ? getFullHistory : null,
         addRemote: openRemoteDialog,
         newPull: pulls?.kind ? { kind: pulls.kind, blocked: cantCreatePull, run: () => void newPull() } : null,
@@ -2627,6 +2694,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onStep={stepOperation}
               resolved={conflictsAt === stopKey}
               onResolve={showConflicts}
+            />
+          )}
+          {repo && status?.bisect && (
+            <BisectBanner
+              bisect={status.bisect}
+              busy={busy !== null}
+              onMark={markCommit}
+              onStop={() => void runGit("Going back…", stopBisect, { selectHead: true })}
+              onShow={jumpTo}
             />
           )}
           {repo &&

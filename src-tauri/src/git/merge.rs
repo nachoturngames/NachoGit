@@ -98,7 +98,11 @@ pub enum Step {
 
 /// The merge, rebase, cherry-pick or revert stopped in `dir`, if any.
 pub fn in_progress(dir: &Path) -> Result<Option<Operation>> {
-    let git_dir = git_dir(dir)?;
+    in_progress_in(&git_dir(dir)?)
+}
+
+/// [`in_progress`], for the worktree whose own git directory is `git_dir`.
+pub(super) fn in_progress_in(git_dir: &Path) -> Result<Option<Operation>> {
     // A rebase that stops on a merge conflict has no MERGE_HEAD, but check
     // it first anyway: it's the one to finish.
     for (sub, step, total, message) in [
