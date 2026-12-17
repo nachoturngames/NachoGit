@@ -27,6 +27,27 @@ export interface Editor {
   name: string;
 }
 
+/** A commit nothing points to any more. Mirrors src-tauri/src/git/recover.rs. */
+export interface LostCommit {
+  id: string;
+  summary: string;
+  author: string;
+  /** When it was made, in seconds since the epoch. */
+  time: number;
+  /** How many commits would come back with it, itself included. */
+  count: number;
+  /** It's a stash that was dropped. */
+  stash: boolean;
+  /** What git's reflog says moved HEAD off it, such as "reset: moving to HEAD~1", and when. */
+  left: { action: string; time: number } | null;
+}
+
+export interface LostCommits {
+  commits: LostCommit[];
+  /** There are more than are listed. */
+  truncated: boolean;
+}
+
 /** What to ignore, going by one file: itself, its extension, or its folder. */
 export type IgnoreWhat = "file" | "extension" | "folder";
 

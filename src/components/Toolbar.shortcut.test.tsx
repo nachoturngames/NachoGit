@@ -47,6 +47,7 @@ function renderToolbar(active: boolean) {
         onUndo={vi.fn()}
         onRedo={vi.fn()}
         onBranch={vi.fn()}
+        onRecover={vi.fn()}
         onStash={vi.fn()}
         onApplyStash={vi.fn()}
         onMenu={vi.fn()}

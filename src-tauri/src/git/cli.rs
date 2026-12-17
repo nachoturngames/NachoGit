@@ -299,11 +299,22 @@ pub fn network_unattended(
 /// false, git is stopped and the result is a [`Cancelled`] error. Returns the
 /// whole output, which can have more at the end than `follow` was shown.
 pub fn read_followed(dir: &Path, args: &[&str], follow: Watch<'_>) -> Result<Vec<u8>> {
+    read_followed_ok(dir, args, &[], follow)
+}
+
+/// [`read_followed`], for a command that also succeeds with `ok_codes`.
+pub fn read_followed_ok(
+    dir: &Path,
+    args: &[&str],
+    ok_codes: &[i32],
+    follow: Watch<'_>,
+) -> Result<Vec<u8>> {
     run_with(
         dir,
         Access::Read,
         args,
         Opts {
+            ok_codes,
             // It may well be quiet for long.
             idle: Some(Duration::MAX),
             follow: Some(follow),

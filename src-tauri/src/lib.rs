@@ -196,6 +196,30 @@ async fn stash_files(path: PathBuf, files: Vec<String>, message: String) -> Resu
     blocking(move || git::stash::push_files(&path, &files, &message)).await
 }
 
+/// Commits nothing points to any more, from the reflogs, or with `deep` from
+/// every object there is.
+#[tauri::command]
+async fn lost_commits(
+    searches: tauri::State<'_, Searches>,
+    id: u64,
+    path: PathBuf,
+    deep: bool,
+) -> Result<git::recover::Lost, String> {
+    let stop = searches.0.flag(id);
+    let result =
+        blocking(move || git::recover::lost(&path, deep, &mut || !stop.load(Ordering::Relaxed)))
+            .await;
+    let mut running = searches.0.0.lock().unwrap_or_else(|e| e.into_inner());
+    running.remove(&id);
+    result
+}
+
+/// Puts a dropped stash back in the list.
+#[tauri::command]
+async fn restore_stash(path: PathBuf, id: String) -> Result<(), String> {
+    blocking(move || git::recover::restore_stash(&path, &id)).await
+}
+
 /// The editors installed on this computer.
 #[tauri::command]
 async fn list_editors() -> Result<Vec<git::files::Editor>, String> {
@@ -1147,6 +1171,8 @@ pub fn run() {
             discard_hunks,
             stash_push,
             stash_files,
+            lost_commits,
+            restore_stash,
             list_editors,
             open_in_editor,
             reveal_file,

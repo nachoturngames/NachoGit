@@ -27,6 +27,7 @@ import type {
   ImageVersions,
   Integration,
   LfsInfo,
+  LostCommits,
   NewPull,
   NewRepo,
   NewWorktree,
@@ -379,6 +380,22 @@ export function stashPush(path: string, message: string, includeUntracked: boole
 /** Stashes the changes to these files alone, new files included. */
 export function stashFiles(path: string, files: string[], message: string): Promise<void> {
   return invoke("stash_files", { path, files, message });
+}
+
+/**
+ * Commits nothing points to any more, as far as the reflogs know, or with `deep` out of
+ * everything git still has, which can take minutes.
+ */
+export function lostCommits(path: string, deep: boolean): { done: Promise<LostCommits>; cancel: () => void } {
+  const id = nextSearchId++;
+  const done = invoke<LostCommits>("lost_commits", { id, path, deep });
+  const cancel = () => void invoke("cancel_search", { id }).catch((e) => logError(`Couldn't stop a search: ${e}`));
+  return { done, cancel };
+}
+
+/** Puts a dropped stash back in the list. */
+export function restoreStash(path: string, id: string): Promise<void> {
+  return invoke("restore_stash", { path, id });
 }
 
 /** The editors installed on this computer, best guess first. */

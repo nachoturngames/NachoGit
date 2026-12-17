@@ -60,6 +60,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     newBranch: vi.fn(),
     newWorktree: vi.fn(),
     compare: vi.fn(),
+    recover: vi.fn(),
     addRemote: vi.fn(),
     updateSubmodules: vi.fn(),
     addSubmodule: vi.fn(),

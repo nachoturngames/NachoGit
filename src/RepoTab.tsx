@@ -47,6 +47,7 @@ import {
   renameBranch,
   repoRoot,
   resetBranch,
+  restoreStash,
   resolveOperation,
   revertCommit,
   STALE_UNDO,
@@ -74,6 +75,7 @@ import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
 import { LfsBanner } from "./components/LfsBanner";
 import { NewRepoMessage } from "./components/NewRepoMessage";
+import { LostCommitsView } from "./components/LostCommitsView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
 import { PullRequestDialog } from "./components/PullRequestDialog";
@@ -134,6 +136,7 @@ import type {
   OperationStep,
   PullDraft,
   PullMode,
+  LostCommit,
   PullRequest,
   RebasePlan,
   RefInfo,
@@ -310,6 +313,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [fileView, setFileView] = useState<FileView | null>(null);
   /** The comparison shown in the side panel, in place of a commit's details. */
   const [comparing, setComparing] = useState<CompareSpec | null>(null);
+  /** The lost commit picked in the list of them, while that's open in place of the graph. */
+  const [recovering, setRecovering] = useState<{ id: string | null } | null>(null);
+  const pickLost = useCallback((id: string | null) => setRecovering((r) => (r && r.id !== id ? { id } : r)), []);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -373,6 +379,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         if (prev?.path !== snap.path) {
           setDraft(EMPTY_DRAFT);
           setComparing(null);
+          setRecovering(null);
         } else if (prev.headId !== snap.headId) {
           // An amend draft was made for the old HEAD and may hold its message.
           setDraft((d) => (d.amend ? withoutAmend(d) : d));
@@ -637,7 +644,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
   // Fetch details for the selected commit, ignoring responses that arrive
   // after the selection has moved on.
-  const selectedId = repo && !wipSelected && selected >= 0 ? repo.commits[selected]?.id : undefined;
+  const selectedId = recovering
+    ? (recovering.id ?? undefined)
+    : repo && !wipSelected && selected >= 0
+      ? repo.commits[selected]?.id
+      : undefined;
   useEffect(() => {
     if (!repo || !selectedId) {
       setDetails(null);
@@ -663,8 +674,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
-      if (row === undefined) return;
+      if (row === undefined) {
+        // The parent of a lost commit is often lost as well.
+        setRecovering((r) => r && { id: commitId });
+        return;
+      }
       setComparing(null);
+      setRecovering(null);
       setSelected(row);
       setWipSelected(false);
       setDiffTarget(null);
@@ -725,6 +741,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function showChanges() {
     if (!dirty) return;
     setComparing(null);
+    setRecovering(null);
     // A file of a comparison isn't one of these changes.
     setDiffTarget((t) => (wipSelected && t?.kind !== "range" ? t : null));
     setWipSelected(true);
@@ -1012,15 +1029,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /** Asks for a name and creates a branch at `start`: the selected commit by default, else HEAD. */
-  function newBranch(start?: { id: string; label: string }) {
+  function newBranch(start?: { id: string; label: string; name?: string }) {
     if (!repo) return;
-    const at =
+    const at: typeof start | null =
       start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
-        ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
-        : repo.headId
-          ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
-          : null);
+      (recovering?.id
+        ? { id: recovering.id, label: shortId(recovering.id) }
+        : !wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
+          ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
+          : repo.headId
+            ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
+            : null);
     if (!at) return;
     const path = repo.path;
     openDialog({
@@ -1030,8 +1049,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           Starting at <code>{at.label}</code>
         </>
       ),
-      input: { value: "", placeholder: "Branch name" },
-      checkbox: { label: "Check out the new branch", checked: true },
+      input: { value: at.name ?? "", placeholder: "Branch name" },
+      checkbox: { label: "Check out the new branch", checked: !at.name },
       confirmLabel: "Create",
       onConfirm: (name, checked) =>
         withLock("Creating branch…", async () => {
@@ -1040,6 +1059,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           } catch (e) {
             return String(e);
           }
+          setRecovering(null);
           await load(path, !checked, true);
         }),
     });
@@ -2047,6 +2067,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function showComparison(base: CompareSide, head: CompareSide) {
     setDiffTarget(null);
     setFileView(null);
+    setRecovering(null);
     setComparing({ base, head, direct: false });
   }
 
@@ -2088,6 +2109,32 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!isHead) items.push({ label: `Compare with ${head.label}`, onSelect: () => showComparison(head, side) });
     items.push({ label: isHead ? "Compare with…" : "Compare with another…", onSelect: () => compareWith(side) });
     return items;
+  }
+
+  // ---------- Lost commits ----------
+
+  // What decides whether something is lost. These are made anew with every refresh, and looking again
+  // can take minutes, so only when one is different.
+  const lostVersion = useMemo(
+    () => JSON.stringify([repo?.headId, repo?.refs.map((r) => [r.name, r.target]), repo?.stashes.map((s) => s.id)]),
+    [repo],
+  );
+
+  function showLost() {
+    setMenu(null);
+    setDiffTarget(null);
+    setFileView(null);
+    setComparing(null);
+    setRecovering({ id: null });
+  }
+
+  function bringBack(lost: LostCommit) {
+    if (lost.stash)
+      void runGit("Bringing the stash back…", (path) => restoreStash(path, lost.id), {
+        keepView: true,
+        onSuccess: () => setNotice("The stash is back, at the top of the list."),
+      });
+    else newBranch({ id: lost.id, label: shortId(lost.id), name: `recovered-${shortId(lost.id)}` });
   }
 
   // ---------- Git LFS ----------
@@ -2434,6 +2481,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
+        recover: showLost,
         addRemote: openRemoteDialog,
         newPull: pulls?.kind ? { kind: pulls.kind, blocked: cantCreatePull, run: () => void newPull() } : null,
         updateSubmodules: updateSubs,
@@ -2517,6 +2565,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onFetch={doFetch}
           onPush={() => doPush()}
           onBranch={() => newBranch()}
+          onRecover={showLost}
           onStash={stashChanges}
           onApplyStash={applyStash}
           onMenu={setMenu}
@@ -2664,7 +2713,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   withLock={withLock}
                   onConfirm={openDialog}
                 />
-              ) : repo.commits.length === 0 && !dirty ? (
+              ) : recovering ? null : repo.commits.length === 0 && !dirty ? (
                 <p className="empty muted">This repository has no commits yet.</p>
               ) : (
                 <CommitGraph
@@ -2680,6 +2729,20 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   onRefDragStart={startDrag}
                   onOpenChanges={showChanges}
                   ci={ci}
+                />
+              )}
+              {recovering && (
+                <LostCommitsView
+                  repoPath={repo.path}
+                  // Keeps what it found while a diff is in front of it.
+                  hidden={diffTarget !== null || fileView !== null}
+                  version={lostVersion}
+                  stashes={repo.stashes}
+                  picked={recovering.id}
+                  onPick={pickLost}
+                  onBringBack={bringBack}
+                  gitBusy={busy !== null}
+                  onClose={() => setRecovering(null)}
                 />
               )}
             </main>
@@ -2706,7 +2769,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   setDiffTarget((t) => (t?.kind === "range" ? null : t));
                 }}
               />
-            ) : wipSelected && status ? (
+            ) : wipSelected && status && !recovering ? (
               <StagingPanel
                 repoPath={repo.path}
                 headId={repo.headId}

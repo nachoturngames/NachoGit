@@ -18,6 +18,7 @@ pub mod merge;
 pub mod pick;
 pub mod pull_request;
 pub mod rebase;
+pub mod recover;
 pub mod refspec;
 pub mod remote;
 pub mod remotes;
