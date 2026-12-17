@@ -128,17 +128,30 @@ pub fn lost(dir: &Path, deep: bool, going: &mut dyn FnMut() -> bool) -> Result<L
     let text = String::from_utf8_lossy(&log);
     let entries: HashMap<String, Entry> = text.split('\0').filter_map(parse).collect();
 
+    // Two stashes made in the same second can share the commit with the index,
+    // and then it isn't lost when only one of them is.
+    let shared: HashSet<&str> = entries
+        .values()
+        .filter(|e| could_be_stash(e) && !entries.contains_key(&e.parents[1]))
+        .map(|e| e.parents[1].as_str())
+        .collect();
+    let shared = read_each(dir, shared.into_iter())?;
+    let shared = String::from_utf8_lossy(&shared);
+    let shared: HashMap<String, Entry> = shared.split('\0').filter_map(parse).collect();
+    let mut indexes = index_commits(&entries);
+    indexes.extend(index_commits(&shared));
+
     // What another lost commit builds on comes back along with that one. Not
     // with a stash, though: putting that back doesn't put back the commit it
     // was made on, only what git made to keep it.
     let of_stash: HashSet<&str> = entries
         .values()
-        .filter(|e| is_stash(e, &entries))
+        .filter(|e| is_stash(e, &indexes))
         .flat_map(|e| e.parents[1..].iter().map(String::as_str))
         .collect();
     let built_on: HashSet<&str> = entries
         .iter()
-        .filter(|(id, e)| !of_stash.contains(id.as_str()) && !is_stash(e, &entries))
+        .filter(|(id, e)| !of_stash.contains(id.as_str()) && !is_stash(e, &indexes))
         .flat_map(|(_, e)| e.parents.iter().map(String::as_str))
         .chain(of_stash.iter().copied())
         .collect();
@@ -147,7 +160,7 @@ pub fn lost(dir: &Path, deep: bool, going: &mut dyn FnMut() -> bool) -> Result<L
         .iter()
         .filter(|(id, _)| !built_on.contains(id.as_str()))
         .map(|(id, e)| {
-            let stash = is_stash(e, &entries);
+            let stash = is_stash(e, &indexes);
             LostCommit {
                 id: id.clone(),
                 summary: e.summary.clone(),
@@ -278,14 +291,23 @@ fn read_each<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>) -> Result<Vec<u
 }
 
 /// Whether a commit is one `git stash` made: on top of the commit it was made
-/// on, another with the index, and maybe one with new files. `others` has the
-/// commit with the index, if it was read.
-fn is_stash(e: &Entry, others: &HashMap<String, Entry>) -> bool {
+/// on, another with the index, and maybe one with new files. `indexes` are the
+/// commits made for an index.
+fn is_stash(e: &Entry, indexes: &HashSet<&str>) -> bool {
+    could_be_stash(e) && indexes.contains(e.parents[1].as_str())
+}
+
+/// The commits that `git stash` made for what was staged.
+fn index_commits(entries: &HashMap<String, Entry>) -> HashSet<&str> {
+    let made = entries
+        .iter()
+        .filter(|(_, e)| e.summary.starts_with("index on "));
+    made.map(|(id, _)| id.as_str()).collect()
+}
+
+fn could_be_stash(e: &Entry) -> bool {
     matches!(e.parents.len(), 2 | 3)
         && (e.summary.starts_with("WIP on ") || e.summary.starts_with("On "))
-        && others
-            .get(&e.parents[1])
-            .is_some_and(|index| index.summary.starts_with("index on "))
 }
 
 /// How many of `entries` are reached from `tip`, itself included.
@@ -352,7 +374,10 @@ pub fn restore_stash(dir: &Path, id: &str) -> Result<()> {
     };
     let text = String::from_utf8_lossy(&log);
     let entries: HashMap<String, Entry> = text.split('\0').filter_map(parse).collect();
-    let Some((id, entry)) = entries.iter().find(|(_, e)| is_stash(e, &entries)) else {
+    let Some((id, entry)) = entries
+        .iter()
+        .find(|(_, e)| is_stash(e, &index_commits(&entries)))
+    else {
         bail!("that commit isn't a stash");
     };
     if stashes(dir)?.contains(id) {
@@ -546,5 +571,26 @@ mod tests {
         let result = super::lost(&dir, true, &mut || false);
         // It may have been done before it was asked.
         assert!(result.is_ok() || result.unwrap_err().is::<cli::Cancelled>());
+    }
+
+    #[test]
+    fn knows_a_stash_that_shares_its_index_with_one_thats_kept() {
+        let dir = temp_repo("recover-shared-index");
+        commit(&dir, "a.txt", "a\n", "first", 1_000);
+        let base = git(&dir, &["rev-parse", "HEAD"]);
+        let tree = git(&dir, &["rev-parse", "HEAD^{tree}"]);
+        let index = git(
+            &dir,
+            &["commit-tree", &tree, "-p", &base, "-m", "index on main: x"],
+        );
+        let make = |what: &str| {
+            let args = ["commit-tree", &tree, "-p", &base, "-p", &index, "-m", what];
+            git(&dir, &args)
+        };
+        let (dropped, kept) = (make("On main: dropped"), make("On main: kept"));
+        git(&dir, &["stash", "store", "-m", "On main: kept", &kept]);
+        let found = lost(&dir, true).unwrap().commits;
+        let found: Vec<_> = found.iter().map(|c| (c.id.as_str(), c.stash)).collect();
+        assert_eq!(found, [(dropped.as_str(), true)]);
     }
 }

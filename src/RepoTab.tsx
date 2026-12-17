@@ -1033,11 +1033,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const at: typeof start | null =
       start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
-        ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
-        : repo.headId
-          ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
-          : null);
+      (recovering?.id
+        ? { id: recovering.id, label: shortId(recovering.id) }
+        : !wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
+          ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
+          : repo.headId
+            ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
+            : null);
     if (!at) return;
     const path = repo.path;
     openDialog({
