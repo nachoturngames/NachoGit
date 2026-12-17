@@ -617,8 +617,31 @@ async fn add_submodule(path: PathBuf, url: String, folder: String) -> Result<(),
 
 /// Stores files matching `pattern` with Git LFS from their next commit.
 #[tauri::command]
-async fn lfs_track(path: PathBuf, pattern: String) -> Result<(), String> {
-    blocking(move || git::lfs::track(&path, &pattern)).await
+async fn lfs_track(path: PathBuf, pattern: String, lockable: bool) -> Result<(), String> {
+    blocking(move || git::lfs::track(&path, &pattern, lockable)).await
+}
+
+/// The files locked on the remote, and by whom.
+#[tauri::command]
+async fn list_locks(path: PathBuf) -> Result<Vec<git::locks::Lock>, String> {
+    blocking(move || git::locks::list(&path)).await
+}
+
+#[tauri::command]
+async fn lock_file(path: PathBuf, file: String) -> Result<(), String> {
+    blocking(move || git::locks::lock(&path, &file)).await
+}
+
+/// Gives back a lock; `force` also takes someone else's away.
+#[tauri::command]
+async fn unlock_file(path: PathBuf, id: String, force: bool) -> Result<(), String> {
+    blocking(move || git::locks::unlock(&path, &id, force)).await
+}
+
+/// The files stored with Git LFS.
+#[tauri::command]
+async fn lockable_files(path: PathBuf) -> Result<Vec<String>, String> {
+    blocking(move || git::locks::lockable(&path)).await
 }
 
 /// Downloads the large files of the commit checked out.
@@ -1277,6 +1300,10 @@ pub fn run() {
             sync_submodules,
             add_submodule,
             lfs_track,
+            list_locks,
+            lock_file,
+            unlock_file,
+            lockable_files,
             lfs_set_up,
             lfs_pull,
             lfs_info,

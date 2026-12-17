@@ -6,6 +6,7 @@
 export const liveApi = {
   listEditors: () => Promise.resolve([]),
   readIdentity: () => Promise.resolve({ name: "Ana", email: "ana@example.com", ownName: null, ownEmail: null }),
+  listLocks: () => Promise.resolve([]),
   watchRepo: () => () => {},
   listRefs: () => Promise.reject(new Error("not part of this test")),
   ciStates: () => Promise.resolve({ available: false, signIn: null, states: {}, incomplete: [], retryIn: null }),

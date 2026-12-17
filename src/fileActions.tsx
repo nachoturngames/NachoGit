@@ -13,13 +13,15 @@ export function outsideItems(
   editor: Editor | null,
   missing: string | undefined,
   onError: (e: unknown) => void,
+  /** Asks before opening it, such as when someone else has it locked. */
+  confirm: (open: () => void) => void = (open) => open(),
 ): MenuItem[] {
   return [
     {
       label: `Open in ${editor?.name ?? "a text editor"}`,
       disabled: missing !== undefined,
       title: missing,
-      onSelect: () => void openInEditor(path, file, editor?.id ?? null).catch(onError),
+      onSelect: () => confirm(() => void openInEditor(path, file, editor?.id ?? null).catch(onError)),
     },
     {
       label: `Show in ${FILE_MANAGER}`,

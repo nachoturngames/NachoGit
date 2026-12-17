@@ -1,6 +1,6 @@
 // Runs the UI in a plain browser on recorded git data, for screenshots and design work.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Account, Bisect, ForgeKind, GitLabHost } from "../types";
+import type { Account, Bisect, FileLock, ForgeKind, GitLabHost } from "../types";
 import fixture from "./fixture.json";
 
 const data = fixture as Record<string, unknown>;
@@ -45,6 +45,10 @@ const tauri = () =>
 /** Whose accounts the forges are asked with, as far as the mock goes. */
 const accounts: Record<ForgeKind, Account> = { github: { kind: "tool" }, gitlab: { kind: "none" } };
 let gitlabs: GitLabHost[] = [{ host: "git.example.org", login: "octo", refused: true }];
+let locks: FileLock[] = [
+  { id: "1", path: "README.md", owner: "Grace", lockedAt: "2026-12-14T10:00:00Z", ours: false },
+  { id: "2", path: "art/cover.psd", owner: "Ada", lockedAt: "2026-12-15T10:00:00Z", ours: true },
+];
 let bisect: Bisect | null = null;
 let identity = {
   name: "Ada Lovelace",
@@ -145,6 +149,19 @@ mockIPC(
         return data.snapshot;
       case "working_status":
         return { ...(data.status as object), bisect };
+      case "list_locks":
+        return locks;
+      case "lockable_files":
+        return ["art/cover.psd", "art/menu.psd"];
+      case "lock_file":
+        locks = [
+          ...locks,
+          { id: String(Date.now()), path: String(args.file), owner: "Ada", lockedAt: null, ours: true },
+        ];
+        return null;
+      case "unlock_file":
+        locks = locks.filter((l) => l.id !== args.id);
+        return null;
       case "start_bisect":
         bisect = {
           start: "main",

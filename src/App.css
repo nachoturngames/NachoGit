@@ -4794,3 +4794,21 @@ body.resizing-rows {
 .signature.muted {
   color: var(--muted);
 }
+
+/* ---------- Locked files ---------- */
+
+.lock-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.lock-mark.theirs {
+  color: var(--danger);
+}
+
+.commit-warning {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
