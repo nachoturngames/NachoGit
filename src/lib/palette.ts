@@ -72,6 +72,8 @@ export interface CommandContext {
   addRemote: () => void;
   /** Lists commits nothing points to any more. */
   recover: () => void;
+  /** Whether a Unity project's scenes are merged with Unity's tool; null where they can't be. */
+  unityMerge: { on: boolean; set: (on: boolean) => void } | null;
   /** Asks for a file to lock with Git LFS. */
   lockFile: () => void;
   /** Looks for the commit that broke something. */
@@ -329,6 +331,17 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       },
     );
     // Also how to try again after setting up downloaded nothing.
+    if (ctx.unityMerge) {
+      const { on, set } = ctx.unityMerge;
+      repoCommands.push({
+        key: "unity:merge",
+        kind: "command",
+        label: on ? "Stop merging scenes with Unity's tool" : "Merge scenes with Unity's tool",
+        terms: ["prefab", "smart merge", "yaml"],
+        disabled: notIdle,
+        run: () => set(!on),
+      });
+    }
     if (repo.lfs.state === "ready") {
       repoCommands.push({
         key: "lfs:lock",

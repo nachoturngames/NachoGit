@@ -3,6 +3,7 @@ import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, 
 import { discardPrompt } from "../lib/discard";
 import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
 import { MOD } from "../lib/platform";
+import { metaWarning } from "../lib/unity";
 import { changeCount } from "../lib/status";
 import type {
   ChangeKind,
@@ -10,6 +11,7 @@ import type {
   DiffTarget,
   FileLock,
   Identity,
+  MissingMeta,
   StatusEntry,
   UndoStep,
   WorkingStatus,
@@ -46,6 +48,8 @@ interface Props {
   /** The commit message being written. Kept by the parent so it survives selecting other rows. */
   draft: CommitDraft;
   onDraftChange: (draft: CommitDraft) => void;
+  /** What's staged in a Unity project without its `.meta`. */
+  missingMetas?: MissingMeta[];
   /** Files locked with Git LFS. */
   locks?: FileLock[];
   /** Who the commit is made as, once that's known. */
@@ -80,6 +84,10 @@ export function StagingPanel(props: Props) {
     const lock = lockOf.get(path);
     return lock && !lock.ours ? [lock] : [];
   });
+
+  const missingMetas = props.missingMetas ?? [];
+  const unstagedPaths = new Set(missingMetas.length > 0 ? status.unstaged.map((e) => e.path) : []);
+  const metasToStage = missingMetas.map((m) => m.meta).filter((meta) => unstagedPaths.has(meta));
 
   const total = changeCount(status);
   const message = draftMessage(props.draft);
@@ -296,6 +304,21 @@ export function StagingPanel(props: Props) {
           />
           Amend previous commit
         </label>
+        {missingMetas.length > 0 && (
+          <div className="commit-warning" role="status">
+            <span title={missingMetas.map((m) => m.meta).join("\n")}>{metaWarning(missingMetas)}</span>{" "}
+            {metasToStage.length > 0 && (
+              <button
+                type="button"
+                className="link"
+                disabled={locked}
+                onClick={() => run(() => stageFiles(repoPath, metasToStage))}
+              >
+                Stage {metasToStage.length === 1 ? "the .meta" : "the .meta files"}
+              </button>
+            )}
+          </div>
+        )}
         {taken.length > 0 && (
           <p className="commit-warning" role="status">
             {taken.length === 1

@@ -606,6 +606,31 @@ async fn lfs_track(path: PathBuf, pattern: String, lockable: bool) -> Result<(),
     blocking(move || git::lfs::track(&path, &pattern, lockable)).await
 }
 
+/// What there is of Unity in the repository.
+#[tauri::command]
+async fn unity_info(path: PathBuf) -> Result<Option<git::unity::UnityInfo>, String> {
+    blocking(move || git::unity::info(&path)).await
+}
+
+/// Merges scenes and prefabs with Unity's own tool, or stops doing so.
+#[tauri::command]
+async fn set_unity_merge(path: PathBuf, on: bool) -> Result<(), String> {
+    blocking(move || match on {
+        true => git::unity::turn_on(&path),
+        false => git::unity::turn_off(&path),
+    })
+    .await
+}
+
+/// What's staged in a Unity project without its `.meta`.
+#[tauri::command]
+async fn missing_metas(
+    path: PathBuf,
+    projects: Vec<String>,
+) -> Result<Vec<git::unity::MissingMeta>, String> {
+    blocking(move || git::unity::missing_metas(&path, &projects)).await
+}
+
 /// The files locked on the remote, and by whom.
 #[tauri::command]
 async fn list_locks(path: PathBuf) -> Result<Vec<git::locks::Lock>, String> {
@@ -1286,6 +1311,9 @@ pub fn run() {
             add_submodule,
             lfs_track,
             list_locks,
+            unity_info,
+            set_unity_merge,
+            missing_metas,
             lock_file,
             unlock_file,
             lockable_files,

@@ -1,6 +1,6 @@
 // Runs the UI in a plain browser on recorded git data, for screenshots and design work.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Account, Bisect, FileLock, ForgeKind, GitLabHost } from "../types";
+import type { Account, Bisect, FileLock, ForgeKind, GitLabHost, UnityInfo } from "../types";
 import fixture from "./fixture.json";
 
 const data = fixture as Record<string, unknown>;
@@ -49,6 +49,7 @@ let locks: FileLock[] = [
   { id: "1", path: "README.md", owner: "Grace", lockedAt: "2026-12-14T10:00:00Z", ours: false },
   { id: "2", path: "art/cover.psd", owner: "Ada", lockedAt: "2026-12-15T10:00:00Z", ours: true },
 ];
+let unityMerging: UnityInfo["merging"] = "off";
 let bisect: Bisect | null = null;
 let identity = {
   name: "Ada Lovelace",
@@ -149,6 +150,13 @@ mockIPC(
         return data.snapshot;
       case "working_status":
         return { ...(data.status as object), bisect };
+      case "unity_info":
+        return { projects: [""], merging: unityMerging };
+      case "set_unity_merge":
+        unityMerging = args.on ? "on" : "off";
+        return null;
+      case "missing_metas":
+        return [{ file: "Assets/staged.png", meta: "notes.md", problem: "notStaged" }];
       case "list_locks":
         return locks;
       case "lockable_files":
