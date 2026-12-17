@@ -192,6 +192,18 @@ pub(crate) fn gitlinks(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Which of `paths` are submodules in HEAD.
+pub(crate) fn gitlinks_in_head(dir: &Path, paths: &[String]) -> Result<Vec<String>> {
+    let mut args = vec!["ls-tree", "-z", "--full-tree", "HEAD", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let out = cli::read(dir, &args)?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|e| e.starts_with("160000 "))
+        .filter_map(|e| e.split_once('\t').map(|(_, path)| path.to_owned()))
+        .collect())
+}
+
 /// Refuses a path that may not name the file the user saw. Status output is
 /// read as UTF-8 with invalid bytes replaced, so on Linux two files whose
 /// names differ only in those bytes would both show as this name, and
@@ -210,7 +222,7 @@ pub(crate) fn refuse_lossy_name(path: &str) -> Result<()> {
 /// `git restore` would delete without asking: a folder with something in it
 /// where the file was, or a file or link where one of its folders was.
 /// Either shows in status as untracked, so it isn't part of the discard.
-fn obstruction(dir: &Path, path: &str) -> Option<String> {
+pub(crate) fn obstruction(dir: &Path, path: &str) -> Option<String> {
     let full = dir.join(path);
     if let Ok(meta) = std::fs::symlink_metadata(&full)
         && meta.is_dir()
