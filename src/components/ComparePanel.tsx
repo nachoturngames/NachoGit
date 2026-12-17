@@ -79,9 +79,16 @@ export function ComparePanel(props: Props) {
       {!result && !error && <p className="muted">Comparing…</p>}
       {result && !error && (
         <>
-          {result.unrelated && <p className="muted">These two have no commit in common.</p>}
+          {result.unrelated && !result.shallow && <p className="muted">These two have no commit in common.</p>}
+          {result.unrelated && result.shallow && (
+            <p className="muted">
+              This clone doesn't go back to where these two split. Below is every difference between them, whichever
+              side it's from, until you get the rest of the history.
+            </p>
+          )}
           <h2>
-            {result.ahead} commit{result.ahead === 1 ? "" : "s"}
+            {result.ahead}
+            {result.unrelated && result.shallow ? " or more" : ""} commit{result.ahead === 1 ? "" : "s"}
             {result.behind > 0 && <span className="muted"> ({result.behind} the other way)</span>}
           </h2>
           {result.commits.length === 0 ? (
