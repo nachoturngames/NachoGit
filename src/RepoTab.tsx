@@ -301,7 +301,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
   const [remoteDialog, setRemoteDialog] = useState(false);
   const [identity, setIdentityShown] = useState<{ path: string; now: Identity } | null>(null);
-  const [locks, setLocks] = useState<{ path: string; list: FileLock[] } | null>(null);
+  const [locks, setLocks] = useState<{ path: string; remote: string; list: FileLock[] } | null>(null);
+  const [lfsFiles, setLfsFiles] = useState<Set<string> | null>(null);
   const [identityDialog, setIdentityDialog] = useState(false);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
@@ -703,16 +704,38 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // Locks live on the remote, so they're read again after each fetch. One
   // without any support for them is no error: it just has none.
   const lfsReady = repo?.lfs.state === "ready" ? repo.path : undefined;
+  // Git LFS asks the remote of the branch that's checked out.
+  const lfsRemote = repo?.refs.find((r) => r.kind === "local" && r.short === repo.headBranch)?.upstream?.split("/")[0];
+  const locksOf = useRef("");
+  locksOf.current = lfsRemote ?? "";
+  const lockReads = useRef(0);
   const loadLocks = useCallback(async (path: string) => {
+    const read = ++lockReads.current;
+    const remote = locksOf.current;
     const list = await listLocks(path).catch(() => null);
-    // Out of reach for now, so what was known still stands.
-    if (list && path === activePath.current) setLocks({ path, list });
+    // Out of reach for now, so what was known still stands. An answer to an
+    // earlier question may be from before something was locked.
+    if (list && read === lockReads.current && path === activePath.current) setLocks({ path, remote, list });
   }, []);
   const { lastFetch } = autoFetch;
   useEffect(() => {
     if (lfsReady) void loadLocks(lfsReady);
-  }, [lfsReady, lastFetch, loadLocks]);
-  const locksHere = locks && locks.path === lfsReady ? locks.list : NO_LOCKS;
+  }, [lfsReady, lfsRemote, lastFetch, loadLocks]);
+  const locksHere = locks && locks.path === lfsReady && locks.remote === (lfsRemote ?? "") ? locks.list : NO_LOCKS;
+
+  // Which files are stored with LFS, as git sees it: a pattern can be more than `*.psd`.
+  const lfsHead = repo?.headId;
+  useEffect(() => {
+    setLfsFiles(null);
+    if (!lfsReady) return;
+    let current = true;
+    lockableFiles(lfsReady)
+      .then((files) => current && setLfsFiles(new Set(files)))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [lfsReady, lfsHead]);
 
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
@@ -2105,7 +2128,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         },
         "separator",
         ...(entry ? changedFileItems(actionHost(repo), entry) : []),
-        ...(repo.lfs.state === "ready" && (trackedWith || lock)
+        ...(repo.lfs.state === "ready" && (trackedWith || lock || lfsFiles?.has(file.file))
           ? lockItems(actionHost(repo), file.file, lock, () => loadLocks(repo.path))
           : []),
         {
@@ -2294,7 +2317,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   async function lockAFile() {
     if (!repo) return;
     const { path } = repo;
-    const files = await lockableFiles(path).catch(() => []);
+    const files = await lockableFiles(path).catch((): string[] => []);
     if (path !== activePath.current) return;
     openDialog({
       title: "Lock a file",
@@ -2304,14 +2327,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       confirmLabel: "Lock",
       onConfirm: (value) =>
         withLock("Locking…", async () => {
+          const file = files.includes(value) ? value : value.trim();
           try {
-            await online((p) => lockFile(p, value.trim()))(path);
+            await online((p) => lockFile(p, file))(path);
           } catch (e) {
             return String(e);
           } finally {
             await loadLocks(path);
           }
-          setNotice(`Locked ${value.trim()}. Unlock it once your changes are pushed.`);
+          setNotice(`Locked ${file}. Unlock it once your changes are pushed.`);
         }),
     });
   }
