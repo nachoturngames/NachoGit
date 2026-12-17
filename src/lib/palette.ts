@@ -70,6 +70,8 @@ export interface CommandContext {
   newBranch: () => void;
   newWorktree: () => void;
   addRemote: () => void;
+  /** Asks for a branch, tag or commit to compare what's checked out with. */
+  compare: () => void;
   /** Starts a pull request from the branch checked out, unless something's in the way; null if there's nowhere to. */
   newPull: { kind: ForgeKind; blocked: string | undefined; run: () => void } | null;
   /** Sets up the submodules given if needed and checks out their recorded commits. */
@@ -233,6 +235,15 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
       },
       { key: "search", kind: "command", label: "Search commits", detail: `${MOD}F`, run: ctx.searchCommits },
       { key: "search-code", kind: "command", label: "Search changed code…", run: ctx.searchCode },
+      {
+        key: "compare",
+        kind: "command",
+        label: "Compare with…",
+        detail: branch ?? undefined,
+        terms: ["diff"],
+        disabled: repo.headId ? undefined : "Make a first commit first",
+        run: ctx.compare,
+      },
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
       {
         key: "worktree",

@@ -109,14 +109,20 @@ describe("FileHistoryView", () => {
     expect(within(list).getAllByRole("option")).toHaveLength(3);
     expect(within(list).getByText("Renamed from f.txt")).toBeInTheDocument();
     // The newest is picked first.
-    await waitFor(() => expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[0].id, "g.txt", null));
+    await waitFor(() =>
+      expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[0].id, "g.txt", null, false),
+    );
 
     await user.click(within(list).getByText("Rename f to g"));
-    await waitFor(() => expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[1].id, "g.txt", "f.txt"));
+    await waitFor(() =>
+      expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[1].id, "g.txt", "f.txt", false),
+    );
     // Arrow keys move through the list; the oldest has the old name.
     await user.keyboard("{ArrowDown}");
     expect(within(list).getAllByRole("option")[2]).toHaveAttribute("aria-selected", "true");
-    await waitFor(() => expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[2].id, "f.txt", null));
+    await waitFor(() =>
+      expect(commitFileDiff).toHaveBeenCalledWith("/repo", history.entries[2].id, "f.txt", null, false),
+    );
 
     await user.click(screen.getByRole("button", { name: "Blame this version" }));
     // Under the name it had then, keeping the name it has now.

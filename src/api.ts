@@ -12,6 +12,7 @@ import type {
   CiStates,
   CloneProgress,
   CommitDetails,
+  Comparison,
   ConflictFile,
   ConflictSide,
   DiffSource,
@@ -273,18 +274,49 @@ export function workingFileDiff(
   file: string,
   oldFile: string | null,
   source: DiffSource,
+  ignoreSpace = false,
 ): Promise<FileDiff> {
-  return invoke("working_file_diff", { path, file, oldFile, source });
+  return invoke("working_file_diff", { path, file, oldFile, source, ignoreSpace });
 }
 
-export function commitFileDiff(path: string, id: string, file: string, oldFile: string | null): Promise<FileDiff> {
-  return invoke("commit_file_diff", { path, id, file, oldFile });
+export function commitFileDiff(
+  path: string,
+  id: string,
+  file: string,
+  oldFile: string | null,
+  ignoreSpace = false,
+): Promise<FileDiff> {
+  return invoke("commit_file_diff", { path, id, file, oldFile, ignoreSpace });
+}
+
+/** A file's diff between any two commits. */
+export function rangeFileDiff(
+  path: string,
+  from: string,
+  to: string,
+  file: string,
+  oldFile: string | null,
+  ignoreSpace = false,
+): Promise<FileDiff> {
+  return invoke("range_file_diff", { path, from, to, file, oldFile, ignoreSpace });
+}
+
+/**
+ * What `head` has that `base` doesn't, each a ref, a commit or anything git takes for one. The
+ * files are those changed since the two split, or with `direct` all that differ.
+ */
+export function compare(path: string, base: string, head: string, direct: boolean): Promise<Comparison> {
+  return invoke("compare", { path, base, head, direct });
 }
 
 /** Both versions of the image `target` is a diff of. */
 export function diffImages(path: string, target: DiffTarget): Promise<ImageVersions> {
   const source =
-    target.kind === "commit" ? { kind: "commit", id: target.id } : { kind: "working", source: target.source };
+    target.kind === "commit"
+      ? { kind: "commit", id: target.id }
+      : target.kind === "range"
+        ? { kind: "range", from: target.from, to: target.to }
+        : { kind: "working", source: target.source };
   return invoke("diff_images", { path, file: target.file, oldFile: target.oldFile, source });
 }
 

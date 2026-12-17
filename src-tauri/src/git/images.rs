@@ -26,6 +26,11 @@ pub enum Source {
     Commit {
         id: String,
     },
+    /// One commit against another.
+    Range {
+        from: String,
+        to: String,
+    },
     Working {
         source: DiffSource,
     },
@@ -72,6 +77,10 @@ pub fn versions(
         Source::Commit { id } => (
             stored(dir, &format!("{id}^1:{before}"))?,
             stored(dir, &format!("{id}:{path}"))?,
+        ),
+        Source::Range { from, to } => (
+            stored(dir, &format!("{from}:{before}"))?,
+            stored(dir, &format!("{to}:{path}"))?,
         ),
         Source::Working { source } => match source {
             DiffSource::Staged => (

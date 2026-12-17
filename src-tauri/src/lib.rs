@@ -83,8 +83,39 @@ async fn working_file_diff(
     file: String,
     old_file: Option<String>,
     source: DiffSource,
+    ignore_space: bool,
 ) -> Result<FileDiff, String> {
-    blocking(move || git::diff::working_file(&path, &file, old_file.as_deref(), source)).await
+    blocking(move || {
+        git::diff::working_file_with(&path, &file, old_file.as_deref(), source, ignore_space)
+    })
+    .await
+}
+
+/// What `head` has that `base` doesn't: commits, and changed files.
+#[tauri::command]
+async fn compare(
+    path: PathBuf,
+    base: String,
+    head: String,
+    direct: bool,
+) -> Result<git::compare::Comparison, String> {
+    blocking(move || git::compare::compare(&path, &base, &head, direct)).await
+}
+
+/// Diff of one file between two commits.
+#[tauri::command]
+async fn range_file_diff(
+    path: PathBuf,
+    from: String,
+    to: String,
+    file: String,
+    old_file: Option<String>,
+    ignore_space: bool,
+) -> Result<FileDiff, String> {
+    blocking(move || {
+        git::diff::range_file(&path, &from, &to, &file, old_file.as_deref(), ignore_space)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -93,8 +124,10 @@ async fn commit_file_diff(
     id: String,
     file: String,
     old_file: Option<String>,
+    ignore_space: bool,
 ) -> Result<FileDiff, String> {
-    blocking(move || git::diff::commit_file(&path, &id, &file, old_file.as_deref())).await
+    blocking(move || git::diff::commit_file(&path, &id, &file, old_file.as_deref(), ignore_space))
+        .await
 }
 
 #[tauri::command]
@@ -1099,6 +1132,8 @@ pub fn run() {
             working_status,
             working_file_diff,
             commit_file_diff,
+            compare,
+            range_file_diff,
             diff_images,
             file_history,
             blame,

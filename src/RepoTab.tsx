@@ -15,6 +15,7 @@ import {
   cherryPick,
   cloneRepo,
   commitDetails,
+  compare,
   createBranch,
   createPull,
   createRepo,
@@ -67,6 +68,7 @@ import { CommitGraph } from "./components/CommitGraph";
 import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextMenu";
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
+import { ComparePanel } from "./components/ComparePanel";
 import { ConflictResolver, type ResolveRequest } from "./components/ConflictResolver";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
@@ -90,6 +92,7 @@ import { WorktreeDialog, type WorktreeDialogInitial } from "./components/Worktre
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { remoteBranchName, shortId } from "./lib/format";
+import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
 import { newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
@@ -119,6 +122,8 @@ import type {
   CloneJob,
   CloneProgress,
   CommitDetails,
+  CompareSide,
+  CompareSpec,
   CommitRow,
   DiffTarget,
   FileView,
@@ -303,6 +308,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [resolving, setResolving] = useState<ResolveRequest | null>(null);
   /** A file's history or blame, shown in place of the graph when no diff is open. */
   const [fileView, setFileView] = useState<FileView | null>(null);
+  /** The comparison shown in the side panel, in place of a commit's details. */
+  const [comparing, setComparing] = useState<CompareSpec | null>(null);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -365,6 +372,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
         if (prev?.path !== snap.path) {
           setDraft(EMPTY_DRAFT);
+          setComparing(null);
         } else if (prev.headId !== snap.headId) {
           // An amend draft was made for the old HEAD and may hold its message.
           setDraft((d) => (d.amend ? withoutAmend(d) : d));
@@ -656,6 +664,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
       if (row === undefined) return;
+      setComparing(null);
       setSelected(row);
       setWipSelected(false);
       setDiffTarget(null);
@@ -697,6 +706,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function selectDisplayRow(row: number) {
     const toWip = offset === 1 && row === 0;
     const commitIndex = row - offset;
+    setComparing(null);
     if (toWip === wipSelected && (toWip || commitIndex === selected)) return;
     setWipSelected(toWip);
     if (!toWip) setSelected(commitIndex);
@@ -714,10 +724,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   /** Selects the WIP row and gets ready to commit: from the row, the status bar or the sidebar. */
   function showChanges() {
     if (!dirty) return;
-    if (!wipSelected) {
-      setWipSelected(true);
-      setDiffTarget(null);
-    }
+    setComparing(null);
+    // A file of a comparison isn't one of these changes.
+    setDiffTarget((t) => (wipSelected && t?.kind !== "range" ? t : null));
+    setWipSelected(true);
     setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
     setSummaryFocus((n) => n + 1);
   }
@@ -2025,6 +2035,61 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     });
   }
 
+  // ---------- Comparing ----------
+
+  /** What's checked out, as one side of a comparison. */
+  function headSide(): CompareSide {
+    const branch = status?.headBranch ?? repo?.headBranch;
+    return branch ? { rev: `refs/heads/${branch}`, label: branch } : { rev: "HEAD", label: "HEAD" };
+  }
+
+  /** Shows what `head` has that `base` doesn't in the side panel. */
+  function showComparison(base: CompareSide, head: CompareSide) {
+    setDiffTarget(null);
+    setFileView(null);
+    setComparing({ base, head, direct: false });
+  }
+
+  /** Asks what to compare `head` with. */
+  function compareWith(head: CompareSide) {
+    if (!repo) return;
+    const { path, refs } = repo;
+    // A branch and a tag can have the same name; those are told apart as git does.
+    const count = new Map<string, number>();
+    for (const r of refs) count.set(r.short, (count.get(r.short) ?? 0) + 1);
+    const nameOf = (r: RefInfo) => (count.get(r.short) === 1 ? r.short : r.name.replace(/^refs\//, ""));
+    openDialog({
+      title: `Compare ${head.label}`,
+      message: `Shows the commits and changes in ${head.label} that the other one doesn't have.`,
+      input: {
+        value: "",
+        placeholder: "Branch, tag or commit",
+        suggestions: refs.filter((r) => r.name !== head.rev).map(nameOf),
+      },
+      confirmLabel: "Compare",
+      onConfirm: async (value) => {
+        const label = value.trim();
+        const ref = refs.find((r) => nameOf(r) === label) ?? refs.find((r) => r.short === label);
+        const base = { rev: ref?.name ?? label, label };
+        try {
+          await compare(path, base.rev, head.rev, false);
+        } catch (e) {
+          return String(e);
+        }
+        if (path === activePath.current) showComparison(base, head);
+      },
+    });
+  }
+
+  /** Comparing a branch, tag or commit with what's checked out, or with something else. */
+  function compareItems(side: CompareSide, isHead: boolean): MenuItem[] {
+    const head = headSide();
+    const items: MenuItem[] = [];
+    if (!isHead) items.push({ label: `Compare with ${head.label}`, onSelect: () => showComparison(head, side) });
+    items.push({ label: isHead ? "Compare with…" : "Compare with another…", onSelect: () => compareWith(side) });
+    return items;
+  }
+
   // ---------- Git LFS ----------
 
   /** Asks for a pattern to store with Git LFS, starting from `pattern`. */
@@ -2100,6 +2165,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           },
       { label: "Create branch here…", onSelect: () => newBranch({ id: ref.target, label: ref.short }) },
     ];
+    items.push("separator", ...compareItems({ rev: ref.name, label: ref.short }, isHead));
     if (ref.kind === "local") items.push("separator", ...syncItems(ref, false));
     items.push(...pullItems(ref));
     const integrate = branchActions(ref, headBranch ?? null);
@@ -2271,6 +2337,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         disabled: !idle || (isHead && !headBranch),
         onSelect: () => checkoutCommit(c),
       },
+      ...compareItems({ rev: c.id, label: shortId(c.id) }, isHead),
       "separator",
       {
         label: `Cherry-pick onto ${where}`,
@@ -2366,6 +2433,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         sync: () => doSync(),
         newBranch: () => newBranch(),
         newWorktree: () => openWorktreeDialog(),
+        compare: () => compareWith(headSide()),
         addRemote: openRemoteDialog,
         newPull: pulls?.kind ? { kind: pulls.kind, blocked: cantCreatePull, run: () => void newPull() } : null,
         updateSubmodules: updateSubs,
@@ -2615,7 +2683,30 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 />
               )}
             </main>
-            {wipSelected && status ? (
+            {comparing ? (
+              <ComparePanel
+                repoPath={repo.path}
+                spec={comparing}
+                onChange={(spec) => {
+                  setDiffTarget(null);
+                  setComparing(spec);
+                }}
+                version={repo.refs}
+                onCompared={(result) => setDiffTarget((t) => followRange(t, result))}
+                openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
+                onOpenFile={openDiff}
+                onFileMenu={(e, f, rev) => fileMenu(e, { file: f.path }, rev, f.status !== "deleted")}
+                onCommit={(id) => {
+                  jumpFromFileView(id);
+                  // Still there, to go on to the next commit.
+                  setComparing(comparing);
+                }}
+                onClose={() => {
+                  setComparing(null);
+                  setDiffTarget((t) => (t?.kind === "range" ? null : t));
+                }}
+              />
+            ) : wipSelected && status ? (
               <StagingPanel
                 repoPath={repo.path}
                 headId={repo.headId}

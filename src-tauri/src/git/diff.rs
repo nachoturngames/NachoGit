@@ -142,6 +142,10 @@ const DIFF_FLAGS: &[&str] = &[
     "-U3",
 ];
 
+/// Leaves out changes in whitespace alone. What's left isn't a patch that
+/// applies, so it's only for looking at.
+const IGNORE_SPACE: &str = "--ignore-all-space";
+
 /// Diff of one file in the working tree or index.
 pub fn working_file(
     dir: &Path,
@@ -149,7 +153,21 @@ pub fn working_file(
     old_path: Option<&str>,
     source: DiffSource,
 ) -> Result<FileDiff> {
+    working_file_with(dir, path, old_path, source, false)
+}
+
+/// [`working_file`], without changes in whitespace alone if `ignore_space`.
+pub fn working_file_with(
+    dir: &Path,
+    path: &str,
+    old_path: Option<&str>,
+    source: DiffSource,
+    ignore_space: bool,
+) -> Result<FileDiff> {
     let mut args: Vec<&str> = DIFF_FLAGS.to_vec();
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
     let mut ok_codes: &[i32] = &[];
     match source {
         DiffSource::Staged => args.extend(["--cached", "-M", "--"]),
@@ -165,11 +183,85 @@ pub fn working_file(
     }
     args.push(path);
     let out = cli::run(dir, Access::Read, &args, None, ok_codes)?;
-    Ok(parse(path, &out))
+    let mut diff = parse(path, &out);
+    diff.line_ops &= !ignore_space;
+    Ok(diff)
+}
+
+/// Diff of one file between two commits, for looking at only.
+pub fn range_file(
+    dir: &Path,
+    from: &str,
+    to: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_space: bool,
+) -> Result<FileDiff> {
+    let mut args: Vec<&str> = DIFF_FLAGS.to_vec();
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
+    args.extend(["-M", "--end-of-options", from, to, "--"]);
+    args.extend(old_path);
+    args.push(path);
+    let out = cli::read(dir, &args)?;
+    let mut diff = parse(path, renamed_section(&out, path, old_path));
+    diff.line_ops = false;
+    Ok(diff)
+}
+
+/// The part of a diff that's the rename of `old_path` to `path`. Asking for
+/// both names also gets the files of a folder that took the old one.
+fn renamed_section<'a>(raw: &'a [u8], path: &str, old_path: Option<&str>) -> &'a [u8] {
+    let Some(old) = old_path.filter(|old| *old != path) else {
+        return raw;
+    };
+    const START: &[u8] = b"\ndiff --git ";
+    let mut starts = vec![0];
+    starts.extend((0..raw.len()).filter(|&i| raw[i..].starts_with(START)));
+    starts.push(raw.len());
+    let from = format!("\nrename from {}\n", quoted(old));
+    starts
+        .windows(2)
+        .map(|part| &raw[part[0]..part[1]])
+        .find(|part| part.windows(from.len()).any(|w| w == from.as_bytes()))
+        .unwrap_or(raw)
+}
+
+/// A path as git writes it in a diff's header: in quotes, with escapes, if it
+/// has characters that could be taken for something else.
+fn quoted(path: &str) -> String {
+    let odd = |c: char| c.is_ascii_control() || matches!(c, '"' | '\\');
+    if !path.contains(odd) {
+        return path.to_owned();
+    }
+    let mut text = String::from('"');
+    for c in path.chars() {
+        match c {
+            '"' | '\\' => text.extend(['\\', c]),
+            '\x07' => text.push_str("\\a"),
+            '\x08' => text.push_str("\\b"),
+            '\t' => text.push_str("\\t"),
+            '\n' => text.push_str("\\n"),
+            '\x0b' => text.push_str("\\v"),
+            '\x0c' => text.push_str("\\f"),
+            '\r' => text.push_str("\\r"),
+            c if c.is_ascii_control() => text.push_str(&format!("\\{:03o}", u32::from(c))),
+            c => text.push(c),
+        }
+    }
+    text.push('"');
+    text
 }
 
 /// Diff of one file in a commit, against its first parent.
-pub fn commit_file(dir: &Path, id: &str, path: &str, old_path: Option<&str>) -> Result<FileDiff> {
+pub fn commit_file(
+    dir: &Path,
+    id: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_space: bool,
+) -> Result<FileDiff> {
     let mut paths = vec![path];
     paths.extend(old_path);
     // `git show` handles root commits; `--first-parent` picks the same
@@ -186,12 +278,14 @@ pub fn commit_file(dir: &Path, id: &str, path: &str, old_path: Option<&str>) -> 
         "-M",
         "-m",
         "--first-parent",
-        id,
-        "--",
     ];
+    if ignore_space {
+        args.push(IGNORE_SPACE);
+    }
+    args.extend([id, "--"]);
     args.extend(paths);
     let out = cli::read(dir, &args)?;
-    Ok(parse(path, &out))
+    Ok(parse(path, renamed_section(&out, path, old_path)))
 }
 
 /// Parses git's unified diff output for a single file.
@@ -833,7 +927,7 @@ index 1111111..2222222 100644
         commit(&dir, "big.bin", &pointer('a', 100), "add", 1_000);
         commit(&dir, "big.bin", &pointer('b', 200), "change", 2_000);
         let head = git(&dir, &["rev-parse", "HEAD"]);
-        let lfs = commit_file(&dir, &head, "big.bin", None)
+        let lfs = commit_file(&dir, &head, "big.bin", None, false)
             .unwrap()
             .lfs
             .unwrap();
@@ -1006,5 +1100,60 @@ index 1111111,2222222..0000000
         let d = parse("f.txt", b"* Unmerged path f.txt\n");
         assert!(d.conflict);
         assert!(d.hunks.is_empty());
+    }
+
+    #[test]
+    fn leaves_out_changes_in_whitespace_alone() {
+        let dir = temp_repo("ignore-space");
+        commit(&dir, "a.txt", "if x\ny\nz\n", "a", 1);
+        std::fs::write(dir.join("a.txt"), "if x\n    y\nz\n").unwrap();
+        let see =
+            |ignore| working_file_with(&dir, "a.txt", None, DiffSource::Unstaged, ignore).unwrap();
+        assert!(see(false).line_ops);
+        assert_eq!(see(false).hunks.len(), 1);
+        assert!(see(true).hunks.is_empty());
+        std::fs::write(dir.join("a.txt"), "if x\n    y\nnew\n").unwrap();
+        let diff = see(true);
+        assert!(!diff.line_ops);
+        let changed = diff.hunks[0]
+            .lines
+            .iter()
+            .filter(|l| l.kind != LineKind::Context);
+        assert_eq!(changed.count(), 2);
+    }
+
+    #[test]
+    fn shows_a_rename_and_not_what_took_its_old_name() {
+        let dir = temp_repo("diff-rename-folder");
+        commit(&dir, "a", "one\ntwo\nthree\nfour\n", "a", 1);
+        git(&dir, &["mv", "a", "z"]);
+        std::fs::create_dir(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/child"), "child\n").unwrap();
+        commit(&dir, "z", "one\ntwo\nthree\nfour!\n", "b", 2);
+        for d in [
+            range_file(&dir, "HEAD~1", "HEAD", "z", Some("a"), false).unwrap(),
+            commit_file(&dir, "HEAD", "z", Some("a"), false).unwrap(),
+        ] {
+            assert!(d.header.contains(&"rename from a".to_owned()), "{d:?}");
+            assert_eq!(d.hunks[0].lines.len(), 5);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_a_rename_away_from_an_odd_name() {
+        let dir = temp_repo("diff-odd-rename");
+        let old = "a\"q\\\t\u{1}é";
+        let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+        commit(&dir, old, &text, "first", 1);
+        git(&dir, &["mv", old, "z"]);
+        std::fs::create_dir(dir.join(old)).unwrap();
+        std::fs::write(dir.join(old).join("child"), "child\n").unwrap();
+        std::fs::write(dir.join("z"), format!("{text}more\n")).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "second"]);
+        let diff = range_file(&dir, "HEAD~1", "HEAD", "z", Some(old), false).unwrap();
+        let text = format!("{:?}", diff.hunks);
+        assert!(text.contains("more") && !text.contains("child"), "{text}");
     }
 }

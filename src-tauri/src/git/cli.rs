@@ -47,6 +47,8 @@ fn command(dir: &Path, access: Access) -> Command {
         .arg(dir)
         // Output is parsed, so keep it plain and stable.
         .args(["-c", "color.ui=false", "-c", "core.quotepath=false"])
+        // Puts what it says of a signature in front of each commit of a log.
+        .args(["-c", "log.showSignature=false"])
         // Never wait on a terminal prompt nobody can see.
         .env("GIT_TERMINAL_PROMPT", "0")
         // Paths passed to git are file names the user picked, never patterns:

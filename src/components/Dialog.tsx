@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useModal } from "./useModal";
 
 export interface DialogSpec {
@@ -6,7 +6,13 @@ export interface DialogSpec {
   /** Text under the title. */
   message?: React.ReactNode;
   /** Shows a text field, prefilled with this value. It must be filled in unless `optional`. */
-  input?: { value: string; placeholder?: string; optional?: boolean };
+  input?: {
+    value: string;
+    placeholder?: string;
+    optional?: boolean;
+    /** Offered while typing; anything else can be typed too. */
+    suggestions?: string[];
+  };
   /** Shows a checkbox. */
   checkbox?: { label: string; checked: boolean };
   confirmLabel: string;
@@ -25,6 +31,7 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
   const [checked, setChecked] = useState(spec.checkbox?.checked ?? false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -91,6 +98,7 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
         {spec.message && <div className="dialog-message">{spec.message}</div>}
         {spec.input && (
           <input
+            list={spec.input.suggestions && listId}
             ref={inputRef}
             value={value}
             placeholder={spec.input.placeholder}
@@ -100,6 +108,13 @@ export function Dialog({ spec, onClose }: { spec: DialogSpec; onClose: () => voi
             autoCorrect="off"
             disabled={busy}
           />
+        )}
+        {spec.input?.suggestions && (
+          <datalist id={listId}>
+            {spec.input.suggestions.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
         )}
         {spec.checkbox && (
           <label className="dialog-check">
