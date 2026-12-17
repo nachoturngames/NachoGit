@@ -1,7 +1,18 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { CheckedOutPull, PullDraft, PullRequest, PullRequests, RepoSnapshot, WorkingStatus } from "./types";
+import type {
+  CheckedOutPull,
+  CiJobs,
+  Comparison,
+  MergedPull,
+  PullDetails,
+  PullDraft,
+  PullRequest,
+  PullRequests,
+  RepoSnapshot,
+  WorkingStatus,
+} from "./types";
 
 const snapshot: RepoSnapshot = {
   path: "/repo",
@@ -69,6 +80,42 @@ const createPull = vi.fn<(...args: unknown[]) => Promise<PullRequest>>(() =>
   Promise.resolve({ ...theirs, number: 13, url: "https://github.com/team/repo/pull/13" }),
 );
 const pullPage = vi.fn<(...args: unknown[]) => Promise<string>>(() => Promise.resolve("https://github.com/form"));
+const details: PullDetails = {
+  base: "main",
+  state: "open",
+  body: "<!-- hidden -->Why it's needed",
+  head: "c9",
+  baseId: "c1",
+  reviews: [{ author: "bo", approved: true }],
+  comments: [{ author: "bo", body: "Looks good", at: "2026-01-01T00:00:00Z" }],
+  moreComments: false,
+  mine: false,
+  canApprove: true,
+  canRequestChanges: true,
+  canMerge: true,
+  readiness: { kind: "ready", but: null },
+  methods: ["squash", "merge"],
+  deleteBranch: false,
+};
+const comparison: Comparison = {
+  from: "c1",
+  to: "c9",
+  unrelated: false,
+  shallow: false,
+  commits: [{ id: "c9", summary: "Change it", author: "grace", time: 0 }],
+  ahead: 1,
+  behind: 0,
+  files: [{ path: "a.txt", oldPath: null, status: "modified" }],
+};
+const pullDetails = vi.fn((): Promise<PullDetails> => Promise.resolve(details));
+const fetchPull = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const reviewPull = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
+const mergePull = vi.fn<(...args: unknown[]) => Promise<MergedPull>>(() =>
+  Promise.resolve({ done: true, branchKept: null }),
+);
+const compare = vi.fn(() => Promise.resolve(comparison));
+const ciJobs = vi.fn<(...args: unknown[]) => Promise<CiJobs | null>>(() => Promise.resolve(null));
+const fetchAll = vi.fn(() => Promise.resolve());
 const openUrl = vi.fn<(url: string) => Promise<void>>(() => Promise.resolve());
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 vi.mock("./api", async () => ({
@@ -82,6 +129,13 @@ vi.mock("./api", async () => ({
   pullDraft,
   createPull,
   pullPage,
+  pullDetails,
+  fetchPull,
+  reviewPull,
+  mergePull,
+  fetchAll,
+  compare,
+  ciJobs,
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),
   logError: vi.fn(),
@@ -156,4 +210,96 @@ it("opens the one asked for last, whichever is ready first", async () => {
   await screen.findByRole("dialog");
   await act(async () => slow({ ...draft, title: "An older one" }));
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Fix it");
+});
+
+async function openReview() {
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  await screen.findByText("a.txt");
+  return user;
+}
+
+it("shows one and approves the commit that was looked at", async () => {
+  const user = await openReview();
+  expect(fetchPull).toHaveBeenCalledWith("/repo", theirs, "c1", "c9");
+  expect(screen.getByText("Why it's needed")).toBeInTheDocument();
+  expect(screen.getByText("Approved by bo")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(reviewPull).toHaveBeenCalledWith("/repo", theirs, { head: "c9", base: "main", verdict: "approve", body: "" });
+});
+
+it("keeps what was written if it couldn't be sent", async () => {
+  reviewPull.mockRejectedValueOnce("github.com says: no");
+  const user = await openReview();
+  await user.type(screen.getByRole("textbox", { name: "Comment" }), "Hm");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  expect(await screen.findByText("github.com says: no")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Hm");
+});
+
+it("merges one after asking, then fetches", async () => {
+  const user = await openReview();
+  await user.selectOptions(screen.getByRole("combobox", { name: "How to merge" }), "merge");
+  await user.click(screen.getByRole("button", { name: "Merge…" }));
+  expect(mergePull).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("checkbox", { name: "Delete change on GitHub after" }));
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  expect(mergePull).toHaveBeenCalledWith("/repo", theirs, {
+    head: "c9",
+    base: "main",
+    method: "merge",
+    deleteBranch: true,
+  });
+  expect(await screen.findByText("Merged #12 into main.")).toBeInTheDocument();
+  await waitFor(() => expect(fetchAll).toHaveBeenCalled());
+});
+
+it("can't approve or merge before its changes are there to see", async () => {
+  fetchPull.mockReturnValueOnce(new Promise(() => {}));
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge…" })).toBeDisabled();
+});
+
+it("says which branch it goes into now, and merges into that", async () => {
+  pullDetails.mockResolvedValue({ ...details, base: "release" });
+  const user = await openReview();
+  expect(screen.getByText("release")).toBeInTheDocument();
+  expect(ciJobs).toHaveBeenCalledWith("/repo", "c9", { ...theirs, base: "release" });
+  await user.click(screen.getByRole("button", { name: "Merge…" }));
+  expect(screen.getByRole("dialog", { name: "Merge #12 into release?" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  expect(mergePull).toHaveBeenCalledWith(
+    "/repo",
+    { ...theirs, base: "release" },
+    expect.objectContaining({ base: "release" }),
+  );
+  pullDetails.mockResolvedValue(details);
+});
+
+it("can't approve or merge changes it couldn't get, but can try again", async () => {
+  fetchPull.mockRejectedValueOnce("no connection");
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  await screen.findByText(/no connection/);
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge…" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Get them again" }));
+  await screen.findByText("a.txt");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+it("doesn't show changes it can't tell in a shallow clone", async () => {
+  compare.mockResolvedValueOnce({ ...comparison, unrelated: true, shallow: true });
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  expect(await screen.findByText(/doesn't have enough history/)).toBeInTheDocument();
+  expect(screen.queryByText("a.txt")).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
 });

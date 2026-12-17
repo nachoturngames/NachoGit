@@ -37,7 +37,11 @@ import type {
   NewWorktree,
   OperationKind,
   OperationStep,
+  MergedPull,
+  MergeMethod,
+  PullDetails,
   PullDraft,
+  PullVerdict,
   PullMode,
   PullRequest,
   PullRequests,
@@ -801,14 +805,42 @@ export function ciStates(path: string, ids: string[]): Promise<CiStates> {
   return invoke("ci_states", { path, ids });
 }
 
-/** What ran on the commit `id`, or null when there's no one to ask. */
-export function ciJobs(path: string, id: string): Promise<CiJobs | null> {
-  return invoke("ci_jobs", { path, id });
+/** What ran on the commit `id`, or on the newest one of `pull`, or null when there's no one to ask. */
+export function ciJobs(path: string, id: string, pull: PullRequest | null = null): Promise<CiJobs | null> {
+  return invoke("ci_jobs", { path, id, pull });
 }
 
 /** The open pull requests of the repository's projects on GitHub and GitLab. */
 export function pullRequests(path: string): Promise<PullRequests> {
   return invoke("pull_requests", { path });
+}
+
+/** What a pull request is like now. */
+export function pullDetails(path: string, pull: PullRequest): Promise<PullDetails> {
+  return invoke("pull_details", { path, pull });
+}
+
+/** Gets the commits of a pull request, if they aren't here yet. It makes no branch for them. */
+export function fetchPull(path: string, pull: PullRequest, base: string, head: string): Promise<void> {
+  return invoke("fetch_pull", { path, pull, base, head });
+}
+
+/** Approves a pull request whose newest commit is `head` and that goes into `base`, asks for changes, or comments on it. */
+export function reviewPull(
+  path: string,
+  pull: PullRequest,
+  review: { head: string; base: string; verdict: PullVerdict; body: string },
+): Promise<void> {
+  return invoke("review_pull", { path, pull, review });
+}
+
+/** Merges a pull request, as long as its newest commit is still `head` and it still goes into `base`. */
+export function mergePull(
+  path: string,
+  pull: PullRequest,
+  merge: { head: string; base: string; method: MergeMethod; deleteBranch: boolean },
+): Promise<MergedPull> {
+  return invoke("merge_pull", { path, pull, merge });
 }
 
 /** What to start a pull request from `branch` with. Rejects with the reason if there can't be one. */

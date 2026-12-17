@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use forge::{
-    Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, NewPull, Prompt, PullDraft,
-    PullRequest, PullRequests, SignIn,
+    Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, MergePull, MergedPull,
+    NewPull, NewReview, Prompt, PullDetails, PullDraft, PullRequest, PullRequests, SignIn,
 };
 use git::branch::CheckoutTarget;
 use git::conflict::{ConflictFile, Side as ConflictSide};
@@ -910,9 +910,10 @@ async fn ci_jobs(
     forge: tauri::State<'_, Arc<Forge>>,
     path: PathBuf,
     id: String,
+    pull: Option<PullRequest>,
 ) -> Result<Option<CiJobs>, String> {
     let forge = Arc::clone(&forge);
-    blocking(move || forge.ci_jobs(&path, &id)).await
+    blocking(move || forge.ci_jobs(&path, &id, pull.as_ref())).await
 }
 
 /// The open pull requests of the repository's projects on GitHub and GitLab.
@@ -934,6 +935,53 @@ async fn checkout_pull(
 ) -> Result<CheckedOut, String> {
     let forge = Arc::clone(&forge);
     blocking(move || forge.checkout_pull(&path, &pull)).await
+}
+
+/// One pull request, as it is now.
+#[tauri::command]
+async fn pull_details(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    pull: PullRequest,
+) -> Result<PullDetails, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.pull_details(&path, &pull)).await
+}
+
+/// Gets a pull request's commits without making a branch for them.
+#[tauri::command]
+async fn fetch_pull(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    pull: PullRequest,
+    base: String,
+    head: String,
+) -> Result<(), String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.fetch_pull(&path, &pull, &base, &head)).await
+}
+
+/// Approves a pull request, asks for changes, or comments on it.
+#[tauri::command]
+async fn review_pull(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    pull: PullRequest,
+    review: NewReview,
+) -> Result<(), String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.review_pull(&path, &pull, &review)).await
+}
+
+#[tauri::command]
+async fn merge_pull(
+    forge: tauri::State<'_, Arc<Forge>>,
+    path: PathBuf,
+    pull: PullRequest,
+    merge: MergePull,
+) -> Result<MergedPull, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.merge_pull(&path, &pull, &merge)).await
 }
 
 /// What to start a pull request from a local branch with.
@@ -1363,6 +1411,10 @@ pub fn run() {
             ci_jobs,
             pull_requests,
             checkout_pull,
+            pull_details,
+            fetch_pull,
+            review_pull,
+            merge_pull,
             pull_draft,
             create_pull,
             pull_page,

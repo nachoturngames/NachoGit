@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { compare } from "../api";
-import { fullDate, relativeTime, shortId } from "../lib/format";
 import type { CompareSpec, Comparison, DiffTarget, FileChange } from "../types";
 import { rangeTarget } from "../lib/range";
 import { ChangedFiles } from "./ChangedFiles";
+import { ComparedCommits } from "./ComparedCommits";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -104,24 +104,7 @@ export function ComparePanel(props: Props) {
               {base.label} has every commit that {head.label} has.
             </p>
           ) : (
-            <ul className="compare-commits">
-              {result.commits.map((c) => (
-                <li key={c.id}>
-                  <button
-                    onClick={() => props.onCommit(c.id)}
-                    title={`${c.summary}\n${c.author} · ${fullDate(c.time)}\nShow this commit in the graph`}
-                  >
-                    <span className="history-summary">{c.summary}</span>
-                    <span className="history-meta muted">
-                      {c.author} · {relativeTime(c.time)} · <code>{shortId(c.id)}</code>
-                    </span>
-                  </button>
-                </li>
-              ))}
-              {result.ahead > result.commits.length && (
-                <li className="muted">Only the latest {result.commits.length} are listed.</li>
-              )}
-            </ul>
+            <ComparedCommits result={result} onCommit={props.onCommit} />
           )}
           <h2>
             {result.files.length} changed file{result.files.length === 1 ? "" : "s"}

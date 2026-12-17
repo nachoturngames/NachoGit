@@ -49,6 +49,7 @@ let locks: FileLock[] = [
   { id: "1", path: "README.md", owner: "Grace", lockedAt: "2026-12-14T10:00:00Z", ours: false },
   { id: "2", path: "art/cover.psd", owner: "Ada", lockedAt: "2026-12-15T10:00:00Z", ours: true },
 ];
+let pullMerged = false;
 let unityMerging: UnityInfo["merging"] = "off";
 let bisect: Bisect | null = null;
 let identity = {
@@ -266,6 +267,33 @@ mockIPC(
         return null;
       case "pull_requests":
         return pullRequestsMade();
+      case "pull_details":
+        return {
+          state: pullMerged ? "merged" : "open",
+          base: "main",
+          body: "<!-- Say what this is for. -->\nPeople asked for this a lot.\n\n- Adds the form\n- Checks the address",
+          head: REFS.find((r) => r.short === "origin/feature/signup")?.target ?? "f".repeat(40),
+          baseId: "a".repeat(40),
+          reviews: [{ author: "grace", approved: true }],
+          comments: [
+            { author: "grace", body: "Nice! What if the address is taken?", at: "2026-12-15T09:00:00Z" },
+            { author: "ada", body: "Then it says so.", at: "2026-12-15T10:00:00Z" },
+          ],
+          moreComments: false,
+          mine: false,
+          canApprove: true,
+          canRequestChanges: forge === "github",
+          canMerge: true,
+          readiness: { kind: "ready", but: "Some of its checks haven't passed." },
+          methods: ["squash", "merge"],
+          deleteBranch: true,
+        };
+      case "fetch_pull":
+      case "review_pull":
+        return null;
+      case "merge_pull":
+        pullMerged = true;
+        return { done: true, branchKept: null };
       case "pull_draft": {
         const host = forge === "gitlab" ? "gitlab.com" : "github.com";
         const target = (owner: string, rest: object = {}) => ({

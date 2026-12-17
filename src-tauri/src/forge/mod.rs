@@ -13,6 +13,7 @@ mod http;
 mod own;
 mod pulls;
 mod remotes;
+mod review;
 mod tokens;
 
 use std::collections::{HashMap, HashSet};
@@ -31,6 +32,7 @@ pub use device::Prompt;
 use http::{Gates, Transport, Trouble, Web};
 use own::{App, GITHUB, GITLAB, Keychain, Own, Vault};
 pub use pulls::{NewPull, PullDraft, PullRequest, PullRequests};
+pub use review::{MergePull, MergedPull, NewReview, PullDetails};
 pub use tokens::GitLabHost;
 use tokens::Tokens;
 
@@ -429,13 +431,26 @@ impl Forge {
         Ok(answer)
     }
 
-    /// What ran on the commit `id`; None if there's no one to ask.
-    pub fn ci_jobs(&self, dir: &Path, id: &str) -> Result<Option<CiJobs>> {
+    /// What ran on the commit `id`; None if there's no one to ask. For the
+    /// newest commit of `pull`, the project that goes into knows too.
+    pub fn ci_jobs(
+        &self,
+        dir: &Path,
+        id: &str,
+        pull: Option<&PullRequest>,
+    ) -> Result<Option<CiJobs>> {
         let mut answer = None;
         if !is_full_id(id) {
             return Ok(answer);
         }
-        for project in self.projects(dir)?.0 {
+        let mut projects = self.projects(dir)?.0;
+        if let Some(pull) = pull {
+            let (_, target) = self.place_of(dir, pull)?;
+            if self.usable(&target) && !projects.contains(&target) {
+                projects.push(target);
+            }
+        }
+        for project in projects {
             let Ok((page, wait)) = self.project_jobs(&project, id) else {
                 continue;
             };

@@ -37,7 +37,8 @@ To show how CI went on your commits, and to list and create pull requests, Nacho
 - Stage individual hunks and lines from a diff view
 - Undo and redo for Git operations, backed by the reflog
 - Interactive rebase and merge conflict resolution, all in the GUI
-- GitHub and GitLab integration: CI status on commits, and pull requests
+- GitHub and GitLab integration: CI status on commits, and pull requests to review and merge
+- Made for game projects too: Git LFS with file locking, and Unity scenes merged with Unity's own tool
 - Terminals in the app, and saved commands to run dev servers next to the branch they're on
 
 ## Roadmap
@@ -47,6 +48,7 @@ To show how CI went on your commits, and to list and create pull requests, Nacho
 | v0.1 | Open/clone repos with tabs, commit graph, sidebar, diff with hunk/line staging, commit & amend, branches, fetch/pull/push, stash, undo, drag to merge/rebase |
 | v0.2 | Interactive rebase, conflict editor, blame & file history, command palette, themes |
 | v0.3 | GitHub/GitLab integration, worktrees, submodules, LFS |
+| v0.4 | Review and merge pull requests, compare branches, find lost commits, bisect, one-step fixup, identity per repository, shallow and partial clones, LFS locks, Unity merging |
 
 ## Stack
 

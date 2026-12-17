@@ -883,6 +883,46 @@ export interface PullRequests {
   retryIn: number | null;
 }
 
+/** One pull request, as it is now. Mirrors `PullDetails` in src-tauri/src/forge/review.rs. */
+export interface PullDetails {
+  /** The branch it goes into now. */
+  base: string;
+  /** `merging` is GitLab doing it in the background. */
+  state: "open" | "merging" | "merged" | "closed";
+  body: string;
+  /** The newest commit in it. */
+  head: string;
+  /** A commit of the branch it goes into, to compare with. */
+  baseId: string;
+  /** What people last said about merging it; not approved means they asked for changes. */
+  reviews: { author: string | null; approved: boolean }[];
+  /** The oldest first. */
+  comments: { author: string | null; body: string; at: string }[];
+  moreComments: boolean;
+  /** Whether this account made it. */
+  mine: boolean;
+  canApprove: boolean;
+  canRequestChanges: boolean;
+  canMerge: boolean;
+  readiness: { kind: "ready"; but: string | null } | { kind: "checking" } | { kind: "blocked"; why: string };
+  /** The ways it may be merged, the usual first. */
+  methods: MergeMethod[];
+  /** Whether to delete its branch after, to start with; null if that can't be chosen. */
+  deleteBranch: boolean | null;
+}
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export type PullVerdict = "approve" | "requestChanges" | "comment";
+
+/** How merging went. Mirrors `MergedPull` in src-tauri/src/forge/review.rs. */
+export interface MergedPull {
+  /** False when it was only accepted, to be merged in a moment. */
+  done: boolean;
+  /** Why its branch is still there, if it was to be deleted. */
+  branchKept: string | null;
+}
+
 /** What to start a new pull request with. Mirrors `PullDraft` in src-tauri/src/forge/pulls.rs. */
 export interface PullDraft {
   kind: ForgeKind;

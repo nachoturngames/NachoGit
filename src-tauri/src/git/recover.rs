@@ -87,10 +87,11 @@ pub fn lost(dir: &Path, deep: bool, going: &mut dyn FnMut() -> bool) -> Result<L
         } else {
             reached_from(dir, &stashes).unwrap_or_else(|_| stashes.iter().cloned().collect())
         };
+        let others = others_work(dir);
         let ids = out
             .lines()
             .filter_map(|line| line.strip_prefix("unreachable commit "))
-            .filter(|id| !kept.contains(*id));
+            .filter(|id| !kept.contains(*id) && !others.contains(*id));
         read_each(dir, ids)?
     } else {
         let max = format!("--max-count={MAX_READ}");
@@ -220,13 +221,62 @@ fn reached_from(dir: &Path, ids: &[String]) -> Result<HashSet<String>> {
     if ids.is_empty() {
         return Ok(HashSet::new());
     }
-    let mut args = vec!["rev-list"];
+    let mut args = vec!["rev-list", "--ignore-missing"];
     args.extend(ids.iter().map(String::as_str));
     args.extend(["--not", "--all"]);
     let out = cli::read(dir, &args)?;
     let mut all: HashSet<String> = ids.iter().cloned().collect();
     all.extend(String::from_utf8_lossy(&out).lines().map(str::to_owned));
     Ok(all)
+}
+
+/// How many commits [`not_lost`] keeps track of.
+const MAX_FETCHED: usize = 500;
+
+fn fetched_file(dir: &Path) -> Result<std::path::PathBuf> {
+    let out = cli::read(dir, &["rev-parse", "--git-common-dir"])?;
+    let common = String::from_utf8_lossy(&out);
+    Ok(dir
+        .join(common.trim_end_matches(['\n', '\r']))
+        .join("nachogit-fetched"))
+}
+
+/// Remembers that `id` was fetched to look at, with no ref to it, so it isn't
+/// taken for work that was lost.
+pub fn not_lost(dir: &Path, id: &str) {
+    let write = || -> Result<()> {
+        let path = fetched_file(dir)?;
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut ids: Vec<&str> = before.lines().filter(|l| *l != id).collect();
+        ids.push(id);
+        let from = ids.len().saturating_sub(MAX_FETCHED);
+        std::fs::write(path, ids[from..].join("\n") + "\n")?;
+        Ok(())
+    };
+    if let Err(e) = write() {
+        log::warn!("couldn't note a fetched commit: {e:#}");
+    }
+}
+
+/// The commits that were only ever fetched to look at: those never checked
+/// out here.
+fn others_work(dir: &Path) -> HashSet<String> {
+    let find = || -> Result<HashSet<String>> {
+        let Ok(text) = std::fs::read_to_string(fetched_file(dir)?) else {
+            return Ok(HashSet::new());
+        };
+        let ids: Vec<String> = text
+            .lines()
+            .filter(|l| is_id(l))
+            .map(str::to_owned)
+            .collect();
+        let mut theirs = reached_from(dir, &ids)?;
+        for id in in_reflogs(dir)? {
+            theirs.remove(&id);
+        }
+        Ok(theirs)
+    };
+    find().unwrap_or_default()
 }
 
 /// Every commit the refs and `stashes` have, leaving out refs that are broken.

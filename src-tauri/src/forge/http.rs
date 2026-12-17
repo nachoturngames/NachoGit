@@ -135,6 +135,32 @@ pub fn ask(
     check(reply, now)
 }
 
+/// Sends `body` to `url`, which isn't GraphQL, and returns the status it's
+/// answered with, unless that says to come back later or that there's no access.
+pub fn tell(
+    transport: &dyn Transport,
+    url: &str,
+    token: &Token,
+    body: &Value,
+) -> Result<u16, Trouble> {
+    let reply = transport
+        .send(url, token, body)
+        .map_err(Trouble::Unreachable)?;
+    let status = reply.status;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    match status {
+        403 | 429 => check(reply, now).map(|_| status),
+        404 => Err(Trouble::NoAccess),
+        // It may have done it all the same.
+        500.. => Err(Trouble::Unreachable(format!(
+            "the server answered with status {status}"
+        ))),
+        _ => Ok(status),
+    }
+}
+
 fn check(reply: Reply, now: Duration) -> Result<Value, Trouble> {
     let Reply {
         status,
