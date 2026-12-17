@@ -7,6 +7,8 @@ import { SignatureRow } from "./SignatureRow";
 
 interface Props {
   repoPath: string;
+  /** Changes each time the repository is read again. */
+  version?: unknown;
   details: CommitDetails | null;
   /** The stash it is, if it's one. */
   stash?: StashInfo;
@@ -36,6 +38,7 @@ export function DetailsPanel({
   openPath,
   ci,
   onSignIn,
+  version,
 }: Props) {
   if (error) {
     return (
@@ -86,7 +89,9 @@ export function DetailsPanel({
             </dd>
           </>
         )}
-        {details.signed && !stash && <SignatureRow key={details.id} repoPath={repoPath} id={details.id} />}
+        {details.signed && !stash && (
+          <SignatureRow key={details.id} repoPath={repoPath} id={details.id} version={version} />
+        )}
         <dt>{stash ? "Made on" : parents.length === 1 ? "Parent" : "Parents"}</dt>
         <dd>
           {parents.length === 0 && <span className="muted">none (root commit)</span>}

@@ -97,6 +97,15 @@ describe("recovering lost commits", () => {
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Lost commits" })).toBeNull());
   });
 
+  it("starts any new branch at the one that's shown", async () => {
+    const user = await openLost();
+    await user.click(screen.getByRole("button", { name: "Branch" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create branch" });
+    await user.type(within(dialog).getByRole("textbox"), "idea");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(createBranch).toHaveBeenCalledWith("/code/app", "idea", "abcdef1234", true));
+  });
+
   it("finds dropped stashes in a deeper search, and puts them back", async () => {
     const user = await openLost();
     await user.click(screen.getByRole("button", { name: "Search deeper" }));

@@ -308,7 +308,7 @@ export function StagingPanel(props: Props) {
           <div className="commit-identity muted">
             {props.identity.name && props.identity.email ? (
               <span title={`${props.identity.name} <${props.identity.email}>`}>
-                As {props.identity.name} &lt;{props.identity.email}&gt;
+                {amend ? "Keeps its author, committed as" : "As"} {props.identity.name} &lt;{props.identity.email}&gt;
               </span>
             ) : (
               <span>Git doesn't have your name and email yet.</span>

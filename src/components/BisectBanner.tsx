@@ -26,8 +26,8 @@ export function BisectBanner({ bisect, busy, onMark, onStop, onShow }: Props) {
   let title = "Finding the commit that broke it";
   let text: React.ReactNode;
   if (bisect.contradiction) {
-    title = "Those answers can't all be right";
-    text = <span>A commit said to work has the broken one in it. Go back, and start again.</span>;
+    title = "None of these commits can have broken it";
+    text = <span>Going by what was said of them, that is. Go back, and start again.</span>;
   } else if (found) {
     title = "Found the commit that broke it";
     text = (

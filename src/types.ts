@@ -300,7 +300,7 @@ export interface Bisect {
   found: BisectCommit | null;
   /** The commits it can be when all that are left were skipped. */
   suspects: BisectCommit[];
-  /** What was said of the commits can't all be true. */
+  /** No commit can have broken it, going by what was said of them. */
   contradiction: boolean;
 }
 
