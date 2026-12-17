@@ -78,6 +78,7 @@ const createTag = vi.fn(() => Promise.resolve(null));
 vi.mock("./api", () => ({
   listEditors: () => Promise.resolve([]),
   INTERNAL_ERROR: "NachoGit hit an internal error",
+  unityInfo: () => Promise.resolve(null),
   openRepo,
   workingStatus: () => Promise.resolve(status),
   listRefs: () => Promise.resolve({ refs: current.refs, stashes: current.stashes }),

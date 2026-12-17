@@ -33,6 +33,7 @@ import type {
   LostCommits,
   NewPull,
   NewRepo,
+  MissingMeta,
   NewWorktree,
   OperationKind,
   OperationStep,
@@ -56,6 +57,7 @@ import type {
   TrackedFiles,
   Signature,
   UndoStep,
+  UnityInfo,
   Verdict,
   UpdatedBranch,
   WorkingStatus,
@@ -260,6 +262,21 @@ export function addSubmodule(path: string, url: string, folder: string): Promise
 /** Stores files matching `pattern` with Git LFS from their next commit, adding it to `.gitattributes`. */
 export function lfsTrack(path: string, pattern: string, lockable: boolean): Promise<void> {
   return invoke("lfs_track", { path, pattern, lockable });
+}
+
+/** What there is of Unity in the repository; null without a project. */
+export function unityInfo(path: string): Promise<UnityInfo | null> {
+  return invoke("unity_info", { path });
+}
+
+/** Merges scenes and prefabs with Unity's own tool, or stops doing so. Only changes this clone's settings. */
+export function setUnityMerge(path: string, on: boolean): Promise<void> {
+  return invoke("set_unity_merge", { path, on });
+}
+
+/** What's staged in the Unity `projects` without its `.meta`. */
+export function missingMetas(path: string, projects: string[]): Promise<MissingMeta[]> {
+  return invoke("missing_metas", { path, projects });
 }
 
 /** The files locked on the remote, and by whom. */

@@ -265,6 +265,24 @@ export interface WorkingStatus {
   bisect?: Bisect | null;
 }
 
+// Mirrors src-tauri/src/git/unity.rs.
+
+export interface UnityInfo {
+  /** Where the projects are, from the top of the repository; empty for the top itself. */
+  projects: string[];
+  /** Whether scenes and prefabs are merged with Unity's own tool, or that isn't installed. */
+  merging: "on" | "off" | "noTool";
+}
+
+/** Something staged in a Unity project without the `.meta` that belongs with it. */
+export interface MissingMeta {
+  /** The file or folder. */
+  file: string;
+  meta: string;
+  /** Added with its `.meta` not staged, or not there at all; or deleted without it. */
+  problem: "notStaged" | "notMade" | "leftBehind";
+}
+
 // Mirrors src-tauri/src/git/locks.rs.
 
 /** A file locked with Git LFS, so only whoever holds the lock can push a change to it. */

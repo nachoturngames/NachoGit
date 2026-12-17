@@ -56,6 +56,7 @@ import {
   resetBranch,
   restoreStash,
   setIdentity,
+  setUnityMerge,
   startBisect,
   stopBisect,
   resolveOperation,
@@ -102,9 +103,11 @@ import { TabActive } from "./components/TabActive";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { TerminalStatus } from "./components/TerminalStatus";
 import { Toolbar } from "./components/Toolbar";
+import { UnityBanner } from "./components/UnityBanner";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
+import { useUnity } from "./lib/unity";
 import { remoteBranchName, shortId } from "./lib/format";
 import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
@@ -737,6 +740,21 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       current = false;
     };
   }, [lfsReady, lfsHead]);
+
+  const unity = useUnity(repo?.path, repo?.headId ?? null, status);
+
+  function mergeWithUnity(on: boolean) {
+    void runGit(on ? "Setting up Unity's merge tool…" : "Updating settings…", (path) => setUnityMerge(path, on), {
+      keepView: true,
+      onSuccess: () => {
+        if (repo) void unity.reload(repo.path);
+        if (!on) unity.dismiss();
+        setNotice(
+          on ? "Scenes and prefabs are now merged with Unity's tool." : "Scenes and prefabs are merged as text again.",
+        );
+      },
+    });
+  }
 
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
@@ -2697,6 +2715,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
         recover: showLost,
+        unityMerge:
+          unity.info && unity.info.merging !== "noTool"
+            ? { on: unity.info.merging === "on", set: mergeWithUnity }
+            : null,
         lockFile: () => void lockAFile(),
         findBroken: () => findBroken(),
         deepen: repo?.shallow ? getFullHistory : null,
@@ -2811,6 +2833,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               resolved={conflictsAt === stopKey}
               onResolve={showConflicts}
             />
+          )}
+          {repo && unity.offer && (
+            <UnityBanner busy={busy !== null} onTurnOn={() => mergeWithUnity(true)} onDismiss={unity.dismiss} />
           )}
           {repo && status?.bisect && (
             <BisectBanner
@@ -3030,6 +3055,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
                 draft={draft}
                 onDraftChange={setDraft}
+                missingMetas={unity.missing}
                 locks={locksHere}
                 identity={identity?.path === repo.path ? identity.now : null}
                 onIdentity={() => setIdentityDialog(true)}
