@@ -2848,6 +2848,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             ) : (
               <DetailsPanel
                 repoPath={repo.path}
+                version={repo.refs}
                 details={details}
                 stash={details ? repo.stashes.find((s) => s.id === details.id) : undefined}
                 loading={detailsLoading}
