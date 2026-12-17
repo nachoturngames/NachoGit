@@ -4729,6 +4729,80 @@ body.resizing-rows {
   max-width: 100%;
 }
 
+/* ---------- A pull request ---------- */
+
+.pull-panel .compare-head {
+  align-items: baseline;
+}
+
+.pull-from {
+  margin: 6px 0 12px;
+  font-size: 12px;
+}
+
+.pull-text {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pull-merge {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.pull-merge p {
+  margin: 0 0 6px;
+}
+
+.pull-merge > :last-child {
+  margin-bottom: 0;
+}
+
+.pull-approved {
+  color: var(--ok);
+}
+
+.pull-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pull-buttons .primary,
+.pull-buttons .secondary {
+  padding: 5px 12px;
+}
+
+.pull-comment {
+  padding: 8px 0;
+  border-top: 1px solid var(--divider);
+  font-size: 12px;
+}
+
+.pull-panel select,
+.pull-review textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.pull-review textarea {
+  width: 100%;
+  margin-bottom: 8px;
+  resize: vertical;
+}
+
 /* ---------- Lost commits ---------- */
 
 .lost-list {

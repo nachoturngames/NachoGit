@@ -1,4 +1,4 @@
-import type { ForgeKind, PullRequest, PullRequests, RefInfo, RepoSnapshot } from "../types";
+import type { ForgeKind, MergeMethod, PullRequest, PullRequests, RefInfo, RepoSnapshot } from "../types";
 import { remoteBranchName } from "./format";
 
 /** What each forge calls them, and how it writes their numbers. */
@@ -6,6 +6,21 @@ export const PULL_WORDS: Record<ForgeKind, { one: string; title: string; sign: s
   github: { one: "pull request", title: "Pull requests", sign: "#", site: "GitHub" },
   gitlab: { one: "merge request", title: "Merge requests", sign: "!", site: "GitLab" },
 };
+
+export const MERGE_LABEL: Record<MergeMethod, string> = {
+  merge: "Merge commit",
+  squash: "Squash into one commit",
+  rebase: "Rebase",
+};
+
+/** A description or comment as plain text: without the notes that templates hide in HTML comments. */
+export function plainText(body: string): string {
+  return body
+    .replace(/\r\n/g, "\n")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 /** "#12" on GitHub, "!12" on GitLab. */
 export function pullNumber({ kind, number }: Pick<PullRequest, "kind" | "number">): string {

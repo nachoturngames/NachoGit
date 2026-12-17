@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -216,16 +216,10 @@ impl Forge {
 
     /// Checks out the branch of `pull`, fetched first.
     pub fn checkout_pull(&self, dir: &Path, pull: &PullRequest) -> Result<CheckedOut> {
-        let (located, _) = self.located(dir)?;
         let place = if let Some(remote) = &pull.remote {
             Place::Remote(remote.clone())
         } else {
-            // The project itself, or else another on its host.
-            let (near, project) = located
-                .iter()
-                .filter_map(|l| Some((l, path_on(&l.project.host, &pull.project)?)))
-                .max_by_key(|(l, path)| (l.project.host.len(), l.project.path == *path))
-                .with_context(|| format!("No remote is on {} any more", pull.project))?;
+            let (near, project) = self.place_of(dir, pull)?;
             match &pull.source {
                 Some(path) => {
                     let (owner, name) = path.rsplit_once('/').unwrap_or((path, path));
@@ -241,7 +235,7 @@ impl Forge {
                         Kind::GitLab => "merge-requests",
                     };
                     Place::Ref {
-                        from: near.url_of(project)?,
+                        from: near.url_of(&project.path)?,
                         name: format!("refs/{kept}/{}/head", pull.number),
                     }
                 }
@@ -384,27 +378,30 @@ impl Forge {
         }
         let input = gitlab::new_pull(&target.path, &source.branch, new);
         let made = self.change(target, gitlab::CREATE_PULL, input, gitlab::read_new_pull);
-        made.map_err(|no| {
-            let refused = match &no {
-                No::Said(why) => gitlab::is_refusal(why),
-                No::Trouble(trouble) => *trouble == Trouble::NoAccess,
-                No::Unsure => false,
-            };
-            let given = self.tokens.list().iter().any(|h| h.is(&target.host));
-            if !(refused && given) {
-                return no.explain(target);
-            }
-            anyhow::anyhow!(
-                "{} won't create a merge request with the token it's asked with. If that has the \
-                 read_api scope, add one with the api scope in the settings, under Self-hosted \
-                 GitLab.",
-                target.host
-            )
-        })
+        made.map_err(|no| self.explain_change(no, target))
+    }
+
+    /// Why `project` didn't make a change. Where a token that can only read is
+    /// the likely reason, says so.
+    pub(super) fn explain_change(&self, no: No, project: &Project) -> anyhow::Error {
+        let refused = match &no {
+            No::Said(why) => gitlab::is_refusal(why),
+            No::Trouble(trouble) => *trouble == Trouble::NoAccess,
+            No::Unsure => false,
+        };
+        let given = self.tokens.list().iter().any(|h| h.is(&project.host));
+        if !(refused && given) {
+            return no.explain(project);
+        }
+        anyhow::anyhow!(
+            "{} won't do that with the token it's asked with. If that has the read_api scope, add \
+             one with the api scope in the settings, under Self-hosted GitLab.",
+            project.host
+        )
     }
 
     /// Asks for a change, with `read` telling what was made or why not.
-    fn change<T>(
+    pub(super) fn change<T>(
         &self,
         project: &Project,
         query: &str,
@@ -457,7 +454,7 @@ impl Forge {
 
     /// The remotes on a forge some account can be used for, the likeliest
     /// first, and what it would take to use the others.
-    fn located(&self, dir: &Path) -> Result<(Vec<Located>, Option<Offer>)> {
+    pub(super) fn located(&self, dir: &Path) -> Result<(Vec<Located>, Option<Offer>)> {
         let mut located = remotes::located(dir, &self.accounts.hosts())?;
         let offer = self.offer(&remotes::projects(&located));
         located.retain(|l| self.usable(&l.project));
@@ -466,7 +463,7 @@ impl Forge {
 }
 
 /// Why something wasn't made.
-enum No {
+pub(super) enum No {
     /// What the forge says about it.
     Said(String),
     Trouble(Trouble),
@@ -475,7 +472,7 @@ enum No {
 }
 
 impl No {
-    fn explain(self, project: &Project) -> anyhow::Error {
+    pub(super) fn explain(self, project: &Project) -> anyhow::Error {
         let host = &project.host;
         match self {
             Self::Said(why) => anyhow::anyhow!("{host} says: {why}"),

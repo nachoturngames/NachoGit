@@ -56,6 +56,7 @@ import {
   resetBranch,
   restoreStash,
   setIdentity,
+  mergePull,
   setUnityMerge,
   startBisect,
   stopBisect,
@@ -82,6 +83,7 @@ import { ContextMenu, type MenuItem, type MenuSpec } from "./components/ContextM
 import { DetailsPanel } from "./components/DetailsPanel";
 import { Dialog, type DialogSpec } from "./components/Dialog";
 import { ComparePanel } from "./components/ComparePanel";
+import { PullPanel } from "./components/PullPanel";
 import { ConflictResolver, type ResolveRequest } from "./components/ConflictResolver";
 import { DiffView } from "./components/DiffView";
 import { FileHistoryView } from "./components/FileHistoryView";
@@ -110,7 +112,7 @@ import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { useUnity } from "./lib/unity";
 import { remoteBranchName, shortId } from "./lib/format";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
-import { newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
+import { MERGE_LABEL, newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
 import { branchActions, dropActions, type RefAction } from "./lib/refActions";
 import { startRefDrag } from "./lib/refDrag";
@@ -154,6 +156,8 @@ import type {
   FileLock,
   Identity,
   LostCommit,
+  MergeMethod,
+  PullDetails,
   PullRequest,
   RebasePlan,
   RefInfo,
@@ -335,6 +339,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [fileView, setFileView] = useState<FileView | null>(null);
   /** The comparison shown in the side panel, in place of a commit's details. */
   const [comparing, setComparing] = useState<CompareSpec | null>(null);
+  /** The pull request shown in the side panel, as it was when it was opened. */
+  const [reviewing, setReviewing] = useState<PullRequest | null>(null);
+  /** Closes whichever of those two is in the side panel. */
+  const closeSide = useCallback(() => {
+    setComparing(null);
+    setReviewing(null);
+  }, []);
   /** The lost commit picked in the list of them, while that's open in place of the graph. */
   const [recovering, setRecovering] = useState<{ id: string | null } | null>(null);
   const pickLost = useCallback((id: string | null) => setRecovering((r) => (r && r.id !== id ? { id } : r)), []);
@@ -400,7 +411,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
         if (prev?.path !== snap.path) {
           setDraft(EMPTY_DRAFT);
-          setComparing(null);
+          closeSide();
           setRecovering(null);
         } else if (prev.headId !== snap.headId) {
           // An amend draft was made for the old HEAD and may hold its message.
@@ -429,7 +440,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         catchUpIfMissed();
       }
     },
-    [setError, catchUpIfMissed],
+    [setError, catchUpIfMissed, closeSide],
   );
 
   /**
@@ -736,7 +747,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
       if (row === undefined) return;
-      setComparing(null);
+      closeSide();
       setRecovering(null);
       setSelected(row);
       setWipSelected(false);
@@ -744,7 +755,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       setFileView(null);
       setScrollRequest({ index: row, nonce: Date.now(), focus });
     },
-    [rowById],
+    [rowById, closeSide],
   );
 
   const search = useCommitSearch(repo, rowById);
@@ -779,7 +790,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function selectDisplayRow(row: number) {
     const toWip = offset === 1 && row === 0;
     const commitIndex = row - offset;
-    setComparing(null);
+    closeSide();
     if (toWip === wipSelected && (toWip || commitIndex === selected)) return;
     setWipSelected(toWip);
     if (!toWip) setSelected(commitIndex);
@@ -797,7 +808,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   /** Selects the WIP row and gets ready to commit: from the row, the status bar or the sidebar. */
   function showChanges() {
     if (!dirty) return;
-    setComparing(null);
+    closeSide();
     setRecovering(null);
     if (!wipSelected) {
       setWipSelected(true);
@@ -1715,6 +1726,59 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     );
   }
 
+  function showPull(pull: PullRequest) {
+    setMenu(null);
+    setDiffTarget(null);
+    setFileView(null);
+    setRecovering(null);
+    setComparing(null);
+    setReviewing(pull);
+  }
+
+  /** Asks whether to merge `pull`, and how that should leave its branch. `then` runs once it's done. */
+  function confirmMerge(pull: PullRequest, details: PullDetails, method: MergeMethod, then: () => void) {
+    if (!repo) return;
+    const { path } = repo;
+    const number = pullNumber(pull);
+    const { site } = PULL_WORDS[pull.kind];
+    openDialog({
+      title: `Merge ${number} into ${pull.base}?`,
+      message: `${MERGE_LABEL[method]}, on ${site}. Everyone who uses ${pull.project} gets it.`,
+      checkbox:
+        details.deleteBranch === null
+          ? undefined
+          : { label: `Delete ${pull.branch} on ${site} after`, checked: details.deleteBranch },
+      confirmLabel: "Merge",
+      onConfirm: async (_, deleteBranch) => {
+        let done = false;
+        const failed = await withLock(`Merging ${number}…`, async () => {
+          try {
+            const merged = await mergePull(path, pull, { head: details.head, method, deleteBranch });
+            done = merged.done;
+            const kept = merged.branchKept ? `\n${pull.branch} wasn't deleted: ${merged.branchKept}` : "";
+            setNotice(done ? `Merged ${number} into ${pull.base}.${kept}` : `${site} is merging ${number}.`);
+          } catch (e) {
+            return String(e);
+          }
+        });
+        if (failed) return failed;
+        then();
+        refreshPulls();
+        if (done) fetchMerged();
+      },
+    });
+  }
+
+  /** Brings in what was merged elsewhere, unless something else is going on. */
+  function fetchMerged() {
+    if (operation.current === null) fetchRemotes(true);
+  }
+
+  const reviewPullItem = (pull: PullRequest): MenuItem => ({
+    label: `Review ${pullNumber(pull)}`,
+    onSelect: () => showPull(pull),
+  });
+
   const openPullItem = (pull: PullRequest): MenuItem => ({
     label: `Open ${pullNumber(pull)} on ${PULL_WORDS[pull.kind].site}`,
     onSelect: () => void openInBrowser(pull.url),
@@ -1732,6 +1796,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       x: e.clientX,
       y: e.clientY,
       items: [
+        reviewPullItem(pull),
         {
           label: `Check out ${pull.branch}`,
           disabled: busy !== null || mine,
@@ -1755,7 +1820,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function pullItems(ref: RefInfo): MenuItem[] {
     if (!repo || !pulls?.kind || ref.kind === "tag") return [];
     const open = pullsByRef(repo.refs, pulls.list).get(ref.name);
-    if (open) return ["separator", openPullItem(open)];
+    if (open) return ["separator", reviewPullItem(open), openPullItem(open)];
     if (ref.kind !== "local") return [];
     const blocked = newPullBlocked(repo, pulls, ref.short, busy !== null);
     return [
@@ -2146,6 +2211,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setDiffTarget(null);
     setFileView(null);
     setRecovering(null);
+    setReviewing(null);
     setComparing({ base, head, direct: false });
   }
 
@@ -2239,7 +2305,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     setMenu(null);
     setDiffTarget(null);
     setFileView(null);
-    setComparing(null);
+    closeSide();
     setRecovering({ id: null });
   }
 
@@ -2959,7 +3025,31 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 />
               )}
             </main>
-            {comparing ? (
+            {reviewing ? (
+              <PullPanel
+                key={`${reviewing.project} ${reviewing.number}`}
+                repoPath={repo.path}
+                pull={
+                  pulls?.list.find((p) => p.project === reviewing.project && p.number === reviewing.number) ?? reviewing
+                }
+                busy={busy !== null}
+                openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
+                onOpenFile={openDiff}
+                onFileMenu={(e, f, rev) => fileMenu(e, { file: f.path }, rev, f.status !== "deleted")}
+                onCommit={(id) => {
+                  jumpFromFileView(id);
+                  // Still there, to go on to the next commit.
+                  setReviewing(reviewing);
+                }}
+                onOpenInBrowser={() => void openInBrowser(reviewing.url)}
+                onMerge={(details, method, then) => confirmMerge(reviewing, details, method, then)}
+                onMerged={fetchMerged}
+                onClose={() => {
+                  closeSide();
+                  setDiffTarget((t) => (t?.kind === "range" ? null : t));
+                }}
+              />
+            ) : comparing ? (
               <ComparePanel
                 repoPath={repo.path}
                 spec={comparing}
@@ -2977,7 +3067,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   setComparing(comparing);
                 }}
                 onClose={() => {
-                  setComparing(null);
+                  closeSide();
                   setDiffTarget((t) => (t?.kind === "range" ? null : t));
                 }}
               />

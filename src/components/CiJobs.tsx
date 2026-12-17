@@ -30,7 +30,6 @@ export function CiJobs({ ci, id, onSignIn }: Props) {
   const list = useSyncExternalStore(ci.subscribe, () => ci.jobs(id));
   const wantsSignIn = useSyncExternalStore(ci.subscribe, () => ci.wantsSignIn());
   const signInHidden = useSignInHidden();
-  const [showAll, setShowAll] = useState(false);
   useEffect(() => ci.openJobs(id), [ci, id]);
 
   // "none" is only what the remotes with an account say.
@@ -51,6 +50,12 @@ export function CiJobs({ ci, id, onSignIn }: Props) {
     );
   }
   if (state !== "passed" && state !== "pending" && state !== "failed") return null;
+  return <JobList list={list} />;
+}
+
+/** The jobs in `list`; undefined while they're being asked for. */
+export function JobList({ list }: { list: Jobs | undefined }) {
+  const [showAll, setShowAll] = useState(false);
   const jobs = list?.jobs ?? [];
   // Not a button for just one more.
   const shown = showAll || jobs.length <= SHORT_LIST + 1 ? jobs : jobs.slice(0, SHORT_LIST);

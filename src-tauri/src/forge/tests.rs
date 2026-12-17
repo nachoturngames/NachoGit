@@ -9,6 +9,7 @@ use serde_json::json;
 use super::accounts::{Host, Source, Token};
 use super::http::Reply;
 use super::own::tests::Drawer;
+use super::review::{Method, Verdict};
 use super::*;
 use crate::git::test_support::{bare_remote, clone_of, commit, git, temp_repo};
 
@@ -40,7 +41,7 @@ struct Server {
 
 impl Transport for Server {
     fn send(&self, url: &str, token: &Token, question: &Value) -> Result<Reply, String> {
-        let query = question["query"].as_str().unwrap();
+        let query = question["query"].as_str().unwrap_or_default();
         // A token only ever goes to its own host.
         let host = token.reveal().strip_prefix("made-up-for-").unwrap();
         assert!(url.contains(host), "{url}");
@@ -918,5 +919,296 @@ fn checks_out_a_pull_request_from_a_fork() {
     assert_eq!(
         git(&dir, &["config", "remote.grace.url"]),
         "git@github.com:grace/repo.git"
+    );
+}
+
+/// The pull request `number` of `project`, as listed.
+fn listed(kind: Kind, project: &str, number: u64) -> PullRequest {
+    PullRequest {
+        kind,
+        project: project.to_owned(),
+        number,
+        title: "Fix it".to_owned(),
+        url: format!("https://{project}/{number}"),
+        draft: false,
+        author: Some("octo".to_owned()),
+        branch: "fix".to_owned(),
+        base: "main".to_owned(),
+        head: None,
+        source: None,
+        fork: true,
+        remote: None,
+        updated: String::new(),
+    }
+}
+
+const HEAD: &str = "e144352d8d602f07c87478e4f38763bbafe12760";
+const BASE: &str = "0000000000000000000000000000000000000001";
+
+/// GitHub's answer about one open pull request.
+fn one_pull(merge_state: &str) -> Value {
+    json!({ "data": { "repository": {
+        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
+        "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": false,
+        "viewerPermission": "WRITE",
+        "pullRequest": {
+            "id": "PR", "state": "OPEN", "body": "Why", "isDraft": false,
+            "headRefOid": HEAD, "baseRefOid": "old", "baseRef": { "target": { "oid": BASE } },
+            "mergeable": "MERGEABLE", "mergeStateStatus": merge_state,
+            "reviewDecision": "REVIEW_REQUIRED", "isMergeQueueEnabled": false,
+            "viewerDidAuthor": false, "viewerCanDeleteHeadRef": true,
+            "latestOpinionatedReviews": { "nodes": [
+                { "state": "APPROVED", "author": { "login": "ana" } },
+                { "state": "DISMISSED", "author": { "login": "bo" } }
+            ] },
+            "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [
+                { "author": null, "body": "Second", "createdAt": "2026-01-02T00:00:00Z" },
+                { "author": null, "body": "Spam", "createdAt": "2026-01-02T00:00:00Z",
+                  "isMinimized": true }
+            ] },
+            "reviews": { "pageInfo": { "hasPreviousPage": true }, "nodes": [
+                { "author": { "login": "ana" }, "body": "First",
+                  "submittedAt": "2026-01-01T00:00:00Z" },
+                { "author": { "login": "ana" }, "body": "",
+                  "submittedAt": "2026-01-03T00:00:00Z" }
+            ] }
+        }
+    } } })
+}
+
+#[test]
+fn reads_all_about_a_pull_request() {
+    let (dir, ..) = repo("forge-details", "git@github.com:me/repo.git");
+    let pull = listed(Kind::GitHub, "github.com/team/repo", 7);
+    let details = |merge_state: &'static str| {
+        let (forge, _) = forge(GITHUB, move |_, _, variables| {
+            assert_eq!(variables["owner"], "team");
+            assert_eq!(variables["number"], 7);
+            Ok((200, one_pull(merge_state)))
+        });
+        serde_json::to_value(forge.pull_details(&dir, &pull).unwrap()).unwrap()
+    };
+    let ready = details("CLEAN");
+    assert_eq!(ready["baseId"], BASE);
+    assert_eq!(ready["methods"], json!(["squash", "merge"]));
+    assert_eq!(ready["deleteBranch"], false);
+    assert_eq!(
+        ready["reviews"],
+        json!([{ "author": "ana", "approved": true }])
+    );
+    let said: Vec<&Value> = ready["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["body"])
+        .collect();
+    assert_eq!(said, ["First", "Second"]);
+    assert_eq!(ready["moreComments"], true);
+    assert_eq!(ready["readiness"], json!({ "kind": "ready", "but": null }));
+    assert_eq!(details("UNKNOWN")["readiness"]["kind"], "checking");
+    let why = &details("BLOCKED")["readiness"]["why"];
+    assert_eq!(why, "It needs someone's approval first.");
+    assert!(details("UNSTABLE")["readiness"]["but"].is_string());
+}
+
+#[test]
+fn merges_only_what_was_looked_at() {
+    let (dir, ..) = repo("forge-merge", "git@github.com:team/repo.git");
+    let pull = listed(Kind::GitHub, "github.com/team/repo", 7);
+    let merge = |head: &str, delete_branch| MergePull {
+        head: head.to_owned(),
+        method: Method::Squash,
+        delete_branch,
+    };
+    // `tip` is where its branch is once it's merged.
+    let server = |state: &'static str, tip: &'static str| {
+        forge(GITHUB, move |_, query, variables| {
+            let input = &variables["input"];
+            Ok((
+                200,
+                if query.contains("mergePullRequest") {
+                    assert_eq!(input["expectedHeadOid"], HEAD);
+                    assert_eq!(input["mergeMethod"], "SQUASH");
+                    let branch = json!({ "id": "REF", "target": { "oid": tip } });
+                    json!({ "data": { "mergePullRequest": {
+                        "pullRequest": { "state": "MERGED", "headRef": branch }
+                    } } })
+                } else if query.contains("deleteRef") {
+                    assert_eq!(input["refId"], "REF");
+                    json!({ "data": { "deleteRef": { "clientMutationId": null } } })
+                } else {
+                    one_pull(state)
+                },
+            ))
+        })
+    };
+    let count = |asked: &Mutex<Vec<String>>, what: &str| {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|q| q.contains(what)).count()
+    };
+
+    let (forge, asked) = server("CLEAN", HEAD);
+    let err = forge.merge_pull(&dir, &pull, &merge(BASE, true));
+    assert!(err.unwrap_err().to_string().contains("newer commits"));
+    assert_eq!(count(&asked, "mutation"), 0);
+    let done = forge.merge_pull(&dir, &pull, &merge(HEAD, false)).unwrap();
+    assert!(done.done && done.branch_kept.is_none());
+    assert_eq!(count(&asked, "deleteRef"), 0);
+    let done = forge.merge_pull(&dir, &pull, &merge(HEAD, true)).unwrap();
+    assert!(done.branch_kept.is_none());
+    assert_eq!(count(&asked, "deleteRef"), 1);
+
+    // Someone pushed to the branch meanwhile, so it isn't deleted.
+    let (forge, asked) = server("CLEAN", BASE);
+    let done = forge.merge_pull(&dir, &pull, &merge(HEAD, true)).unwrap();
+    assert!(done.branch_kept.is_some());
+    assert_eq!(count(&asked, "deleteRef"), 0);
+
+    // Not around the project's rules, even for an account that could.
+    let (forge, asked) = server("BLOCKED", HEAD);
+    assert!(forge.merge_pull(&dir, &pull, &merge(HEAD, true)).is_err());
+    assert_eq!(count(&asked, "mutation"), 0);
+}
+
+#[test]
+fn reviews_on_github() {
+    let (dir, ..) = repo("forge-review", "git@github.com:team/repo.git");
+    let pull = listed(Kind::GitHub, "github.com/team/repo", 7);
+    let (forge, _) = forge(GITHUB, |_, query, variables| {
+        if !query.starts_with("mutation") {
+            return Ok((200, one_pull("CLEAN")));
+        }
+        let input = &variables["input"];
+        assert_eq!(input["pullRequestId"], "PR");
+        assert_eq!(input["commitOID"], HEAD);
+        let ok = json!({ "data": { "addPullRequestReview": { "clientMutationId": null } } });
+        let no = json!({ "data": { "addPullRequestReview": null },
+            "errors": [{ "message": "Not you" }] });
+        Ok((200, if input["event"] == "APPROVE" { ok } else { no }))
+    });
+    let review = |verdict, head: &str, body: &str| {
+        let (head, body) = (head.to_owned(), body.to_owned());
+        let new = NewReview {
+            head,
+            verdict,
+            body,
+        };
+        forge
+            .review_pull(&dir, &pull, &new)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(review(Verdict::Approve, HEAD, ""), Ok(()));
+    assert!(review(Verdict::Approve, BASE, "").is_err());
+    assert!(review(Verdict::Comment, HEAD, " ").is_err());
+    let no = review(Verdict::RequestChanges, HEAD, "No").unwrap_err();
+    assert_eq!(no, "github.com says: Not you");
+}
+
+#[test]
+fn approves_and_merges_on_a_gitlab_under_a_path() {
+    let (dir, ..) = repo("forge-gl-review", "https://example.com/gitlab/me/repo.git");
+    let pull = listed(Kind::GitLab, "example.com/gitlab/team/sub/repo", 9);
+    let hosts: &[(Kind, &str)] = &[(Kind::GitLab, "example.com/gitlab")];
+    let request = json!({ "data": {
+        "currentUser": { "username": "me" },
+        "project": { "mergeRequest": {
+            "id": "gid://gitlab/MergeRequest/1", "state": "opened", "description": null,
+            "diffHeadSha": HEAD, "diffRefs": { "baseSha": BASE },
+            "detailedMergeStatus": "MERGEABLE", "squashOnMerge": false, "squashReadOnly": true,
+            "forceRemoveSourceBranch": true, "author": { "username": "ana" },
+            "userPermissions":
+                { "canMerge": true, "canApprove": true, "removeSourceBranch": true },
+            "approvedBy": { "nodes": [] }, "notes": { "nodes": [] }
+        } }
+    } });
+    let refuses = Arc::new(Mutex::new(false));
+    let refusing = Arc::clone(&refuses);
+    let (forge, asked) = forge(hosts, move |url, query, variables| {
+        if url.ends_with("/approve") {
+            let status = if *refusing.lock().unwrap() { 401 } else { 201 };
+            return Ok((status, json!({})));
+        }
+        Ok((
+            200,
+            if query.contains("createNote") {
+                assert_eq!(variables["input"]["body"], "Nice");
+                json!({ "data": { "createNote": { "errors": [] } } })
+            } else if query.contains("mergeRequestAccept") {
+                let input = &variables["input"];
+                assert_eq!((&input["sha"], &input["iid"]), (&json!(HEAD), &json!("9")));
+                assert_eq!(input["squash"], false);
+                assert_eq!(input["shouldRemoveSourceBranch"], false);
+                json!({ "data": { "mergeRequestAccept": {
+                    "errors": [], "mergeRequest": { "state": "opened" }
+                } } })
+            } else {
+                request.clone()
+            },
+        ))
+    });
+    let details = forge.pull_details(&dir, &pull).unwrap();
+    assert_eq!(details.methods, [Method::Merge]);
+    assert_eq!(details.delete_branch, Some(true));
+    assert!(!details.mine && details.can_approve);
+
+    let approve = NewReview {
+        head: HEAD.to_owned(),
+        verdict: Verdict::Approve,
+        body: "Nice".to_owned(),
+    };
+    forge.review_pull(&dir, &pull, &approve).unwrap();
+    let to =
+        "https://example.com/gitlab/api/v4/projects/team%2Fsub%2Frepo/merge_requests/9/approve";
+    assert!(asked.lock().unwrap().iter().any(|q| q.starts_with(to)));
+    *refuses.lock().unwrap() = true;
+    let no = forge.review_pull(&dir, &pull, &approve).unwrap_err();
+    assert!(no.to_string().contains("can't approve it"), "{no}");
+
+    let merge = MergePull {
+        head: HEAD.to_owned(),
+        method: Method::Merge,
+        delete_branch: false,
+    };
+    // Accepted, and merged a moment later.
+    assert!(!forge.merge_pull(&dir, &pull, &merge).unwrap().done);
+}
+
+#[test]
+fn asks_only_the_hosts_its_remotes_are_on() {
+    let (dir, ..) = repo("forge-elsewhere", "git@github.com:me/repo.git");
+    let (forge, asked) = forge(GITHUB, |_, _, _| panic!("asked"));
+    let pull = listed(Kind::GitHub, "evil.example/me/repo", 1);
+    assert!(forge.pull_details(&dir, &pull).is_err());
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn gets_a_pull_requests_commits_without_a_branch() {
+    let url = "https://github.com/team/repo.git";
+    let (dir, ..) = repo("forge-fetch-pull", "https://github.com/me/repo.git");
+    let server = bare_remote("forge-fetch-pull-server");
+    let grace = clone_of(&server, "forge-fetch-pull-grace");
+    commit(&grace, "a.txt", "a", "base", 5);
+    git(&grace, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let base = git(&grace, &["rev-parse", "HEAD"]).trim().to_owned();
+    commit(&grace, "b.txt", "b", "theirs", 6);
+    git(&grace, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    let head = git(&grace, &["rev-parse", "HEAD"]).trim().to_owned();
+    // Stands in for github.com.
+    let instead = format!("url.{}.insteadOf", server.display());
+    git(&dir, &["config", &instead, url]);
+
+    let (forge, _) = forge(GITHUB, |_, _, _| panic!("only git is asked"));
+    let pull = listed(Kind::GitHub, "github.com/team/repo", 7);
+    let refs = git(&dir, &["for-each-ref"]);
+    forge.fetch_pull(&dir, &pull, &base, &head).unwrap();
+    assert_eq!(git(&dir, &["for-each-ref"]), refs);
+    let changed = git(&dir, &["diff", "--name-only", &base, &head]);
+    assert_eq!(changed.trim(), "b.txt");
+    assert!(!dir.join(".git/FETCH_HEAD").exists());
+    assert!(
+        forge
+            .fetch_pull(&dir, &pull, "--upload-pack=x", &head)
+            .is_err()
     );
 }

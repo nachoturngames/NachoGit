@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::http::Trouble;
 use super::pulls::{About, NewPull, PullPage, PullRequest};
+use super::review::{Comment, Method, PullDetails, PullState, Readiness, Review, Verdict};
 use super::{CiJob, CiState, JobPage, JobState, Kind, Project, text, web_link};
 
 /// How many commits to ask about at once.
@@ -173,6 +174,190 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
     if let Some(made) = pull(node, &path) {
         return Ok(Ok(made));
     }
+    said(answer)
+}
+
+/// Asks for all there is to know about one pull request.
+pub const PULL: &str = "query($owner:String!,$name:String!,$number:Int!){\
+     repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
+     viewerDefaultMergeMethod deleteBranchOnMerge viewerPermission pullRequest(number:$number){\
+     id state body isDraft headRefOid baseRefOid baseRef{target{oid}} mergeable mergeStateStatus \
+     reviewDecision isMergeQueueEnabled viewerDidAuthor viewerCanDeleteHeadRef \
+     latestOpinionatedReviews(first:50){nodes{state author{login}}} \
+     comments(last:50){pageInfo{hasPreviousPage} nodes{author{login} body createdAt isMinimized}} \
+     reviews(last:50){pageInfo{hasPreviousPage} nodes{author{login} body submittedAt isMinimized}}\
+     }}}";
+
+pub fn pull_variables(path: &str, number: u64) -> Value {
+    let mut variables = variables(path);
+    variables["number"] = json!(number);
+    variables
+}
+
+pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
+    let repository = repository(answer)?;
+    let pull = &repository["pullRequest"];
+    let missing = || Trouble::Unreachable("GitHub left something out".to_owned());
+    let state = match pull["state"].as_str() {
+        Some("OPEN") => PullState::Open,
+        Some("MERGED") => PullState::Merged,
+        Some("CLOSED") => PullState::Closed,
+        _ => return Err(missing()),
+    };
+    // The branch's own tip, as `baseRefOid` can be from long ago. That's what
+    // is wanted once it's merged, when the branch has it all.
+    let tip = text(&pull["baseRef"]["target"]["oid"]).filter(|_| state == PullState::Open);
+    let mine = pull["viewerDidAuthor"] == true;
+    let usual = repository["viewerDefaultMergeMethod"].as_str();
+    let mut methods: Vec<(Method, bool)> = [
+        (Method::Merge, "MERGE", "mergeCommitAllowed"),
+        (Method::Squash, "SQUASH", "squashMergeAllowed"),
+        (Method::Rebase, "REBASE", "rebaseMergeAllowed"),
+    ]
+    .into_iter()
+    .filter(|(.., allowed)| repository[allowed] == true)
+    .map(|(method, name, _)| (method, usual == Some(name)))
+    .collect();
+    methods.sort_by_key(|(_, usual)| !usual);
+
+    let nodes = |list: &Value| list["nodes"].as_array().cloned().unwrap_or_default();
+    let more = |list: &Value| list["pageInfo"]["hasPreviousPage"] == true;
+    let (comments, reviews) = (&pull["comments"], &pull["reviews"]);
+    let mut said: Vec<Comment> = nodes(comments)
+        .iter()
+        .chain(&nodes(reviews))
+        .filter(|node| node["isMinimized"] != true)
+        .filter_map(|node| {
+            Some(Comment {
+                author: text(&node["author"]["login"]),
+                body: text(&node["body"]).filter(|body| !body.trim().is_empty())?,
+                // A review that's still being written hasn't a date.
+                at: text(&node["createdAt"]).or_else(|| text(&node["submittedAt"]))?,
+            })
+        })
+        .collect();
+    said.sort_by(|a, b| a.at.cmp(&b.at));
+
+    Ok(PullDetails {
+        id: text(&pull["id"]).ok_or_else(missing)?,
+        state,
+        body: text(&pull["body"]).unwrap_or_default(),
+        head: text(&pull["headRefOid"]).ok_or_else(missing)?,
+        base_id: tip
+            .or_else(|| text(&pull["baseRefOid"]))
+            .ok_or_else(missing)?,
+        reviews: nodes(&pull["latestOpinionatedReviews"])
+            .iter()
+            .filter_map(|node| {
+                let approved = match node["state"].as_str()? {
+                    "APPROVED" => true,
+                    "CHANGES_REQUESTED" => false,
+                    _ => return None,
+                };
+                let author = text(&node["author"]["login"]);
+                Some(Review { author, approved })
+            })
+            .collect(),
+        comments: said,
+        more_comments: more(comments) || more(reviews),
+        mine,
+        can_approve: !mine,
+        can_request_changes: !mine,
+        can_merge: matches!(
+            repository["viewerPermission"].as_str(),
+            Some("WRITE" | "MAINTAIN" | "ADMIN")
+        ),
+        readiness: readiness(pull),
+        methods: methods.into_iter().map(|(method, _)| method).collect(),
+        delete_branch: (pull["viewerCanDeleteHeadRef"] == true
+            && repository["deleteBranchOnMerge"] != true)
+            .then_some(false),
+    })
+}
+
+fn readiness(pull: &Value) -> Readiness {
+    let blocked = Readiness::blocked;
+    if pull["isDraft"] == true {
+        return blocked("It's a draft. Mark it as ready on GitHub first.");
+    }
+    if pull["mergeable"] == "CONFLICTING" {
+        return blocked("It conflicts with the branch it goes into.");
+    }
+    if pull["isMergeQueueEnabled"] == true {
+        return blocked("This branch is merged into through a queue. Add it to that on GitHub.");
+    }
+    match pull["mergeStateStatus"].as_str() {
+        Some("CLEAN" | "HAS_HOOKS") => Readiness::Ready { but: None },
+        Some("UNSTABLE") => Readiness::Ready {
+            but: Some("Some of its checks haven't passed.".to_owned()),
+        },
+        Some("DIRTY") => blocked("It conflicts with the branch it goes into."),
+        Some("BEHIND") => {
+            blocked("It has to be brought up to date with the branch it goes into first.")
+        }
+        // An administrator could go ahead anyway, which is better done on
+        // purpose, on GitHub.
+        Some("BLOCKED") => blocked(match pull["reviewDecision"].as_str() {
+            Some("REVIEW_REQUIRED") => "It needs someone's approval first.",
+            Some("CHANGES_REQUESTED") => "Someone has asked for changes.",
+            _ => "The project's rules don't allow it yet. A check may be missing.",
+        }),
+        _ => Readiness::Checking,
+    }
+}
+
+pub const REVIEW: &str = "mutation($input:AddPullRequestReviewInput!){\
+     addPullRequestReview(input:$input){clientMutationId pullRequestReview{id}}}";
+
+pub fn review(id: &str, head: &str, verdict: Verdict, body: &str) -> Value {
+    let event = match verdict {
+        Verdict::Approve => "APPROVE",
+        Verdict::RequestChanges => "REQUEST_CHANGES",
+        Verdict::Comment => "COMMENT",
+    };
+    let mut input = json!({ "pullRequestId": id, "commitOID": head, "event": event });
+    if !body.is_empty() {
+        input["body"] = json!(body);
+    }
+    json!({ "input": input })
+}
+
+pub const MERGE: &str = "mutation($input:MergePullRequestInput!){\
+     mergePullRequest(input:$input){pullRequest{state headRef{id target{oid}}}}}";
+
+pub fn merge(id: &str, head: &str, method: Method) -> Value {
+    let method = match method {
+        Method::Merge => "MERGE",
+        Method::Squash => "SQUASH",
+        Method::Rebase => "REBASE",
+    };
+    json!({ "input": { "pullRequestId": id, "expectedHeadOid": head, "mergeMethod": method } })
+}
+
+/// The id and the tip of the branch that was merged, if it's still there.
+pub fn read_merged(answer: &Value) -> Result<Result<Option<(String, String)>, String>, Trouble> {
+    let done = read_done(answer, "mergePullRequest")?;
+    let branch = &answer["data"]["mergePullRequest"]["pullRequest"]["headRef"];
+    Ok(done.map(|()| Some((text(&branch["id"])?, text(&branch["target"]["oid"])?))))
+}
+
+pub const DELETE_REF: &str =
+    "mutation($input:DeleteRefInput!){deleteRef(input:$input){clientMutationId}}";
+
+pub fn delete_ref(id: &str) -> Value {
+    json!({ "input": { "refId": id } })
+}
+
+/// Whether the change called `name` was made, or why not.
+pub fn read_done(answer: &Value, name: &str) -> Result<Result<(), String>, Trouble> {
+    if answer["data"][name].is_object() {
+        return Ok(Ok(()));
+    }
+    said(answer)
+}
+
+/// Why GitHub didn't make a change.
+fn said<T>(answer: &Value) -> Result<Result<T, String>, Trouble> {
     let said: Vec<String> = answer["errors"]
         .as_array()
         .into_iter()
@@ -180,7 +365,7 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
         .filter_map(|error| text(&error["message"]))
         .collect();
     if said.is_empty() {
-        let why = "GitHub didn't say whether it was made";
+        let why = "GitHub didn't say how it went";
         return Err(Trouble::Unreachable(why.to_owned()));
     }
     Ok(Err(said.join("\n")))

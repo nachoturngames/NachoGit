@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::http::Trouble;
 use super::pulls::{About, NewPull, PullPage, PullRequest};
+use super::review::{Comment, Method, PullDetails, PullState, Readiness, Review};
 use super::{CiJob, CiState, JobPage, JobState, Kind, Project, text, web_link};
 
 /// How many commits to ask about at once. GitLab turns away queries that
@@ -161,6 +162,166 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
     if let Some(made) = pull(node, &path) {
         return Ok(Ok(made));
     }
+    Ok(Err(said(answer, done)?))
+}
+
+/// Asks for all there is to know about one merge request. It scores 50 for
+/// complexity.
+pub const PULL: &str = "query($path:ID!,$iid:String!){currentUser{username} \
+     project(fullPath:$path){mergeRequest(iid:$iid){id state description diffHeadSha \
+     diffRefs{baseSha} detailedMergeStatus mergeOngoing autoMergeEnabled squashOnMerge \
+     squashReadOnly forceRemoveSourceBranch author{username} \
+     userPermissions{canMerge canApprove removeSourceBranch} approvedBy{nodes{username}} \
+     notes(filter:ONLY_COMMENTS,last:50){pageInfo{hasPreviousPage} \
+     nodes{body createdAt author{username}}}}}}";
+
+pub fn pull_variables(path: &str, number: u64) -> Value {
+    json!({ "path": path, "iid": number.to_string() })
+}
+
+pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
+    let request = &project(answer)?["mergeRequest"];
+    let missing = || Trouble::Unreachable("GitLab left something out".to_owned());
+    let me = text(&answer["data"]["currentUser"]["username"]);
+    let author = text(&request["author"]["username"]);
+    let allowed = &request["userPermissions"];
+    let squash = request["squashOnMerge"] == true;
+    let (usual, other) = if squash {
+        (Method::Squash, Method::Merge)
+    } else {
+        (Method::Merge, Method::Squash)
+    };
+    let mut methods = vec![usual];
+    if request["squashReadOnly"] != true {
+        methods.push(other);
+    }
+    let nodes = |list: &Value| list["nodes"].as_array().cloned().unwrap_or_default();
+    let notes = &request["notes"];
+    let mut comments: Vec<Comment> = nodes(notes)
+        .iter()
+        .filter_map(|node| {
+            Some(Comment {
+                author: text(&node["author"]["username"]),
+                body: text(&node["body"])?,
+                at: text(&node["createdAt"])?,
+            })
+        })
+        .collect();
+    comments.sort_by(|a, b| a.at.cmp(&b.at));
+    Ok(PullDetails {
+        id: text(&request["id"]).ok_or_else(missing)?,
+        state: request_state(request).ok_or_else(missing)?,
+        body: text(&request["description"]).unwrap_or_default(),
+        head: text(&request["diffHeadSha"]).ok_or_else(missing)?,
+        base_id: text(&request["diffRefs"]["baseSha"]).ok_or_else(missing)?,
+        reviews: nodes(&request["approvedBy"])
+            .iter()
+            .map(|user| Review {
+                author: text(&user["username"]),
+                approved: true,
+            })
+            .collect(),
+        comments,
+        more_comments: notes["pageInfo"]["hasPreviousPage"] == true,
+        mine: me.is_some() && me == author,
+        can_approve: allowed["canApprove"] == true,
+        // Only some plans have it, and it can't be told which.
+        can_request_changes: false,
+        can_merge: allowed["canMerge"] == true,
+        readiness: readiness(request),
+        methods,
+        delete_branch: (allowed["removeSourceBranch"] == true)
+            .then(|| request["forceRemoveSourceBranch"] == true),
+    })
+}
+
+fn request_state(request: &Value) -> Option<PullState> {
+    Some(match request["state"].as_str()? {
+        // Locked is what it is for the moment that merging takes.
+        "locked" => PullState::Merging,
+        "opened" if request["mergeOngoing"] == true => PullState::Merging,
+        "opened" => PullState::Open,
+        "merged" => PullState::Merged,
+        "closed" => PullState::Closed,
+        _ => return None,
+    })
+}
+
+fn readiness(request: &Value) -> Readiness {
+    if request["autoMergeEnabled"] == true {
+        return Readiness::blocked("It's set to be merged by itself once its checks pass.");
+    }
+    let why = match request["detailedMergeStatus"].as_str() {
+        Some("MERGEABLE") => return Readiness::Ready { but: None },
+        None | Some("UNCHECKED" | "CHECKING" | "PREPARING" | "APPROVALS_SYNCING") => {
+            return Readiness::Checking;
+        }
+        Some("DRAFT_STATUS") => "It's a draft. Mark it as ready on GitLab first.",
+        Some("CONFLICT") => "It conflicts with the branch it goes into.",
+        Some("NEED_REBASE") => "It has to be rebased onto the branch it goes into first.",
+        Some("CI_MUST_PASS") => "Its pipeline has to pass first.",
+        Some("CI_STILL_RUNNING") => "Its pipeline is still running.",
+        Some("NOT_APPROVED") => "It needs more approvals first.",
+        Some("REQUESTED_CHANGES") => "Someone has asked for changes.",
+        Some("DISCUSSIONS_NOT_RESOLVED") => "It has discussions that aren't resolved.",
+        Some("BLOCKED_STATUS") => "Another merge request has to be merged first.",
+        Some("LOCKED_PATHS" | "LOCKED_LFS_FILES") => "It changes files that someone has locked.",
+        _ => "The project's rules don't allow it yet. GitLab says more.",
+    };
+    Readiness::blocked(why)
+}
+
+/// Where to approve a merge request.
+pub fn approve_url(project: &Project, number: u64) -> String {
+    let path = project.path.replace('/', "%2F");
+    format!(
+        "https://{}/api/v4/projects/{path}/merge_requests/{number}/approve",
+        project.host
+    )
+}
+
+pub const NOTE: &str = "mutation($input:CreateNoteInput!){createNote(input:$input){errors}}";
+
+pub fn note(id: &str, body: &str) -> Value {
+    json!({ "input": { "noteableId": id, "body": body } })
+}
+
+pub fn read_note(answer: &Value) -> Result<Result<(), String>, Trouble> {
+    let done = &answer["data"]["createNote"];
+    if done.is_object() && done["errors"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(Ok(()));
+    }
+    Ok(Err(said(answer, done)?))
+}
+
+pub const ACCEPT: &str = "mutation($input:MergeRequestAcceptInput!){\
+     mergeRequestAccept(input:$input){errors mergeRequest{state}}}";
+
+/// The variables of [`ACCEPT`]. `delete` is left for GitLab to decide on if
+/// it's None.
+pub fn accept(path: &str, number: u64, head: &str, squash: bool, delete: Option<bool>) -> Value {
+    let mut input = json!({
+        "projectPath": path, "iid": number.to_string(), "sha": head, "squash": squash,
+    });
+    if let Some(delete) = delete {
+        input["shouldRemoveSourceBranch"] = json!(delete);
+    }
+    json!({ "input": input })
+}
+
+/// What it is now. GitLab merges after it has answered, so that's most often
+/// still open.
+pub fn read_accepted(answer: &Value) -> Result<Result<PullState, String>, Trouble> {
+    let done = &answer["data"]["mergeRequestAccept"];
+    if done.is_object() && done["errors"].as_array().is_none_or(Vec::is_empty) {
+        let state = request_state(&done["mergeRequest"]);
+        return Ok(Ok(state.unwrap_or(PullState::Merging)));
+    }
+    Ok(Err(said(answer, done)?))
+}
+
+/// Why GitLab didn't make the change that `done` is the answer about.
+fn said(answer: &Value, done: &Value) -> Result<String, Trouble> {
     let list = |errors: &Value| errors.as_array().cloned().unwrap_or_default();
     let said: Vec<String> = list(&done["errors"])
         .iter()
@@ -172,10 +333,10 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
         )
         .collect();
     if said.is_empty() {
-        let why = "GitLab didn't say whether it was made";
+        let why = "GitLab didn't say how it went";
         return Err(Trouble::Unreachable(why.to_owned()));
     }
-    Ok(Err(said.join("\n")))
+    Ok(said.join("\n"))
 }
 
 /// Whether GitLab says that the account, or its token, isn't allowed to.

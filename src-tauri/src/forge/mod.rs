@@ -13,6 +13,7 @@ mod http;
 mod own;
 mod pulls;
 mod remotes;
+mod review;
 mod tokens;
 
 use std::collections::{HashMap, HashSet};
@@ -31,6 +32,7 @@ pub use device::Prompt;
 use http::{Gates, Transport, Trouble, Web};
 use own::{App, GITHUB, GITLAB, Keychain, Own, Vault};
 pub use pulls::{NewPull, PullDraft, PullRequest, PullRequests};
+pub use review::{MergePull, MergedPull, NewReview, PullDetails};
 pub use tokens::GitLabHost;
 use tokens::Tokens;
 
