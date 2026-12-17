@@ -75,6 +75,30 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
         index::refuse_lossy_name(path)?;
     }
     let st = status::read(dir)?;
+    // Both names of a renamed file, or half the rename would stay. One edited
+    // since it was staged is also shown as a change that isn't a rename.
+    let mut paths = paths.to_vec();
+    for e in &st.staged {
+        if let Some(old) = &e.old_path
+            && e.status == ChangeKind::Renamed
+            && paths.contains(&e.path)
+        {
+            index::refuse_lossy_name(old)?;
+            // Where case doesn't matter, both names are the same file to git.
+            if old.to_lowercase() == e.path.to_lowercase()
+                && std::fs::symlink_metadata(dir.join(old)).is_ok()
+            {
+                bail!(
+                    "{old} was renamed to {}, which only differs in case, and git can't stash \
+                     that here",
+                    e.path
+                );
+            }
+            if !paths.contains(old) {
+                paths.push(old.clone());
+            }
+        }
+    }
     if st.head_id.is_none() {
         bail!("make a first commit before stashing");
     }
@@ -90,7 +114,9 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
     if !paths.iter().any(changed) {
         bail!("there are no changes to stash in this file any more");
     }
-    let gitlinks = index::gitlinks(dir)?;
+    // One whose removal is staged is only in HEAD.
+    let mut gitlinks = index::gitlinks(dir)?;
+    gitlinks.extend(index::gitlinks_in_head(dir, &paths)?);
     if let Some(path) = paths.iter().find(|p| gitlinks.contains(p)) {
         bail!("{path} is a submodule, and git can't stash which commit it has checked out");
     }
@@ -98,6 +124,13 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
         bail!("{path} is a separate Git repository, so it can't be stashed");
     }
 
+    // Git would stash everything in the folder too.
+    if let Some((path, blocker)) = paths
+        .iter()
+        .find_map(|p| Some((p, index::obstruction(dir, p)?)))
+    {
+        bail!("{blocker} is where {path} was, so that can't be stashed alone");
+    }
     // Git has nothing to stash then: the file is as it was.
     if let Some(e) = st.staged.iter().find(|e| {
         e.status == ChangeKind::Deleted
@@ -112,7 +145,10 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
 
     let temporary = TemporaryIndex::new(dir)?;
     let index = temporary.0.as_path();
-    cli::write_with_index(dir, index, &["read-tree", "HEAD"], None)?;
+    // Starting from the real index, git knows which files haven't changed.
+    // It would otherwise read every file in the repository, and run its LFS
+    // or other filter, to find out.
+    cli::write_with_index(dir, index, &["read-tree", "--reset", "HEAD"], None)?;
     let names: Vec<&str> = paths.iter().map(String::as_str).collect();
     // With what's staged of the files. One whose deletion is staged stays as
     // it is in HEAD: git finds it missing from the folder all the same, and
@@ -131,7 +167,16 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
     args.push("--");
     let literal: Vec<String> = names.iter().map(|p| format!(":(literal){p}")).collect();
     args.extend(literal.iter().map(String::as_str));
-    cli::write_with_index(dir, index, &args, None)?;
+    let before = newest(dir)?;
+    if let Err(e) = cli::write_with_index(dir, index, &args, None) {
+        if newest(dir).is_ok_and(|now| now != before) {
+            bail!(
+                "The changes were stashed, but git couldn't put the file back as it was: {e:#}\n\n\
+                 They're at the top of the stash list, so don't stash them again."
+            );
+        }
+        return Err(e);
+    }
 
     // The files are back as in HEAD; the real index doesn't know yet.
     let mut args = vec!["reset", "-q", "--"];
@@ -141,7 +186,15 @@ pub fn push_files(dir: &Path, paths: &[String], message: &str) -> Result<()> {
     Ok(())
 }
 
-/// An index file of NachoGit's own, next to the real one so git can write it
+/// The newest stash, if there is one.
+fn newest(dir: &Path) -> Result<Option<String>> {
+    let args = ["rev-parse", "-q", "--verify", "refs/stash"];
+    let out = cli::run(dir, Access::Read, &args, None, &[1])?;
+    let id = String::from_utf8_lossy(&out).trim().to_owned();
+    Ok((!id.is_empty()).then_some(id))
+}
+
+/// A copy of the index, next to the real one so git can write it
 /// the same way. Removed when dropped.
 struct TemporaryIndex(PathBuf);
 
@@ -155,9 +208,20 @@ impl TemporaryIndex {
         );
         let out = cli::read(dir, &["rev-parse", "--absolute-git-dir"])?;
         let git_dir = String::from_utf8_lossy(&out);
-        Ok(Self(
-            Path::new(git_dir.trim_end_matches(['\n', '\r'])).join(name),
-        ))
+        let git_dir = Path::new(git_dir.trim_end_matches(['\n', '\r']));
+        let copy = Self(git_dir.join(name));
+        let real = git_dir.join("index");
+        if real.exists() {
+            std::fs::copy(&real, &copy.0).context("couldn't copy the index")?;
+            // Git tells by this which files may have changed right after the
+            // index was written, and have to be looked at again.
+            let written = std::fs::metadata(&real)?.modified()?;
+            std::fs::File::options()
+                .write(true)
+                .open(&copy.0)?
+                .set_modified(written)?;
+        }
+        Ok(copy)
     }
 }
 
@@ -651,5 +715,80 @@ mod tests {
         assert_eq!(git(&dir, &["status", "--short"]), "M a.txt");
         let error = push_files(&dir, &["[ab].txt".into()], "").unwrap_err();
         assert!(error.to_string().contains("no changes"), "{error}");
+    }
+
+    /// A file renamed and then edited, picked by its new name alone.
+    #[test]
+    fn stashes_both_names_of_a_renamed_file() {
+        let dir = temp_repo("stash-file-renamed");
+        commit(&dir, "old.txt", "one\ntwo\nthree\nfour\n", "a", 1);
+        git(&dir, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(dir.join("new.txt"), "one\ntwo\nthree\nfour!\n").unwrap();
+        push_files(&dir, &["new.txt".into()], "").unwrap();
+        assert_eq!(git(&dir, &["status", "--short"]), "");
+        assert!(dir.join("old.txt").exists());
+        let id = git(&dir, &["rev-parse", "stash@{0}"]);
+        apply(&dir, "stash@{0}", &id, true).unwrap();
+        assert!(dir.join("new.txt").exists() && !dir.join("old.txt").exists());
+
+        git(&dir, &["reset", "-q", "--hard"]);
+        git(&dir, &["mv", "old.txt", "Old.txt"]);
+        let result = push_files(&dir, &["Old.txt".into()], "");
+        // Two files where case matters.
+        if result.is_err() {
+            assert!(dir.join("Old.txt").exists());
+            assert!(stashes(&dir).is_empty());
+        }
+    }
+
+    #[test]
+    fn stashing_a_file_leaves_what_took_its_place() {
+        let dir = temp_repo("stash-file-folder");
+        commit(&dir, "a", "a\n", "a", 1);
+        std::fs::remove_file(dir.join("a")).unwrap();
+        std::fs::create_dir(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/new.txt"), "new\n").unwrap();
+        assert!(push_files(&dir, &["a".into()], "").is_err());
+        assert!(stashes(&dir).is_empty() && dir.join("a/new.txt").exists());
+    }
+
+    /// Reading every file again takes forever with large ones in LFS, and
+    /// fails where its filter isn't installed.
+    #[test]
+    fn stashing_a_file_leaves_filters_of_others_alone() {
+        let dir = temp_repo("stash-file-filter");
+        commit(&dir, "big.bin", "big\n", "a", 1);
+        commit(&dir, ".gitattributes", "*.bin filter=gone\n", "b", 2);
+        commit(&dir, "note.txt", "note\n", "c", 3);
+        git(&dir, &["status"]);
+        git(&dir, &["config", "filter.gone.clean", "false"]);
+        git(&dir, &["config", "filter.gone.required", "true"]);
+        // Older than the index, so git has no need to look again.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let big = std::fs::File::options()
+            .write(true)
+            .open(dir.join("big.bin"))
+            .unwrap();
+        big.set_modified(old).unwrap();
+        git(
+            &dir,
+            &["-c", "filter.gone.clean=cat", "update-index", "--refresh"],
+        );
+        std::fs::write(dir.join("note.txt"), "edited\n").unwrap();
+        push_files(&dir, &["note.txt".into()], "").unwrap();
+        assert_eq!(stashed(&dir), "note.txt");
+    }
+
+    #[test]
+    fn refuses_a_submodule_whose_removal_is_staged() {
+        let dir = temp_repo("stash-file-submodule");
+        commit(&dir, "a.txt", "a\n", "a", 1);
+        let id = git(&dir, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{id},sub");
+        git(&dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&dir, &["commit", "-q", "-m", "sub"]);
+        git(&dir, &["rm", "-q", "--cached", "sub"]);
+        let error = push_files(&dir, &["sub".into()], "").unwrap_err();
+        assert!(error.to_string().contains("submodule"), "{error}");
     }
 }
