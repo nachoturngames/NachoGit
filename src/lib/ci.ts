@@ -50,6 +50,9 @@ interface Known {
   pushed: number;
 }
 
+/** Whether a feed has anyone to ask: some, none, not known yet, or not known as asking went wrong. */
+export type CiAccess = "some" | "none" | "unknown" | "broken";
+
 /** Whom a feed asks, and what it needs to know about the repository. */
 export interface CiSource {
   states: (ids: string[]) => Promise<CiStates>;
@@ -79,6 +82,7 @@ export class CiFeed {
   private hold = { until: 0, since: 0 };
   /** The account that would tell more, if one is missing. */
   private signInHelps: AccountPage | null = null;
+  private reached: CiAccess = "unknown";
   /** Whether the jobs on screen go before the states, if both are due. */
   private jobsNext = false;
   /** Counts the times the refs moved. */
@@ -99,6 +103,11 @@ export class CiFeed {
   /** Which account is missing to ask a remote with, if one is. */
   wantsSignIn(): AccountPage | null {
     return this.signInHelps;
+  }
+
+  /** Whether there's anyone to ask. */
+  access(): CiAccess {
+    return this.reached;
   }
 
   /** What ran on a commit; undefined until it's known. */
@@ -206,6 +215,8 @@ export class CiFeed {
     } catch {
       // The backend has logged why.
       this.holdFor(BROKEN);
+      this.reached = "broken";
+      this.tell();
     } finally {
       this.asking = false;
     }
@@ -215,11 +226,12 @@ export class CiFeed {
   private async askStates(ids: string[]) {
     const refs = this.refs;
     const { available, signIn, states, incomplete, retryIn } = await this.source.states(ids);
-    if (signIn !== this.signInHelps) {
-      this.signInHelps = signIn;
-      this.tell();
+    this.signInHelps = signIn;
+    this.reached = available ? "some" : "none";
+    if (!available) {
+      this.holdFor(UNAVAILABLE);
+      return this.tell();
     }
-    if (!available) return this.holdFor(UNAVAILABLE);
     const unsure = new Set(incomplete);
     for (const id of ids) {
       if (unsure.has(id)) this.learnSome(id, states[id]);
@@ -288,7 +300,14 @@ export class CiFeed {
   }
 }
 
-export const CI_LABEL: Record<"passed" | "pending" | "failed", string> = {
+/** How CI went, where it ran. */
+export type CiRan = "passed" | "pending" | "failed";
+
+export function ran(state: CiState | undefined): state is CiRan {
+  return state === "passed" || state === "pending" || state === "failed";
+}
+
+export const CI_LABEL: Record<CiRan, string> = {
   passed: "CI passed",
   pending: "CI is running",
   failed: "CI failed",

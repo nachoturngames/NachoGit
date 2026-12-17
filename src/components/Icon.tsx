@@ -131,6 +131,12 @@ const PATHS = {
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
     </>
   ),
+  copy: (
+    <>
+      <path d="M9 9h11v11H9z" />
+      <path d="M5 15H4V4h11v1" />
+    </>
+  ),
   grip: (
     <>
       <circle cx="9" cy="6" r="1" />

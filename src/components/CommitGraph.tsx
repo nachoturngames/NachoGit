@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type { RefInfo, RepoSnapshot, StashInfo } from "../types";
 import type { CiFeed } from "../lib/ci";
 import { laneColor } from "../lib/colors";
-import { fullDate, relativeTime, remoteBranchName, shortId } from "../lib/format";
+import { fullDate, remoteBranchName, shortId, shortTime } from "../lib/format";
 import { GRAPH_PAD, GraphIndex, LANE_W, ROW_H, drawGraph } from "../lib/graph";
 import { ThemeContext } from "../lib/theme";
 import { CiMark } from "./CiMark";
@@ -17,6 +17,11 @@ const REFS_W_KEY = "nachogit.refsWidth";
 const DEFAULT_LANES = 8;
 const MIN_GRAPH_W = 60;
 const CI_W = 20;
+const AUTHOR_W = 120;
+const DATE_W = 84;
+const SHA_W = 72;
+/** How wide the messages should at least be for the author or the id to show as well. */
+const ROOMY_MESSAGE_W = 200;
 
 interface Props {
   repo: RepoSnapshot;
@@ -57,6 +62,7 @@ export function CommitGraph(props: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
+  const [viewW, setViewW] = useState(Infinity);
   const [graphW, setGraphW] = useState(() => defaultGraphWidth(repo.graph.width));
   const [refsW, setRefsW] = useState(savedRefsWidth);
   // The ref badges whose hidden ones are listed in a popover, if any.
@@ -140,7 +146,10 @@ export function CommitGraph(props: Props) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setViewH(el.clientHeight - HEADER_H));
+    const observer = new ResizeObserver(() => {
+      setViewH(el.clientHeight - HEADER_H);
+      setViewW(el.clientWidth);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -261,7 +270,18 @@ export function CommitGraph(props: Props) {
     window.addEventListener("pointerup", up);
   }
 
-  const columns = `${refsW}px ${graphW}px minmax(140px, 1fr) ${CI_W}px 120px 96px 72px`;
+  // In a narrow window, what the details say too makes way for the messages and dates.
+  const room = viewW - refsW - graphW - ROOMY_MESSAGE_W - CI_W - DATE_W;
+  const showAuthor = room >= AUTHOR_W;
+  const showSha = room >= AUTHOR_W + SHA_W;
+  const columns = [
+    `${refsW}px ${graphW}px minmax(140px, 1fr) ${CI_W}px`,
+    showAuthor && `${AUTHOR_W}px`,
+    `${DATE_W}px`,
+    showSha && `${SHA_W}px`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const rows = [];
   for (let i = start; i < end; i++) {
@@ -344,13 +364,15 @@ export function CommitGraph(props: Props) {
           {c.summary}
         </div>
         <div className="ci-cell">{props.ci && !stash && <CiMark ci={props.ci} id={c.id} />}</div>
-        <div className="cell author" title={c.author}>
-          {c.author}
-        </div>
+        {showAuthor && (
+          <div className="cell author" title={c.author}>
+            {c.author}
+          </div>
+        )}
         <div className="cell date" title={fullDate(c.time)}>
-          {relativeTime(c.time)}
+          {shortTime(c.time)}
         </div>
-        <div className="cell sha">{shortId(c.id)}</div>
+        {showSha && <div className="cell sha">{shortId(c.id)}</div>}
       </div>,
     );
   }
@@ -374,9 +396,9 @@ export function CommitGraph(props: Props) {
         </div>
         <div className="cell">Commit message</div>
         <div />
-        <div className="cell">Author</div>
+        {showAuthor && <div className="cell">Author</div>}
         <div className="cell">Date</div>
-        <div className="cell">Commit</div>
+        {showSha && <div className="cell">Commit</div>}
       </div>
       <div className="graph-body" style={{ height: total * ROW_H }}>
         {rows}

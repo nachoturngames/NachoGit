@@ -66,6 +66,24 @@ function ciOf(id: string) {
   return row === 0 ? "pending" : row % 7 === 3 ? "failed" : row % 11 === 5 ? "none" : "passed";
 }
 
+/** The recorded commits are all small, so the merge among them gets more to show. */
+function big(id: string) {
+  if (snapshot.commits.findIndex((c) => c.id === id) !== 4) return {};
+  const file = (path: string, status = "modified", oldPath: string | null = null) => ({ path, status, oldPath });
+  return {
+    message:
+      "Merge feature/login\n\nPeople can now stay signed in on a computer they trust.\n\n- Ask once every 30 days\n- Sign out everywhere from the settings",
+    files: [
+      file("login.ts", "added"),
+      file("src/store/featureFlags/FeatureFlagSlice.ts"),
+      file("src/store/firmwarePolicy/FirmwarePolicySlice.ts"),
+      file("packages/mobile/app/src/screens/settings/security/sessions/components/TrustedComputersList.tsx", "added"),
+      file("src/store/session/OldSession.ts", "deleted"),
+      file("test/store/session/session.test.ts", "renamed", "test/session.test.ts"),
+    ],
+  };
+}
+
 function ciJobsOf(id: string) {
   const state = ciOf(id);
   const job = (name: string, how: string, minutes: number | null, group = "CI · push") => ({
@@ -194,7 +212,7 @@ mockIPC(
         bisect = null;
         return null;
       case "commit_details":
-        return { ...(data[`details:${args.id}`] as object), signed: true };
+        return { ...(data[`details:${args.id}`] as object), signed: true, ...big(args.id) };
       case "commit_signature":
         return { state: "good", signer: "ada@example.com", key: "SHA256:Yx2mJ0" };
       case "identity":
