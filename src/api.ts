@@ -441,6 +441,14 @@ export function commit(
   return invoke("commit", { path, message, amend, expectedHead });
 }
 
+/**
+ * Melds what's staged into an earlier commit on `branch`, the one checked out. If a later commit
+ * is in the way, it's refused and nothing changes.
+ */
+export function fixupCommit(path: string, id: string, branch: string): Promise<UndoStep | null> {
+  return invoke("fixup_commit", { path, id, branch });
+}
+
 /** Creates a branch at `start` (HEAD when null), checking it out if asked. */
 export function createBranch(
   path: string,
