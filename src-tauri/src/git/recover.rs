@@ -8,12 +8,12 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-use super::cli;
+use super::cli::{self, Access};
 
 /// Lost commits listed at most.
 const MAX_LISTED: usize = 200;
 
-/// Lost commits read at most, to find which of them to list.
+/// Lost commits read at most from the reflogs, to find which of them to list.
 const MAX_READ: usize = 5_000;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -62,38 +62,39 @@ struct Entry {
 
 /// The lost commits the reflogs know of. With `deep`, goes through every
 /// object instead, which also finds dropped stashes and branches that were
-/// never checked out here, but can take minutes in a large repository.
-pub fn lost(dir: &Path, deep: bool) -> Result<Lost> {
+/// never checked out here, but can take minutes in a large repository. That
+/// stops with a [`cli::Cancelled`] error once `going` returns false.
+pub fn lost(dir: &Path, deep: bool, going: &mut dyn FnMut() -> bool) -> Result<Lost> {
+    let stashes = stashes(dir)?;
+    let mut cut = false;
     let log = if deep {
-        let out = cli::read(
-            dir,
-            &[
-                "fsck",
-                "--unreachable",
-                "--no-reflogs",
-                "--connectivity-only",
-                "--no-progress",
-            ],
-        )?;
-        let ids: String = String::from_utf8_lossy(&out)
+        let args = [
+            "fsck",
+            "--unreachable",
+            "--no-reflogs",
+            "--connectivity-only",
+            "--no-progress",
+        ];
+        // Its exit code adds up what's wrong with the repository. It goes
+        // through the rest all the same, and that's when this is needed most.
+        let codes: Vec<i32> = (1..64).collect();
+        let out = cli::read_followed_ok(dir, &args, &codes, &mut |_| going())?;
+        let out = String::from_utf8_lossy(&out);
+        // Only the latest stash has a ref, so git counts the rest as lost too.
+        let kept = if stashes.is_empty() {
+            HashSet::new()
+        } else {
+            reached_from(dir, &stashes).unwrap_or_else(|_| stashes.iter().cloned().collect())
+        };
+        let ids = out
             .lines()
             .filter_map(|line| line.strip_prefix("unreachable commit "))
-            // Not with `--max-count`, which makes `--no-walk` walk after all.
-            .take(MAX_READ)
-            .map(|id| format!("{id}\n"))
-            .collect();
-        if ids.is_empty() {
-            return Ok(Lost {
-                commits: Vec::new(),
-                truncated: false,
-            });
-        }
-        let args = ["log", "-z", "--no-walk", "--stdin", FORMAT];
-        cli::run(dir, cli::Access::Read, &args, Some(ids.as_bytes()), &[])?
+            .filter(|id| !kept.contains(*id));
+        read_each(dir, ids)?
     } else {
         let max = format!("--max-count={MAX_READ}");
         // `--all` is every ref and the HEAD of every worktree.
-        let args = [
+        let mut args = vec![
             "log",
             "-z",
             "--ignore-missing",
@@ -103,22 +104,50 @@ pub fn lost(dir: &Path, deep: bool) -> Result<Lost> {
             "--not",
             "--all",
         ];
-        cli::read(dir, &args)?
+        args.extend(stashes.iter().map(String::as_str));
+        match cli::read(dir, &args) {
+            Ok(log) => {
+                cut = log.iter().filter(|&&b| b == 0).count() + 1 >= MAX_READ;
+                log
+            }
+            // A commit that one of them builds on is gone. Those still here
+            // can be listed without following them.
+            Err(e) => {
+                log::warn!("couldn't follow the reflogs: {e:#}");
+                let kept = reached_by_refs(dir, &stashes)?;
+                let seen = in_reflogs(dir)?;
+                let ids: HashSet<&str> = seen
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| !kept.contains(*id))
+                    .collect();
+                read_each(dir, ids.into_iter())?
+            }
+        }
     };
     let text = String::from_utf8_lossy(&log);
     let entries: HashMap<String, Entry> = text.split('\0').filter_map(parse).collect();
 
-    // What another lost commit builds on comes back along with that one.
-    let built_on: HashSet<&str> = entries
+    // What another lost commit builds on comes back along with that one. Not
+    // with a stash, though: putting that back doesn't put back the commit it
+    // was made on, only what git made to keep it.
+    let of_stash: HashSet<&str> = entries
         .values()
-        .flat_map(|e| e.parents.iter().map(String::as_str))
+        .filter(|e| is_stash(e, &entries))
+        .flat_map(|e| e.parents[1..].iter().map(String::as_str))
+        .collect();
+    let built_on: HashSet<&str> = entries
+        .iter()
+        .filter(|(id, e)| !of_stash.contains(id.as_str()) && !is_stash(e, &entries))
+        .flat_map(|(_, e)| e.parents.iter().map(String::as_str))
+        .chain(of_stash.iter().copied())
         .collect();
     let left = left_behind(dir);
     let mut commits: Vec<LostCommit> = entries
         .iter()
         .filter(|(id, _)| !built_on.contains(id.as_str()))
         .map(|(id, e)| {
-            let stash = is_stash(e);
+            let stash = is_stash(e, &entries);
             LostCommit {
                 id: id.clone(),
                 summary: e.summary.clone(),
@@ -132,7 +161,7 @@ pub fn lost(dir: &Path, deep: bool) -> Result<Lost> {
         .collect();
     let when = |c: &LostCommit| c.left.as_ref().map_or(c.time, |l| l.time);
     commits.sort_by(|a, b| when(b).cmp(&when(a)).then_with(|| a.id.cmp(&b.id)));
-    let truncated = commits.len() > MAX_LISTED || entries.len() >= MAX_READ;
+    let truncated = commits.len() > MAX_LISTED || cut;
     commits.truncate(MAX_LISTED);
     Ok(Lost { commits, truncated })
 }
@@ -155,11 +184,108 @@ fn parse(entry: &str) -> Option<(String, Entry)> {
     ))
 }
 
+/// The commits in the stash list.
+fn stashes(dir: &Path) -> Result<Vec<String>> {
+    let args = ["rev-parse", "-q", "--verify", "refs/stash"];
+    if cli::run(dir, Access::Read, &args, None, &[1])?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = cli::read(dir, &["log", "-g", "--format=%H", "refs/stash"])?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// `ids` and every commit they build on that no ref has.
+fn reached_from(dir: &Path, ids: &[String]) -> Result<HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut args = vec!["rev-list"];
+    args.extend(ids.iter().map(String::as_str));
+    args.extend(["--not", "--all"]);
+    let out = cli::read(dir, &args)?;
+    let mut all: HashSet<String> = ids.iter().cloned().collect();
+    all.extend(String::from_utf8_lossy(&out).lines().map(str::to_owned));
+    Ok(all)
+}
+
+/// Every commit the refs and `stashes` have, leaving out refs that are broken.
+fn reached_by_refs(dir: &Path, stashes: &[String]) -> Result<HashSet<String>> {
+    let args = ["for-each-ref", "--format=%(objectname)"];
+    // It names the broken ones and goes on.
+    let refs = cli::run(dir, Access::Read, &args, None, &[1, 128])?;
+    let mut tips = String::from_utf8_lossy(&refs).into_owned();
+    tips.push_str("HEAD\n");
+    tips.extend(stashes.iter().map(|id| format!("{id}\n")));
+    let args = ["rev-list", "--ignore-missing", "--stdin"];
+    let out = cli::run(dir, Access::Read, &args, Some(tips.as_bytes()), &[])?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The ids in every reflog, read without git, which gives up on one that
+/// names a commit that's gone.
+fn in_reflogs(dir: &Path) -> Result<HashSet<String>> {
+    let mut ids = HashSet::new();
+    for which in ["--absolute-git-dir", "--git-common-dir"] {
+        let out = cli::read(dir, &["rev-parse", which])?;
+        let out = String::from_utf8_lossy(&out);
+        let mut next = vec![dir.join(out.trim_end_matches(['\n', '\r'])).join("logs")];
+        while let Some(path) = next.pop() {
+            if let Ok(entries) = std::fs::read_dir(&path) {
+                next.extend(entries.flatten().map(|e| e.path()));
+            } else if let Ok(log) = std::fs::read(&path) {
+                // `<old id> <new id> <who and when>\t<what>`
+                let log = String::from_utf8_lossy(&log);
+                ids.extend(log.lines().flat_map(|line| {
+                    line.split(' ')
+                        .take(2)
+                        .filter(|id| is_id(id))
+                        .map(str::to_owned)
+                }));
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// Whether a reflog's `text` is a commit's id, and not the zeros for none.
+fn is_id(text: &str) -> bool {
+    text.len() >= 40
+        && text.bytes().all(|b| b.is_ascii_hexdigit())
+        && text.bytes().any(|b| b != b'0')
+}
+
+/// Reads the commits at `ids` in [`FORMAT`], and none that they build on.
+fn read_each<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>) -> Result<Vec<u8>> {
+    let ids: String = ids.map(|id| format!("{id}\n")).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = [
+        "log",
+        "-z",
+        "--no-walk",
+        "--ignore-missing",
+        "--stdin",
+        FORMAT,
+    ];
+    cli::run(dir, Access::Read, &args, Some(ids.as_bytes()), &[])
+}
+
 /// Whether a commit is one `git stash` made: on top of the commit it was made
-/// on, another with the index, and maybe one with new files.
-fn is_stash(e: &Entry) -> bool {
+/// on, another with the index, and maybe one with new files. `others` has the
+/// commit with the index, if it was read.
+fn is_stash(e: &Entry, others: &HashMap<String, Entry>) -> bool {
     matches!(e.parents.len(), 2 | 3)
         && (e.summary.starts_with("WIP on ") || e.summary.starts_with("On "))
+        && others
+            .get(&e.parents[1])
+            .is_some_and(|index| index.summary.starts_with("index on "))
 }
 
 /// How many of `entries` are reached from `tip`, itself included.
@@ -219,14 +345,22 @@ pub fn restore_stash(dir: &Path, id: &str) -> Result<()> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("{id} isn't a commit id");
     }
-    let log = cli::read(dir, &["log", "--no-walk", FORMAT, id])?;
-    let text = String::from_utf8_lossy(&log);
-    let Some((id, entry)) = parse(text.trim_end()).filter(|(_, e)| is_stash(e)) else {
+    let index = format!("{id}^2");
+    // Fails for a commit that isn't a merge.
+    let Ok(log) = cli::read(dir, &["log", "-z", "--no-walk", FORMAT, id, &index]) else {
         bail!("that commit isn't a stash");
     };
+    let text = String::from_utf8_lossy(&log);
+    let entries: HashMap<String, Entry> = text.split('\0').filter_map(parse).collect();
+    let Some((id, entry)) = entries.iter().find(|(_, e)| is_stash(e, &entries)) else {
+        bail!("that commit isn't a stash");
+    };
+    if stashes(dir)?.contains(id) {
+        bail!("that stash is in the list already");
+    }
     cli::write(
         dir,
-        &["stash", "store", "-q", "-m", &entry.summary, &id],
+        &["stash", "store", "-q", "-m", &entry.summary, id],
         None,
     )?;
     Ok(())
@@ -235,7 +369,12 @@ pub fn restore_stash(dir: &Path, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::repo;
     use crate::git::test_support::{commit, git, temp_repo};
+
+    fn lost(dir: &Path, deep: bool) -> Result<Lost> {
+        super::lost(dir, deep, &mut || true)
+    }
 
     #[test]
     fn finds_what_a_reset_left_behind() {
@@ -311,5 +450,101 @@ mod tests {
         let dir = temp_repo("recover-empty");
         assert_eq!(lost(&dir, false).unwrap().commits, []);
         assert_eq!(lost(&dir, true).unwrap().commits, []);
+    }
+
+    fn stash(dir: &Path, text: &str) {
+        std::fs::write(dir.join("a.txt"), text).unwrap();
+        git(dir, &["stash", "push", "-q", "-m", text.trim()]);
+    }
+
+    #[test]
+    fn leaves_out_every_stash_still_in_the_list() {
+        let dir = temp_repo("recover-stashes-kept");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        for text in ["first\n", "second\n", "third\n"] {
+            stash(&dir, text);
+        }
+        for deep in [false, true] {
+            assert_eq!(lost(&dir, deep).unwrap().commits, [], "{deep}");
+        }
+        let id = git(&dir, &["rev-parse", "stash@{1}"]);
+        assert!(restore_stash(&dir, &id).is_err());
+        git(&dir, &["stash", "drop", "-q", "stash@{1}"]);
+        let found = lost(&dir, true).unwrap();
+        assert_eq!(found.commits.len(), 1);
+        assert_eq!(found.commits[0].id, id);
+    }
+
+    #[test]
+    fn a_dropped_stash_does_not_hide_the_commit_it_was_made_on() {
+        let dir = temp_repo("recover-under-stash");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        commit(&dir, "a.txt", "2\n", "lost work", 2);
+        stash(&dir, "edited\n");
+        git(&dir, &["stash", "drop", "-q"]);
+        git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+        let found = lost(&dir, true).unwrap();
+        let mut names: Vec<_> = found.commits.iter().map(|c| c.summary.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["On main: edited", "lost work"]);
+    }
+
+    #[test]
+    fn a_merge_named_like_a_stash_is_not_one() {
+        let dir = temp_repo("recover-merge");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        git(&dir, &["switch", "-q", "-c", "side"]);
+        commit(&dir, "b.txt", "b\n", "side", 2);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "c.txt", "c\n", "main", 3);
+        git(
+            &dir,
+            &["merge", "-q", "-m", "On Windows, fix paths", "side"],
+        );
+        let id = git(&dir, &["rev-parse", "HEAD"]);
+        git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+        let found = lost(&dir, false).unwrap();
+        assert!(!found.commits[0].stash);
+        assert!(restore_stash(&dir, &id).is_err());
+    }
+
+    #[test]
+    fn finds_what_it_can_in_a_damaged_repository() {
+        let dir = temp_repo("recover-damaged");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        commit(&dir, "a.txt", "2\n", "gone", 2);
+        let gone = git(&dir, &["rev-parse", "HEAD"]);
+        commit(&dir, "a.txt", "3\n", "still here", 3);
+        git(&dir, &["reset", "-q", "--hard", "HEAD~2"]);
+        std::fs::write(dir.join(".git/refs/heads/bad"), "nonsense\n").unwrap();
+        let object = dir.join(".git/objects").join(&gone[..2]).join(&gone[2..]);
+        std::fs::remove_file(object).unwrap();
+        for deep in [false, true] {
+            let found = lost(&dir, deep).unwrap();
+            let names: Vec<_> = found.commits.iter().map(|c| c.summary.as_str()).collect();
+            assert_eq!(names, ["still here"], "{deep}");
+        }
+    }
+
+    #[test]
+    fn a_dropped_stash_shows_its_new_files() {
+        let dir = temp_repo("recover-stash-new");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        git(&dir, &["stash", "push", "-q", "-u"]);
+        let id = git(&dir, &["rev-parse", "stash@{0}"]);
+        git(&dir, &["stash", "drop", "-q"]);
+        let files = repo::commit_details(&dir, &id).unwrap().files.unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "new.txt");
+    }
+
+    #[test]
+    fn a_deep_search_can_be_stopped() {
+        let dir = temp_repo("recover-stop");
+        commit(&dir, "a.txt", "1\n", "one", 1);
+        let result = super::lost(&dir, true, &mut || false);
+        // It may have been done before it was asked.
+        assert!(result.is_ok() || result.unwrap_err().is::<cli::Cancelled>());
     }
 }

@@ -577,10 +577,13 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
         },
     };
     // New files are in a stash's third parent, which has nothing else.
+    // Told by what git calls it, so that of a dropped stash is found as well.
     if let (Some(files), [_, _, new]) = (&mut files, parents.as_slice())
-        && read_stashes(path).iter().any(|s| id == *s.id)
+        && let Some(new_files) = find_commit_if_present(&repo, *new)?
+        && new_files.parent_ids().next().is_none()
+        && new_files.message_raw()?.starts_with(b"untracked files on ")
     {
-        let tree = repo.find_commit(*new)?.tree()?;
+        let tree = new_files.tree()?;
         files.extend(changed_files(&repo, None, &tree)?.into_iter().map(|file| {
             let commit = Some(new.to_string());
             FileChange { commit, ..file }

@@ -199,8 +199,19 @@ async fn stash_files(path: PathBuf, files: Vec<String>, message: String) -> Resu
 /// Commits nothing points to any more, from the reflogs, or with `deep` from
 /// every object there is.
 #[tauri::command]
-async fn lost_commits(path: PathBuf, deep: bool) -> Result<git::recover::Lost, String> {
-    blocking(move || git::recover::lost(&path, deep)).await
+async fn lost_commits(
+    searches: tauri::State<'_, Searches>,
+    id: u64,
+    path: PathBuf,
+    deep: bool,
+) -> Result<git::recover::Lost, String> {
+    let stop = searches.0.flag(id);
+    let result =
+        blocking(move || git::recover::lost(&path, deep, &mut || !stop.load(Ordering::Relaxed)))
+            .await;
+    let mut running = searches.0.0.lock().unwrap_or_else(|e| e.into_inner());
+    running.remove(&id);
+    result
 }
 
 /// Puts a dropped stash back in the list.
@@ -227,6 +238,10 @@ async fn open_in_editor(path: PathBuf, file: String, editor: Option<String>) -> 
 async fn reveal_file(path: PathBuf, file: String) -> Result<(), String> {
     blocking(move || {
         let full = git::files::working_file(&path, &file)?;
+        // What a link leads to would be shown instead, or nothing if it's gone.
+        if let (true, Some(folder)) = (full.is_symlink(), full.parent()) {
+            return Ok(tauri_plugin_opener::open_path(folder, None::<&str>)?);
+        }
         Ok(tauri_plugin_opener::reveal_item_in_dir(full)?)
     })
     .await
