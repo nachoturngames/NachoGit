@@ -14,12 +14,15 @@ interface Props {
   onShowChanges: () => void;
   /** Opens the menu for fetching and how often it happens by itself. */
   onFetchMenu: (e: React.MouseEvent) => void;
+  /** Gets the rest of the history, when only the latest commits are here. */
+  onDeepen?: () => void;
   /** How the commands started in the terminal are doing. */
   terminal?: React.ReactNode;
 }
 
 /** One line under everything: branch, how it compares with its upstream, and local changes. */
-export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu, terminal }: Props) {
+export function StatusBar(props: Props) {
+  const { repo, status, lastFetch, fetchProblem, onShowChanges, onFetchMenu, terminal } = props;
   useMinuteTick();
 
   const branch = status ? status.headBranch : repo.headBranch;
@@ -53,6 +56,18 @@ export function StatusBar({ repo, status, lastFetch, fetchProblem, onShowChanges
         </span>
       ) : (
         <span>{tracking}</span>
+      )}
+      {repo.shallow && (
+        <span>
+          <button
+            className="status-button"
+            onClick={props.onDeepen}
+            disabled={!props.onDeepen}
+            title="Only the latest commits were cloned. Gets the rest of the history."
+          >
+            Latest commits only · Get the rest
+          </button>
+        </span>
       )}
       <span>
         {unstaged + staged > 0 ? (

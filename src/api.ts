@@ -10,6 +10,7 @@ import type {
   CheckoutTarget,
   CiJobs,
   CiStates,
+  CloneAmount,
   CloneProgress,
   CommitDetails,
   Comparison,
@@ -181,6 +182,7 @@ export function cloneRepo(
   url: string,
   parent: string,
   name: string,
+  amount: CloneAmount,
   onProgress: (progress: CloneProgress) => void,
 ): { done: Promise<string>; cancel: () => void } {
   const id = nextCloneId++;
@@ -193,10 +195,15 @@ export function cloneRepo(
     registered();
     onProgress(progress);
   };
-  const done = invoke<string>("clone_repo", { id, url, parent, name, onProgress: channel });
+  const done = invoke<string>("clone_repo", { id, url, parent, name, amount, onProgress: channel });
   const cancel = () =>
     void ready.then(() => invoke("cancel_clone", { id })).catch((e) => logError(`Couldn't cancel a clone: ${e}`));
   return { done, cancel };
+}
+
+/** Gets the commits a clone of only the latest ones left out. */
+export function deepen(path: string): Promise<void> {
+  return invoke("deepen", { path });
 }
 
 /** Adds a worktree as `job` says and resolves to its folder's path. */

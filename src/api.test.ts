@@ -18,7 +18,7 @@ beforeEach(() => {
 
 describe("cloneRepo", () => {
   it("holds a cancel until the backend has the clone, then sends it", async () => {
-    const { cancel } = cloneRepo("https://example.com/x.git", "/code", "x", () => {});
+    const { cancel } = cloneRepo("https://example.com/x.git", "/code", "x", "everything", () => {});
     const [, args] = invoke.mock.calls[0] as [string, { id: number; onProgress: InstanceType<typeof Channel> }];
     cancel();
     await Promise.resolve();

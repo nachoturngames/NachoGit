@@ -4620,6 +4620,7 @@ body.resizing-rows {
   font-size: 12px;
 }
 
+.clone-dialog select,
 .pull-dialog select {
   padding: 6px 8px;
   border: 1px solid var(--border);

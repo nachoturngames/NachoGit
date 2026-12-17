@@ -44,9 +44,16 @@ describe("CloneDialog", () => {
     await user.type(screen.getByLabelText("Repository URL"), "  https://example.com/a/b.git ");
     await user.click(screen.getByRole("button", { name: "Browse…" }));
     expect(await screen.findByText("/work")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("What to get"), "Only the latest commits");
+    expect(screen.getByText(/you can get the rest later/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clone" }));
     expect(checkCloneTarget).toHaveBeenCalledWith("/work", "b");
-    expect(onClone).toHaveBeenCalledWith({ url: "https://example.com/a/b.git", parent: "/work", name: "b" });
+    expect(onClone).toHaveBeenCalledWith({
+      url: "https://example.com/a/b.git",
+      parent: "/work",
+      name: "b",
+      amount: "latest",
+    });
     expect(onClose).toHaveBeenCalled();
     expect(localStorage.getItem("nachogit.cloneFolder")).toBe("/work");
   });

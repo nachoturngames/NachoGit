@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::cli::{self, Access, Cancelled};
 
@@ -19,6 +19,56 @@ pub struct Progress {
     pub percent: Option<u8>,
 }
 
+/// How many commits of each branch [`Amount::Latest`] gets.
+const LATEST: &str = "--depth=50";
+
+/// How much of a repository to clone.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Amount {
+    #[default]
+    Everything,
+    /// Every commit, but only the files checked out. Git gets an older
+    /// version of a file from the remote when something asks for it.
+    FilesWhenNeeded,
+    /// The latest commits of each branch. The rest can be fetched later (see
+    /// [`deepen`]).
+    Latest,
+}
+
+impl Amount {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Amount::Everything => &[],
+            Amount::FilesWhenNeeded => &["--filter=blob:none"],
+            // Alone, --depth gets only the default branch, and keeps every
+            // later fetch to it.
+            Amount::Latest => &[LATEST, "--no-single-branch"],
+        }
+    }
+}
+
+/// Gets the commits a clone of only the latest ones left out.
+pub fn deepen(dir: &Path) -> Result<()> {
+    let shallow = cli::read(dir, &["rev-parse", "--is-shallow-repository"])?;
+    if shallow.trim_ascii() != b"true" {
+        return Ok(());
+    }
+    // Says no to --all. The remote it was cloned from is the one that has
+    // the rest, whatever it's called by now.
+    let remotes = cli::read(dir, &["remote"])?;
+    let remotes = String::from_utf8_lossy(&remotes);
+    let Some(remote) = remotes
+        .lines()
+        .find(|r| *r == "origin")
+        .or_else(|| remotes.lines().next())
+    else {
+        bail!("this repository has no remote to get the rest from");
+    };
+    cli::network(dir, Access::Write, &["fetch", "--unshallow", remote])?;
+    Ok(())
+}
+
 /// Clones `url` into a new folder `name` inside `parent`, reporting git's
 /// progress as it goes, and returns the new repository's path. Setting
 /// `cancel` stops the clone. On failure or cancel, a folder the clone
@@ -27,6 +77,7 @@ pub fn clone(
     url: &str,
     parent: &Path,
     name: &str,
+    amount: Amount,
     mut progress: impl FnMut(Progress),
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
@@ -42,22 +93,20 @@ pub fn clone(
     let (_claim, dest, existed) = Claim::take(parent, name)?;
     let name = name.trim();
 
+    let mut args = vec!["clone"];
+    args.extend(amount.args());
+    // `--` keeps a URL from being read as an option.
+    args.extend(["--", url, name]);
     let mut last = None;
-    let result = cli::network_watched(
-        parent,
-        Access::Write,
-        // `--` keeps a URL from being read as an option.
-        &["clone", "--", url, name],
-        &mut |stderr| {
-            if let Some(now) = last_progress(stderr)
-                && last.as_ref() != Some(&now)
-            {
-                progress(now.clone());
-                last = Some(now);
-            }
-            !cancel.load(Ordering::Relaxed)
-        },
-    );
+    let result = cli::network_watched(parent, Access::Write, &args, &mut |stderr| {
+        if let Some(now) = last_progress(stderr)
+            && last.as_ref() != Some(&now)
+        {
+            progress(now.clone());
+            last = Some(now);
+        }
+        !cancel.load(Ordering::Relaxed)
+    });
     match result {
         Ok(_) => Ok(dest),
         Err(e) => {
@@ -219,6 +268,7 @@ mod tests {
 
     use super::*;
     use crate::git::test_support::{commit, git, temp_repo};
+    use crate::git::{diff, repo};
 
     fn source(name: &str) -> PathBuf {
         let dir = temp_repo(name);
@@ -234,6 +284,7 @@ mod tests {
             src.to_str().unwrap(),
             &parent,
             "copy",
+            Amount::Everything,
             |_| {},
             &AtomicBool::new(false),
         )
@@ -255,18 +306,31 @@ mod tests {
         fs::write(parent.join("taken/keep.txt"), "keep\n").unwrap();
         let none = AtomicBool::new(false);
         let url = src.to_str().unwrap();
-        let err = clone(url, &parent, "taken", |_| {}, &none)
+        let err = clone(url, &parent, "taken", Amount::Everything, |_| {}, &none)
             .unwrap_err()
             .to_string();
         assert!(err.contains("already exists"), "{err}");
         assert!(parent.join("taken/keep.txt").exists());
         for bad in ["", "..", "a/b"] {
-            assert!(clone(url, &parent, bad, |_| {}, &none).is_err(), "{bad:?}");
+            assert!(
+                clone(url, &parent, bad, Amount::Everything, |_| {}, &none).is_err(),
+                "{bad:?}"
+            );
         }
-        assert!(clone("--upload-pack=x", &parent, "x", |_| {}, &none).is_err());
+        assert!(
+            clone(
+                "--upload-pack=x",
+                &parent,
+                "x",
+                Amount::Everything,
+                |_| {},
+                &none
+            )
+            .is_err()
+        );
         // An empty folder is fine, and kept.
         fs::create_dir(parent.join("empty")).unwrap();
-        clone(url, &parent, "empty", |_| {}, &none).unwrap();
+        clone(url, &parent, "empty", Amount::Everything, |_| {}, &none).unwrap();
         let _ = fs::remove_dir_all(&src);
         let _ = fs::remove_dir_all(&parent);
     }
@@ -280,6 +344,7 @@ mod tests {
             parent.join("missing").to_str().unwrap(),
             &parent,
             "nope",
+            Amount::Everything,
             |_| {},
             &none,
         )
@@ -290,17 +355,31 @@ mod tests {
         assert!(!parent.join("nope").exists());
 
         let cancel = AtomicBool::new(true);
-        let err = clone(src.to_str().unwrap(), &parent, "stopped", |_| {}, &cancel)
-            .unwrap_err()
-            .to_string();
+        let err = clone(
+            src.to_str().unwrap(),
+            &parent,
+            "stopped",
+            Amount::Everything,
+            |_| {},
+            &cancel,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("cancelled"), "{err}");
         assert!(!parent.join("stopped").exists());
 
         // A folder that was already there is kept, and emptied again.
         fs::create_dir(parent.join("kept")).unwrap();
-        let err = clone(src.to_str().unwrap(), &parent, "kept", |_| {}, &cancel)
-            .unwrap_err()
-            .to_string();
+        let err = clone(
+            src.to_str().unwrap(),
+            &parent,
+            "kept",
+            Amount::Everything,
+            |_| {},
+            &cancel,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("cancelled"), "{err}");
         assert!(is_empty_dir(&parent.join("kept")));
         let _ = fs::remove_dir_all(&src);
@@ -314,7 +393,7 @@ mod tests {
         let url = missing.to_str().unwrap();
         let none = AtomicBool::new(false);
         let busy = |name: &str| {
-            let err = clone(url, &parent, name, |_| {}, &none)
+            let err = clone(url, &parent, name, Amount::Everything, |_| {}, &none)
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("already being cloned"), "{name:?}: {err}");
@@ -349,5 +428,76 @@ mod tests {
         assert_eq!(p.text, "Enumerating objects: 5, done.");
         assert_eq!(p.percent, None);
         assert_eq!(last_progress(b""), None);
+    }
+
+    /// Clones `src` as from a server: git copies everything from a path.
+    fn clone_some(src: &Path, parent: &Path, amount: Amount) -> PathBuf {
+        git(src, &["config", "uploadpack.allowFilter", "true"]);
+        git(src, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let url = format!("file://{}", src.display());
+        let none = AtomicBool::new(false);
+        clone(&url, parent, "copy", amount, |_| {}, &none).unwrap()
+    }
+
+    #[test]
+    fn clones_the_latest_commits_and_gets_the_rest_later() {
+        let src = temp_repo("clone-src-shallow");
+        for i in 0..55 {
+            commit(&src, "a.txt", &format!("{i}\n"), "change", 1_000 + i);
+        }
+        git(&src, &["branch", "other", "HEAD~1"]);
+        let parent = temp_repo("clone-parent-shallow");
+        let dest = clone_some(&src, &parent, Amount::Latest);
+        let snapshot = repo::load(&dest).unwrap();
+        assert!(snapshot.shallow);
+        assert!(snapshot.commits.len() < 55, "{}", snapshot.commits.len());
+        assert!(snapshot.refs.iter().any(|r| r.short == "origin/other"));
+
+        deepen(&dest).unwrap();
+        let snapshot = repo::load(&dest).unwrap();
+        assert!(!snapshot.shallow);
+        assert_eq!(snapshot.commits.len(), 55);
+        // Nothing left to get.
+        deepen(&dest).unwrap();
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn older_files_come_when_they_are_needed() {
+        let src = temp_repo("clone-src-partial");
+        let text: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        commit(&src, "a.txt", &text, "first", 1_000);
+        // Renamed and changed, which takes both versions to see.
+        git(&src, &["mv", "a.txt", "b.txt"]);
+        commit(&src, "b.txt", &format!("{text}more\n"), "second", 2_000);
+        commit(&src, "b.txt", &format!("{text}other\n"), "third", 3_000);
+        let parent = temp_repo("clone-parent-partial");
+        let dest = clone_some(&src, &parent, Amount::FilesWhenNeeded);
+        let missing = || {
+            let args = ["rev-list", "--objects", "--all", "--missing=print"];
+            let out = git(&dest, &args);
+            out.lines().filter(|l| l.starts_with('?')).count()
+        };
+        assert_eq!(missing(), 2);
+
+        let snapshot = repo::load(&dest).unwrap();
+        assert_eq!(snapshot.commits.len(), 3);
+        assert!(!snapshot.shallow);
+        let second = &snapshot.commits[1].id;
+        // Without its remote, the files are listed as far as they're known.
+        let away = src.with_extension("away");
+        fs::rename(&src, &away).unwrap();
+        let files = repo::commit_details(&dest, second).unwrap().files.unwrap();
+        assert_eq!(files.len(), 2, "{files:?}");
+        fs::rename(&away, &src).unwrap();
+
+        let files = repo::commit_details(&dest, second).unwrap().files.unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].old_path.as_deref(), Some("a.txt"));
+        diff::commit_file(&dest, second, "b.txt", Some("a.txt"), false).unwrap();
+        assert_eq!(missing(), 0);
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&parent);
     }
 }

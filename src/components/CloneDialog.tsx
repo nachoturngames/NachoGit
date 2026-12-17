@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { checkCloneTarget, homeFolder, pickCloneFolder } from "../api";
 import { joinPath, lastCloneFolder, rememberCloneFolder, repoNameFromUrl } from "../lib/clone";
-import type { CloneJob } from "../types";
+import type { CloneAmount, CloneJob } from "../types";
 import { useModal } from "./useModal";
 
 interface Props {
@@ -12,12 +12,19 @@ interface Props {
   onClose: () => void;
 }
 
+const AMOUNT_NOTES: Record<Exclude<CloneAmount, "everything">, string> = {
+  filesWhenNeeded:
+    "Faster for a large repository. Looking at an old change fetches its files, so that takes a connection.",
+  latest: "The fastest. Gets the last 50 commits of each branch; you can get the rest later from the status bar.",
+};
+
 /** Asks what to clone and where. The clone itself runs in a tab, not here. */
 export function CloneDialog({ initial = {}, onClone, onClose }: Props) {
   const [url, setUrl] = useState(initial.url ?? "");
   const [parent, setParent] = useState<string | null>(initial.parent ?? lastCloneFolder());
   // The folder name follows the URL until it's edited.
   const [name, setName] = useState<string | null>(initial.name ?? null);
+  const [amount, setAmount] = useState<CloneAmount>(initial.amount ?? "everything");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -62,7 +69,7 @@ export function CloneDialog({ initial = {}, onClone, onClose }: Props) {
     }
     rememberCloneFolder(parent);
     onClose();
-    onClone({ url: url.trim(), parent, name: folderName });
+    onClone({ url: url.trim(), parent, name: folderName, amount });
   }
 
   return (
@@ -122,6 +129,15 @@ export function CloneDialog({ initial = {}, onClone, onClose }: Props) {
             disabled={busy}
           />
         </label>
+        <label className="dialog-field">
+          <span>What to get</span>
+          <select value={amount} onChange={(e) => setAmount(e.target.value as CloneAmount)} disabled={busy}>
+            <option value="everything">The whole history</option>
+            <option value="filesWhenNeeded">Every commit, older files only when needed</option>
+            <option value="latest">Only the latest commits</option>
+          </select>
+        </label>
+        {amount !== "everything" && <div className="dialog-message muted">{AMOUNT_NOTES[amount]}</div>}
         {ready && parent !== null && (
           <div className="dialog-message muted">
             Creates <code>{joinPath(parent, folderName)}</code>

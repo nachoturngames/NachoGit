@@ -72,6 +72,8 @@ export interface CommandContext {
   addRemote: () => void;
   /** Lists commits nothing points to any more. */
   recover: () => void;
+  /** Gets the rest of the history; null when it's all here. */
+  deepen: (() => void) | null;
   /** Asks for a branch, tag or commit to compare what's checked out with. */
   compare: () => void;
   /** Starts a pull request from the branch checked out, unless something's in the way; null if there's nowhere to. */
@@ -253,6 +255,18 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         terms: ["reflog", "dropped stash", "deleted branch"],
         run: ctx.recover,
       },
+      ...(ctx.deepen
+        ? [
+            {
+              key: "deepen",
+              kind: "command" as const,
+              label: "Get the rest of the history",
+              terms: ["shallow", "unshallow"],
+              disabled: notIdle,
+              run: ctx.deepen,
+            },
+          ]
+        : []),
       { key: "reload", kind: "command", label: "Reload the repository", disabled: notIdle, run: ctx.reload },
       {
         key: "worktree",

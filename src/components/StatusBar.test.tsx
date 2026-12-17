@@ -67,3 +67,15 @@ describe("StatusBar fetching", () => {
     expect(button).toHaveAttribute("title", expect.stringContaining("could not resolve host"));
   });
 });
+
+describe("StatusBar in a clone of the latest commits", () => {
+  it("offers to get the rest, and only there", async () => {
+    const user = userEvent.setup();
+    const onDeepen = vi.fn();
+    const { rerender } = render(<StatusBar {...quiet} status={status({})} onDeepen={onDeepen} />);
+    expect(screen.queryByRole("button", { name: /Get the rest/ })).toBeNull();
+    rerender(<StatusBar {...quiet} repo={{ ...repo, shallow: true }} status={status({})} onDeepen={onDeepen} />);
+    await user.click(screen.getByRole("button", { name: /Get the rest/ }));
+    expect(onDeepen).toHaveBeenCalledOnce();
+  });
+});
