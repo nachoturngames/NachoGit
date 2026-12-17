@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 
 use super::cli::{self, Access};
+use super::rebase;
 
 /// Lost commits listed at most.
 const MAX_LISTED: usize = 200;
@@ -126,7 +127,11 @@ pub fn lost(dir: &Path, deep: bool, going: &mut dyn FnMut() -> bool) -> Result<L
         }
     };
     let text = String::from_utf8_lossy(&log);
-    let entries: HashMap<String, Entry> = text.split('\0').filter_map(parse).collect();
+    let entries: HashMap<String, Entry> = text
+        .split('\0')
+        .filter_map(parse)
+        .filter(|(_, e)| e.summary != rebase::STAGED)
+        .collect();
 
     // What another lost commit builds on comes back along with that one. Not
     // with a stash, though: putting that back doesn't put back the commit it
