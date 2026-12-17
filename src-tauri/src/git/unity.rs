@@ -74,13 +74,22 @@ fn script_path(common: &Path) -> PathBuf {
 }
 
 /// On, with a tool that's still there: updating Unity removes the old one.
+/// Not with a script or command that isn't what it would be now, either.
 fn is_on(dir: &Path) -> Result<bool> {
     let common = common_dir(dir)?;
     let attributes = fs::read_to_string(common.join("info/attributes")).unwrap_or_default();
     let script = fs::read_to_string(script_path(&common)).unwrap_or_default();
     let tool = script.lines().find_map(|l| l.strip_prefix("# tool: "));
-    Ok(attributes.lines().any(|l| l == ATTRIBUTES_NOTE)
-        && tool.is_some_and(|t| Path::new(t).is_file()))
+    let current =
+        tool.is_some_and(|t| Path::new(t).is_file() && script == self::script(t.as_ref()));
+    if !current || !attributes.lines().any(|l| l == ATTRIBUTES_NOTE) {
+        return Ok(false);
+    }
+    let key = format!("merge.{DRIVER}.driver");
+    // Exit code 1: not set.
+    let args = ["config", "--local", "--get", &key];
+    let command = cli::run(dir, Access::Read, &args, None, &[1])?;
+    Ok(String::from_utf8_lossy(&command).trim() == COMMAND)
 }
 
 /// The version of Unity a project was last opened with. It ends up in a path,
@@ -182,7 +191,11 @@ fn slashed(path: &Path) -> String {
 
 /// What git runs to merge a scene or prefab. Unity's tool can settle every
 /// conflict for one side, so running it for each leaves the two different
-/// only where there really is one, and those places get conflict markers. A
+/// only where there really is one, and those places get conflict markers.
+///
+/// The tool lets an object that one side deleted and the other changed go
+/// without a word, depending on which side is which, so it's only taken at
+/// its word when it says the same both ways. Everything it isn't sure of, a
 /// file it can't read (binary, or a Git LFS pointer), or a tool that's gone,
 /// leaves git's own merge.
 fn script(tool: &Path) -> String {
@@ -200,33 +213,81 @@ case "$5" in ""|%*) ours=ours ;; *) ours=$5 ;; esac
 case "$6" in ""|%*) theirs=theirs ;; *) theirs=$6 ;; esac
 mine="$2.nachogit-mine"
 other="$2.nachogit-other"
-clean_up() {{ rm -f "$mine" "$other"; }}
+none="$2.nachogit-none"
+clean_up() {{ rm -f "$mine" "$other" "$none"; }}
 trap clean_up EXIT
+cr=$(printf '\r')
+crlf=
+case "$(head -n 1 "$2")" in *"$cr") crlf=1 ;; esac
 
 by_git() {{
   git merge-file --marker-size="$size" -L "$ours" -L ancestor -L "$theirs" "$2" "$1" "$3"
-  [ $? -eq 0 ] && exit 0
+  [ $? -eq 0 ] && [ -z "$unsure" ] && exit 0
   exit 1
 }}
 
+# The tool writes plain line endings. Above 128, git says it couldn't merge.
+keep() {{
+  if [ -n "$crlf" ]; then
+    awk '{{ sub(/\r$/, ""); printf "%s\r\n", $0 }}' "$mine" > "$2" || exit 129
+  else
+    cat "$mine" > "$2" || exit 129
+  fi
+}}
+
+# Whether an object of the ancestor is in only one of the two.
+deleted_once() {{
+  awk '
+    FNR == 1 {{ side++ }}
+    /^--- !u!/ {{ sub(/\r$/, "", $3); has[side, $3] = 1; if (side == 1) all[$3] = 1 }}
+    END {{ for (id in all) if (((2, id) in has) != ((3, id) in has)) exit 1; exit 0 }}
+  ' "$1" "$2" "$3" && return 1
+  return 0
+}}
+
+# The order of objects and of entries in a list can differ between the two ways.
+same() {{ [ "$(sort "$mine" | cksum)" = "$(sort "$other" | cksum)" ]; }}
+
+unsure=
 [ -x "$tool" ] || by_git "$@"
 "$tool" merge -r -h --force --fallback none "$1" "$3" "$2" "$mine" >/dev/null 2>&1
-case $? in
-  0) [ -s "$mine" ] || by_git "$@"; cat "$mine" > "$2"; exit 0 ;;
-  2) ;;
+first=$?
+case $first in
+  0) "$tool" merge -r -h --force --fallback none "$1" "$2" "$3" "$other" >/dev/null 2>&1 ;;
+  2) "$tool" merge -l -h --force --fallback none "$1" "$3" "$2" "$other" >/dev/null 2>&1 ;;
+  # Objects that each make sense but not together, such as a component without
+  # one it needs. Text that merges is no sign that it's all right.
+  3) unsure=1; by_git "$@" ;;
   *) by_git "$@" ;;
 esac
-"$tool" merge -l -h --force --fallback none "$1" "$3" "$2" "$other" >/dev/null 2>&1
-[ $? -eq 2 ] && [ -s "$mine" ] && [ -s "$other" ] || by_git "$@"
-git merge-file --marker-size="$size" -L "$ours" -L ancestor -L "$theirs" "$mine" "$1" "$other"
+second=$?
+[ $second -eq 3 ] && unsure=1
+[ $first -eq $second ] && [ -s "$mine" ] && [ -s "$other" ] || by_git "$@"
+if [ $first -eq 0 ]; then
+  same || by_git "$@"
+  keep "$@"
+  exit 0
+fi
+# It leaves half of such an object in both, so neither is a side to pick.
+deleted_once "$@" && by_git "$@"
+# Both have every change that doesn't conflict, so there's no ancestor to
+# compare with: where one is as it was, that's its answer to the conflict.
+: > "$none"
+git -c merge.conflictStyle=merge merge-file --marker-size="$size" \
+  -L "$ours" -L ancestor -L "$theirs" "$mine" "$none" "$other"
 found=$?
 # No place left to show for the conflict there is, or none to be had.
 [ $found -gt 0 ] && [ $found -lt 128 ] || by_git "$@"
-cat "$mine" > "$2"
+keep "$@"
 exit 1
 "#
     )
 }
+
+/// The command in git's config. The script is looked up from where the
+/// repository is now: if git can't find it, it keeps our side and calls that
+/// a conflict, without markers, and their changes would be lost unseen.
+const COMMAND: &str = r#"s="$(git rev-parse --git-common-dir)/nachogit-unity-merge.sh"; if [ -f "$s" ]; then sh "$s" %O %A %B %L %X %Y; else git merge-file --marker-size=%L %A %O %B; fi"#;
 
 /// Merges scenes and prefabs with Unity's tool from here on, in this
 /// repository on this computer: nothing to commit, and no one else is asked
@@ -244,7 +305,6 @@ fn set_up(dir: &Path, tool: &Path) -> Result<()> {
     let common = common_dir(dir)?;
     let path = script_path(&common);
     fs::write(&path, script(tool)).with_context(|| format!("couldn't write {}", path.display()))?;
-    let driver = format!("sh {} %O %A %B %L %X %Y", sh_quote(&slashed(&path)));
     let name = format!("merge.{DRIVER}.name");
     cli::write(
         dir,
@@ -252,7 +312,7 @@ fn set_up(dir: &Path, tool: &Path) -> Result<()> {
         None,
     )?;
     let key = format!("merge.{DRIVER}.driver");
-    cli::write(dir, &["config", "--local", &key, &driver], None)?;
+    cli::write(dir, &["config", "--local", &key, COMMAND], None)?;
 
     let mut lines = other_attributes(&common)?;
     lines.push(ATTRIBUTES_NOTE.to_owned());
@@ -621,5 +681,97 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `main` and `theirs`, each with their own version of a scene.
+    fn versions(name: &str, base: &str, ours: &str, theirs: &str) -> PathBuf {
+        let dir = temp_repo(name);
+        git(&dir, &["config", "core.autocrlf", "false"]);
+        commit(&dir, "Main.unity", &format!("{HEAD}{base}"), "base", 1);
+        git(&dir, &["switch", "-q", "-c", "theirs"]);
+        commit(&dir, "Main.unity", &format!("{HEAD}{theirs}"), "theirs", 2);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "Main.unity", &format!("{HEAD}{ours}"), "ours", 3);
+        dir
+    }
+
+    /// The tool calls it merged when we're the ones who deleted it.
+    #[test]
+    fn deleting_what_the_other_side_changed_is_a_conflict() {
+        let Some(tool) = tool() else { return };
+        let (lamp, door) = (object(300, "Lamp", 1), object(200, "Door", 1));
+        let both = format!("{door}{lamp}");
+        let moved = format!("{}{lamp}", object(200, "Door", 9));
+        for (name, ours, theirs) in [
+            ("unity-we-delete", &lamp, &moved),
+            ("unity-they-delete", &moved, &lamp),
+        ] {
+            let dir = versions(name, &both, ours, theirs);
+            set_up(&dir, &tool).unwrap();
+            assert!(!merge(&dir), "{name}");
+            let text = fs::read_to_string(dir.join("Main.unity")).unwrap();
+            assert!(text.contains("<<<<<<<") && text.contains("x: 9"), "{text}");
+        }
+    }
+
+    #[test]
+    fn each_side_of_a_conflict_is_whole() {
+        let Some(tool) = tool() else { return };
+        let base = format!("{}{}", object(200, "Door", 1), object(300, "Lamp", 1));
+        let ours = format!("{}{}", object(200, "Gate", 5), object(300, "Lamp", 1));
+        let theirs = format!("{}{}", object(200, "Hatch", 1), object(300, "Lamp", 7));
+        let dir = versions("unity-sides", &base, &ours, &theirs);
+        set_up(&dir, &tool).unwrap();
+        assert!(!merge(&dir));
+        let text = fs::read_to_string(dir.join("Main.unity")).unwrap();
+        // What doesn't clash is merged, and outside the markers.
+        assert!(
+            text.contains("<<<<<<< HEAD\n  m_Name: Gate\n=======\n  m_Name: Hatch\n>>>>>>> theirs"),
+            "{text}"
+        );
+        assert_eq!(text.matches("x: 5,").count(), 1);
+        assert_eq!(text.matches("x: 7,").count(), 1);
+        assert_eq!(text.matches("<<<<<<<").count(), 1);
+    }
+
+    #[test]
+    fn keeps_windows_line_endings() {
+        let Some(tool) = tool() else { return };
+        let crlf = |text: String| text.replace('\n', "\r\n");
+        let dir = temp_repo("unity-crlf");
+        git(&dir, &["config", "core.autocrlf", "false"]);
+        let scene = |name: &str, x| crlf(format!("{HEAD}{}", object(200, name, x)));
+        commit(&dir, "Main.unity", &scene("Door", 1), "base", 1);
+        git(&dir, &["switch", "-q", "-c", "theirs"]);
+        commit(&dir, "Main.unity", &scene("Door", 5), "theirs", 2);
+        git(&dir, &["switch", "-q", "main"]);
+        commit(&dir, "Main.unity", &scene("Gate", 1), "ours", 3);
+        set_up(&dir, &tool).unwrap();
+        assert!(merge(&dir));
+        let text = fs::read_to_string(dir.join("Main.unity")).unwrap();
+        assert_eq!(text, scene("Gate", 5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn still_merges_after_the_repository_moved() {
+        let dir = scenes("unity-moved", 1, 2);
+        set_up(&dir, Path::new("/nowhere/UnityYAMLMerge")).unwrap();
+        let moved = dir.with_file_name("nachogit-test-100%Assets it's moved");
+        let _ = fs::remove_dir_all(&moved);
+        fs::rename(&dir, &moved).unwrap();
+        let conflict = || {
+            assert!(!merge(&moved));
+            let text = fs::read_to_string(moved.join("Assets/Main.unity")).unwrap();
+            assert!(
+                text.contains("<<<<<<<") && text.contains("Friend"),
+                "{text}"
+            );
+            git(&moved, &["merge", "--abort"]);
+        };
+        conflict();
+        fs::remove_file(script_path(&moved.join(".git"))).unwrap();
+        conflict();
+        let _ = fs::remove_dir_all(&moved);
     }
 }

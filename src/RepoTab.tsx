@@ -308,7 +308,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [submoduleDialog, setSubmoduleDialog] = useState(false);
   const [remoteDialog, setRemoteDialog] = useState(false);
   const [identity, setIdentityShown] = useState<{ path: string; now: Identity } | null>(null);
-  const [locks, setLocks] = useState<{ path: string; list: FileLock[] } | null>(null);
+  const [locks, setLocks] = useState<{ path: string; remote: string; list: FileLock[] } | null>(null);
+  const [lfsFiles, setLfsFiles] = useState<Set<string> | null>(null);
   const [identityDialog, setIdentityDialog] = useState(false);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
@@ -704,29 +705,51 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     };
   }, [repo, selectedId]);
 
-  // Read again each time the changes are shown, as it can be set from outside.
-  const committingIn = wipSelected ? repo?.path : undefined;
+  // Read again with each refresh while the changes are shown, as it can be set from outside.
+  const committingIn = wipSelected ? repo : null;
   const loadIdentity = useCallback(async (path: string) => {
     const now = await readIdentity(path).catch(() => null);
     if (path === activePath.current) setIdentityShown(now && { path, now });
   }, []);
   useEffect(() => {
-    if (committingIn) void loadIdentity(committingIn);
+    if (committingIn) void loadIdentity(committingIn.path);
   }, [committingIn, loadIdentity]);
 
   // Locks live on the remote, so they're read again after each fetch. One
   // without any support for them is no error: it just has none.
   const lfsReady = repo?.lfs.state === "ready" ? repo.path : undefined;
+  // Git LFS asks the remote of the branch that's checked out.
+  const lfsRemote = repo?.refs.find((r) => r.kind === "local" && r.short === repo.headBranch)?.upstream?.split("/")[0];
+  const locksOf = useRef("");
+  locksOf.current = lfsRemote ?? "";
+  const lockReads = useRef(0);
   const loadLocks = useCallback(async (path: string) => {
+    const read = ++lockReads.current;
+    const remote = locksOf.current;
     const list = await listLocks(path).catch(() => null);
-    // Out of reach for now, so what was known still stands.
-    if (list && path === activePath.current) setLocks({ path, list });
+    // Out of reach for now, so what was known still stands. An answer to an
+    // earlier question may be from before something was locked.
+    if (list && read === lockReads.current && path === activePath.current) setLocks({ path, remote, list });
   }, []);
   const { lastFetch } = autoFetch;
   useEffect(() => {
     if (lfsReady) void loadLocks(lfsReady);
-  }, [lfsReady, lastFetch, loadLocks]);
-  const locksHere = locks && locks.path === lfsReady ? locks.list : NO_LOCKS;
+  }, [lfsReady, lfsRemote, lastFetch, loadLocks]);
+  const locksHere = locks && locks.path === lfsReady && locks.remote === (lfsRemote ?? "") ? locks.list : NO_LOCKS;
+
+  // Which files are stored with LFS, as git sees it: a pattern can be more than `*.psd`.
+  const lfsHead = repo?.headId;
+  useEffect(() => {
+    setLfsFiles(null);
+    if (!lfsReady) return;
+    let current = true;
+    lockableFiles(lfsReady)
+      .then((files) => current && setLfsFiles(new Set(files)))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [lfsReady, lfsHead]);
 
   const unity = useUnity(repo?.path, repo?.headId ?? null, status);
 
@@ -746,7 +769,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
-      if (row === undefined) return;
+      if (row === undefined) {
+        // The parent of a lost commit is often lost as well.
+        setRecovering((r) => r && { id: commitId });
+        return;
+      }
       closeSide();
       setRecovering(null);
       setSelected(row);
@@ -810,10 +837,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!dirty) return;
     closeSide();
     setRecovering(null);
-    if (!wipSelected) {
-      setWipSelected(true);
-      setDiffTarget(null);
-    }
+    // A file of a comparison isn't one of these changes.
+    setDiffTarget((t) => (wipSelected && t?.kind !== "range" ? t : null));
+    setWipSelected(true);
     setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
     setSummaryFocus((n) => n + 1);
   }
@@ -2185,7 +2211,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         },
         "separator",
         ...(entry ? changedFileItems(actionHost(repo), entry) : []),
-        ...(repo.lfs.state === "ready" && (trackedWith || lock)
+        ...(repo.lfs.state === "ready" && (trackedWith || lock || lfsFiles?.has(file.file))
           ? lockItems(actionHost(repo), file.file, lock, () => loadLocks(repo.path))
           : []),
         {
@@ -2219,18 +2245,22 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function compareWith(head: CompareSide) {
     if (!repo) return;
     const { path, refs } = repo;
+    // A branch and a tag can have the same name; those are told apart as git does.
+    const count = new Map<string, number>();
+    for (const r of refs) count.set(r.short, (count.get(r.short) ?? 0) + 1);
+    const nameOf = (r: RefInfo) => (count.get(r.short) === 1 ? r.short : r.name.replace(/^refs\//, ""));
     openDialog({
       title: `Compare ${head.label}`,
       message: `Shows the commits and changes in ${head.label} that the other one doesn't have.`,
       input: {
         value: "",
         placeholder: "Branch, tag or commit",
-        suggestions: refs.map((r) => r.short).filter((name) => name !== head.label),
+        suggestions: refs.filter((r) => r.name !== head.rev).map(nameOf),
       },
       confirmLabel: "Compare",
       onConfirm: async (value) => {
         const label = value.trim();
-        const ref = refs.find((r) => r.short === label);
+        const ref = refs.find((r) => nameOf(r) === label) ?? refs.find((r) => r.short === label);
         const base = { rev: ref?.name ?? label, label };
         try {
           await compare(path, base.rev, head.rev, false);
@@ -2301,6 +2331,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
   // ---------- Lost commits ----------
 
+  // What decides whether something is lost. These are made anew with every refresh, and looking again
+  // can take minutes, so only when one is different.
+  const lostVersion = useMemo(
+    () => JSON.stringify([repo?.headId, repo?.refs.map((r) => [r.name, r.target]), repo?.stashes.map((s) => s.id)]),
+    [repo],
+  );
+
   function showLost() {
     setMenu(null);
     setDiffTarget(null);
@@ -2364,7 +2401,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   async function lockAFile() {
     if (!repo) return;
     const { path } = repo;
-    const files = await lockableFiles(path).catch(() => []);
+    const files = await lockableFiles(path).catch((): string[] => []);
     if (path !== activePath.current) return;
     openDialog({
       title: "Lock a file",
@@ -2374,14 +2411,15 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       confirmLabel: "Lock",
       onConfirm: (value) =>
         withLock("Locking…", async () => {
+          const file = files.includes(value) ? value : value.trim();
           try {
-            await online((p) => lockFile(p, value.trim()))(path);
+            await online((p) => lockFile(p, file))(path);
           } catch (e) {
             return String(e);
           } finally {
             await loadLocks(path);
           }
-          setNotice(`Locked ${value.trim()}. Unlock it once your changes are pushed.`);
+          setNotice(`Locked ${file}. Unlock it once your changes are pushed.`);
         }),
     });
   }
@@ -3015,7 +3053,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   repoPath={repo.path}
                   // Keeps what it found while a diff is in front of it.
                   hidden={diffTarget !== null || fileView !== null}
-                  version={repo.refs}
+                  version={lostVersion}
                   stashes={repo.stashes}
                   picked={recovering.id}
                   onPick={pickLost}

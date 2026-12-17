@@ -23,9 +23,11 @@ export function useUnity(path: string | undefined, headId: string | null, status
     const now = await unityInfo(path).catch(() => null);
     setInfo({ path, now });
   }, []);
+  // A project is known by a file git has, so one being added shows up once that's staged.
+  const adding = status?.staged.some((e) => e.path.endsWith("ProjectSettings/ProjectVersion.txt")) ?? false;
   useEffect(() => {
     if (path) void reload(path);
-  }, [path, headId, reload]);
+  }, [path, headId, adding, reload]);
 
   // A late answer about another repository is left out.
   const here = info && info.path === path ? info.now : null;

@@ -21,6 +21,9 @@ pub struct Comparison {
     pub to: String,
     /// The two have no commit in common, as far as this clone knows.
     pub unrelated: bool,
+    /// This clone doesn't have every commit, so they may have one after all,
+    /// and the counts may be off.
+    pub shallow: bool,
     /// Commits `head` has and `base` doesn't, newest first.
     pub commits: Vec<Commit>,
     /// How many of those there are in all.
@@ -49,6 +52,9 @@ pub fn compare(dir: &Path, base: &str, head: &str, direct: bool) -> Result<Compa
     let out = cli::run(dir, Access::Read, &["merge-base", &base, &head], None, &[1])?;
     let split = String::from_utf8_lossy(&out).trim().to_owned();
     let unrelated = split.is_empty();
+
+    let shallow = cli::read(dir, &["rev-parse", "--is-shallow-repository"])?;
+    let shallow = shallow.trim_ascii() == b"true";
 
     let count = cli::read(
         dir,
@@ -95,6 +101,7 @@ pub fn compare(dir: &Path, base: &str, head: &str, direct: bool) -> Result<Compa
         from,
         to: head,
         unrelated,
+        shallow,
         commits,
         ahead,
         behind,
@@ -184,5 +191,17 @@ mod tests {
         for rev in ["", "--all", "nope", "HEAD:shared.txt"] {
             assert!(compare(&dir, "main", rev, false).is_err(), "{rev}");
         }
+    }
+
+    #[test]
+    fn says_when_the_clone_is_shallow() {
+        let dir = split("compare-shallow");
+        git(&dir, &["config", "log.showSignature", "true"]);
+        assert!(!compare(&dir, "main", "dev", false).unwrap().shallow);
+        // As if only the latest commit of each had been fetched.
+        let tips = git(&dir, &["rev-parse", "main", "dev"]);
+        std::fs::write(dir.join(".git/shallow"), format!("{tips}\n")).unwrap();
+        let c = compare(&dir, "main", "dev", false).unwrap();
+        assert!(c.shallow && c.unrelated);
     }
 }

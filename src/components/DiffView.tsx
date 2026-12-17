@@ -115,6 +115,8 @@ export function DiffView({
     setSelection(new Map());
     setAnchor(null);
   }, [fetchDiff, startRead]);
+  const latestReload = useRef(reload);
+  latestReload.current = reload;
 
   useEffect(() => {
     const accept = startRead();
@@ -206,7 +208,8 @@ export function DiffView({
           return String(e);
         }
         await onChanged();
-        await reload();
+        // Whitespace may have been turned on or off while this ran.
+        await latestReload.current();
       });
       if (problem) setError(problem);
     } finally {

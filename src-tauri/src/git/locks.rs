@@ -79,8 +79,8 @@ fn parse(out: &[u8]) -> Result<Vec<Lock>> {
 
 /// Locks `file`, so nobody else can push a change to it.
 pub fn lock(dir: &Path, file: &str) -> Result<()> {
-    let file = file.trim();
-    if file.is_empty() {
+    // A name can start or end with a space, so it's taken as it is.
+    if file.trim().is_empty() {
         bail!("enter the path of the file to lock");
     }
     cli::network(dir, Access::Write, &["lfs", "lock", "--", file])?;
