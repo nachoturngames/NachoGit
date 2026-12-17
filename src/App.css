@@ -4,6 +4,10 @@
   --panel: #1f2125;
   --toolbar: #22252a;
   --border: #2c2f36;
+  /* Between the parts of the window, where --border is too faint. */
+  --edge: #454a54;
+  --channel: #121316;
+  --grip: #8b909a;
   --hover: #262a30;
   --selected: #2d3440;
   --text: #e6e6e6;
@@ -121,6 +125,9 @@
   --panel: #f3f1ec;
   --toolbar: #ffffff;
   --border: #e3dfd6;
+  --edge: #c4beb1;
+  --channel: #e0dbd0;
+  --grip: #6b665d;
   --hover: #efebe3;
   --selected: #fbe8c0;
   --text: #1f1d1a;
@@ -274,14 +281,14 @@ code,
   min-height: 0;
   display: grid;
   /* PanelResizer sets --details-w. */
-  grid-template-columns: 220px minmax(0, 1fr) min(var(--details-w, 320px), 50vw);
+  grid-template-columns: 220px minmax(0, 1fr) 7px min(var(--details-w, 320px), 50vw);
   grid-template-rows: 52px auto minmax(0, 1fr) auto 26px;
   grid-template-areas:
-    "toolbar toolbar toolbar"
-    "banner banner banner"
-    "sidebar graph details"
-    "terminal terminal terminal"
-    "status status status";
+    "toolbar toolbar toolbar toolbar"
+    "banner banner banner banner"
+    "sidebar graph divider details"
+    "terminal terminal terminal terminal"
+    "status status status status";
 }
 
 .shell[hidden] {
@@ -306,7 +313,7 @@ code,
   gap: 12px;
   min-width: 0;
   padding: 0 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--edge);
   background: var(--toolbar);
 }
 
@@ -479,7 +486,7 @@ code,
   gap: 18px;
   min-width: 0;
   padding: 0 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--edge);
   background: var(--toolbar);
   color: var(--muted);
   font-size: 11px;
@@ -663,7 +670,7 @@ body.ref-dragging * {
   flex-direction: column;
   min-height: 0;
   background: var(--panel);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--edge);
 }
 
 .sidebar-filter {
@@ -902,9 +909,23 @@ body.ref-dragging * {
   z-index: 1;
 }
 
-.resize-handle:hover {
-  background: var(--brand);
-  opacity: 0.5;
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--edge);
+}
+
+.resize-handle:hover::after {
+  inset-block: 0;
+  background: var(--grip);
+}
+
+.resize-handle:active::after {
+  inset-block: 0;
+  background: var(--brand-fill);
 }
 
 .graph-body {
@@ -1026,7 +1047,6 @@ body.ref-dragging * {
   grid-area: details;
   padding: 12px 14px;
   background: var(--panel);
-  border-left: 1px solid var(--border);
   overflow: auto;
   user-select: text;
   -webkit-user-select: text;
@@ -1040,22 +1060,113 @@ body.ref-dragging * {
   color: var(--danger);
 }
 
-.details-id {
+/* A commit: only what's in the tab scrolls. */
+.commit-details {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 0 0;
+  overflow: hidden;
 }
 
 .details-summary {
-  margin: 8px 0;
+  display: -webkit-box;
+  flex: none;
+  margin: 0 16px 6px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.details-byline {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px 0 16px;
+  font-size: 12px;
+}
+
+.details-who {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.details-sha {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.details-sha:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.details-tabs {
+  display: flex;
+  flex: none;
+  gap: 20px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.details-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.details-tabs button:hover {
+  color: var(--text);
+}
+
+.details-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--brand-fill);
+  color: var(--text);
+}
+
+.details-tabs button:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.details-tab-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 16px 14px;
+  overflow: auto;
+}
+
+.details-tab-panel > p {
+  margin: 4px 0;
 }
 
 .details-body {
-  margin: 0;
+  margin: 2px 0 14px;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
@@ -1066,9 +1177,19 @@ body.ref-dragging * {
 .details-meta {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-  margin: 12px 0;
+  gap: 8px 16px;
+  margin: 2px 0;
   font-size: 12px;
+}
+
+.details-parents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.details-parents .link {
+  padding: 0;
 }
 
 .details-meta dt {
@@ -1139,6 +1260,54 @@ body.ref-dragging * {
   color: var(--muted);
 }
 
+/* What a commit or a comparison changed: the name first, and its folder under it. */
+.file-list.changed-files > .file-row {
+  align-items: baseline;
+  padding: 4px 8px;
+  margin: 0 -8px;
+}
+
+.changed-files .file-status {
+  width: 12px;
+  background: none;
+  font-size: 11px;
+  color: var(--mod);
+}
+
+.changed-files .file-status.added {
+  color: var(--add);
+}
+
+.changed-files .file-status.deleted {
+  color: var(--del);
+}
+
+.changed-files .file-status:is(.renamed, .copied) {
+  color: var(--ours);
+}
+
+.changed-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.changed-name,
+.changed-dir {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Right to left, so that it's the start that gets cut off. */
+.changed-dir {
+  direction: rtl;
+  text-align: left;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* ---------- CI ---------- */
 
 .ci-cell {
@@ -1204,6 +1373,20 @@ body.ref-dragging * {
 
 .ci-jobs p {
   margin: 0;
+}
+
+.details-tab-panel .ci-jobs .file-list li {
+  padding: 4px 0;
+}
+
+.ci-tab-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ci-tab-mark.failed {
+  color: var(--danger);
 }
 
 .ci-jobs p .link {
@@ -4263,19 +4446,50 @@ button.danger {
 
 /* ---------- Side panel resizing ---------- */
 
+/* A channel between two parts of the window, with dots to grab it by. */
+.panel-resizer,
+.terminal-resizer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--channel);
+}
+
 .panel-resizer {
-  grid-area: details;
-  justify-self: start;
+  grid-area: divider;
   z-index: 4;
-  width: 6px;
-  margin-left: -3px;
+  border-inline: 1px solid var(--edge);
   cursor: col-resize;
 }
 
-.panel-resizer:hover,
-body.resizing .panel-resizer {
-  background: var(--brand);
-  opacity: 0.5;
+.panel-resizer::after,
+.terminal-resizer::after {
+  content: "";
+  background: radial-gradient(circle, var(--grip) 1.5px, transparent 2px) center / 8px 8px;
+}
+
+.panel-resizer::after {
+  width: 5px;
+  height: 24px;
+  background-size: 5px 8px;
+}
+
+.terminal-resizer::after {
+  width: 24px;
+  height: 5px;
+  background-size: 8px 5px;
+}
+
+:is(.panel-resizer, .terminal-resizer):hover {
+  --grip: var(--text);
+  background: var(--edge);
+}
+
+body.resizing .panel-resizer,
+body.resizing-rows .terminal-resizer {
+  --grip: var(--on-brand);
+  border-color: var(--brand-fill);
+  background: var(--brand-fill);
 }
 
 body.resizing {
@@ -4343,24 +4557,15 @@ body.resizing {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-top: 1px solid var(--border);
   background: var(--bg);
 }
 
 .terminal-resizer {
-  position: absolute;
-  top: -3px;
-  right: 0;
-  left: 0;
+  flex: none;
   z-index: 5;
-  height: 6px;
+  height: 7px;
+  border-block: 1px solid var(--edge);
   cursor: row-resize;
-}
-
-.terminal-resizer:hover,
-body.resizing-rows .terminal-resizer {
-  background: var(--brand);
-  opacity: 0.5;
 }
 
 body.resizing-rows {

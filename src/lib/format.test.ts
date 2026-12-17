@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { initials, relativeTime, shortId } from "./format";
+import { initials, relativeTime, shortId, shortTime } from "./format";
+
+it("says when in short", () => {
+  const narrow = new Intl.RelativeTimeFormat(undefined, { style: "narrow" });
+  expect(shortTime(0, 18 * 3600)).toBe(narrow.format(-18, "hour"));
+  expect(shortTime(0, 30)).toBe(relativeTime(0, 30));
+});
 
 describe("relativeTime", () => {
   const now = 1_700_000_000;

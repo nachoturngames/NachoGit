@@ -25,7 +25,7 @@ export function ChangedFiles({ files, openPath, onOpen, onMenu }: Props) {
   const [shown, setShown] = useState(ROWS_PER_PAGE);
   const hidden = files.length - shown;
   return (
-    <ul className="file-list">
+    <ul className="file-list changed-files">
       {files.slice(0, shown).map((f) => {
         const slash = f.path.lastIndexOf("/");
         return (
@@ -37,9 +37,14 @@ export function ChangedFiles({ files, openPath, onOpen, onMenu }: Props) {
             title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
           >
             <span className={`file-status ${f.status}`}>{STATUS_LETTER[f.status]}</span>
-            <span className="file-path">
-              <span className="file-dir">{f.path.slice(0, slash + 1)}</span>
-              {f.path.slice(slash + 1)}
+            <span className="changed-file">
+              <span className="changed-name">{f.path.slice(slash + 1)}</span>
+              {slash > 0 && (
+                // Cut off at the start when it's long: the last folders tell the most.
+                <span className="changed-dir">
+                  <bdi>{f.path.slice(0, slash)}</bdi>
+                </span>
+              )}
             </span>
           </li>
         );

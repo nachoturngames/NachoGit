@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { RefInfo, RepoSnapshot } from "../types";
@@ -48,6 +48,31 @@ function renderGraph(props: Partial<React.ComponentProps<typeof CommitGraph>> = 
 }
 
 describe("CommitGraph", () => {
+  it("drops the id, then the author, when there's no room for them", () => {
+    let resized = () => {};
+    const before = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(report: ResizeObserverCallback) {
+        resized = () => report([], this);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    renderGraph();
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+    const columnsAt = (w: number) => {
+      width.mockReturnValue(w);
+      act(() => resized());
+      return ["Author", "Date", "Commit"].filter((c) => screen.queryByText(c));
+    };
+    expect(columnsAt(900)).toEqual(["Author", "Date", "Commit"]);
+    expect(columnsAt(680)).toEqual(["Author", "Date"]);
+    expect(columnsAt(560)).toEqual(["Date"]);
+    width.mockRestore();
+    globalThis.ResizeObserver = before;
+  });
+
   it("lists the refs a commit's badges have no room for", async () => {
     const user = userEvent.setup();
     const { onRefMenu, onCheckoutRef } = renderGraph();
