@@ -121,9 +121,23 @@ fn locate(known: &Known) -> Option<PathBuf> {
             endings
                 .iter()
                 .map(|ending| folder.join(format!("{command}{ending}")))
-                .find(|program| program.is_file())
+                .find(|program| runs(program))
         })
     })
+}
+
+/// Whether `program` is a file that may be run.
+#[cfg(unix)]
+fn runs(program: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    program
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn runs(program: &Path) -> bool {
+    program.is_file()
 }
 
 /// Opens the working copy of `path` in the editor `id`, or in the system's
@@ -208,6 +222,7 @@ pub fn ignore(dir: &Path, path: &str, what: Ignore) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e).context("couldn't read .gitignore"),
     };
+    let before = file.exists().then(|| text.clone());
     let newline: &[u8] = if text.windows(2).any(|w| w == b"\r\n") {
         b"\r\n"
     } else {
@@ -220,18 +235,26 @@ pub fn ignore(dir: &Path, path: &str, what: Ignore) -> Result<()> {
     text.extend(newline);
     std::fs::write(&file, text).context("couldn't write .gitignore")?;
 
+    // Git takes a `:` at the start of a name for something else.
+    let plain = format!("./{path}");
     // A later or deeper rule can still let it back in.
     let ignored = cli::run(
         dir,
         cli::Access::Read,
-        &["check-ignore", "-q", "--", path],
+        &["check-ignore", "-q", "--", &plain],
         None,
         &[],
     );
     if ignored.is_err() {
+        // A rule that doesn't do what was asked only gets in the way.
+        match before {
+            Some(text) => std::fs::write(&file, text),
+            None => std::fs::remove_file(&file),
+        }
+        .context("couldn't put .gitignore back")?;
         bail!(
-            "{pattern} was added to .gitignore, but git still doesn't ignore {path}. It may be \
-             tracked already, or another .gitignore may make an exception for it"
+            "git wouldn't ignore {path} with {pattern} in .gitignore. It may be tracked already, \
+             or another .gitignore may make an exception for it"
         );
     }
     Ok(())
@@ -309,6 +332,12 @@ mod tests {
             std::fs::read_to_string(dir.join(".gitignore")).unwrap(),
             "/\\[b].log\n/out/logs/\n*.log\n"
         );
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.join(":odd"), "x").unwrap();
+            ignore(&dir, ":odd", Ignore::File).unwrap();
+            assert_eq!(untracked(&dir), ".gitignore\nout/y.txt");
+        }
     }
 
     #[test]
@@ -328,7 +357,8 @@ mod tests {
         let dir = temp_repo("ignore-tracked");
         commit(&dir, "a.log", "x", "a", 1);
         let error = ignore(&dir, "a.log", Ignore::File).unwrap_err().to_string();
-        assert!(error.contains("still doesn't ignore"), "{error}");
+        assert!(error.contains("wouldn't ignore"), "{error}");
+        assert!(!dir.join(".gitignore").exists());
         assert!(ignore(&dir, "a.log", Ignore::Folder).is_err());
         assert!(pattern("Makefile", Ignore::Extension).is_err());
         assert!(pattern(".env", Ignore::Extension).is_err());

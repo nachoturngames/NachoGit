@@ -108,13 +108,13 @@ describe("a changed file's menu", () => {
     expect(await screen.findByText("Added to .gitignore.")).toBeVisible();
   });
 
-  it("stashes both names of a renamed file", async () => {
+  it("stashes a renamed file by its new name", async () => {
     const user = await menuOf("old.txt → new.txt");
     await user.click(screen.getByRole("menuitem", { name: "Stash this file…" }));
     const dialog = await screen.findByRole("dialog", { name: "Stash new.txt" });
     await user.type(within(dialog).getByRole("textbox"), "later");
     await user.click(within(dialog).getByRole("button", { name: "Stash" }));
-    await waitFor(() => expect(api.stashFiles).toHaveBeenCalledWith("/code/app", ["old.txt", "new.txt"], "later"));
+    await waitFor(() => expect(api.stashFiles).toHaveBeenCalledWith("/code/app", ["new.txt"], "later"));
   });
 });
 
