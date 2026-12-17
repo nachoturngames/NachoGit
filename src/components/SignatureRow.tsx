@@ -24,8 +24,15 @@ const STATES: Record<Signature["state"], { text: string; tone: "good" | "bad" | 
   },
 };
 
+interface Props {
+  repoPath: string;
+  id: string;
+  /** Changes when it should be checked again: whom to trust may have changed. */
+  version: unknown;
+}
+
 /** Whether a signed commit's signature checks out, as a row of its details. */
-export function SignatureRow({ repoPath, id }: { repoPath: string; id: string }) {
+export function SignatureRow({ repoPath, id, version }: Props) {
   const [signature, setSignature] = useState<Signature | null>(null);
   useEffect(() => {
     let current = true;
@@ -35,7 +42,7 @@ export function SignatureRow({ repoPath, id }: { repoPath: string; id: string })
     return () => {
       current = false;
     };
-  }, [repoPath, id]);
+  }, [repoPath, id, version]);
 
   const state = signature && STATES[signature.state];
   return (

@@ -67,7 +67,7 @@ describe("AccountSettings", () => {
     expect(await screen.findByText("octo")).toBeVisible();
     expect(screen.getByText("Connected")).toBeVisible();
     // Not on Disconnect, which a second Enter would press.
-    expect(screen.getByRole("region", { name: "GitHub" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("region", { name: "GitHub" })).toHaveFocus());
     // Every tab asks again.
     expect(Number(container.querySelector("output")?.textContent)).toBe(before + 1);
   });
