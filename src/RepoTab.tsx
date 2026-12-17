@@ -677,14 +677,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     };
   }, [repo, selectedId]);
 
-  // Read again each time the changes are shown, as it can be set from outside.
-  const committingIn = wipSelected ? repo?.path : undefined;
+  // Read again with each refresh while the changes are shown, as it can be set from outside.
+  const committingIn = wipSelected ? repo : null;
   const loadIdentity = useCallback(async (path: string) => {
     const now = await readIdentity(path).catch(() => null);
     if (path === activePath.current) setIdentityShown(now && { path, now });
   }, []);
   useEffect(() => {
-    if (committingIn) void loadIdentity(committingIn);
+    if (committingIn) void loadIdentity(committingIn.path);
   }, [committingIn, loadIdentity]);
 
   const jumpTo = useCallback(

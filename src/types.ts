@@ -223,7 +223,7 @@ export interface Identity {
 
 export interface Signature {
   /** `unchecked`: the key isn't known here, or the program that checks it isn't set up. */
-  state: "good" | "untrusted" | "expired" | "revoked" | "bad" | "unchecked";
+  state: "good" | "untrusted" | "expired" | "revoked" | "bad" | "refused" | "unchecked";
   signer: string | null;
   key: string | null;
 }
