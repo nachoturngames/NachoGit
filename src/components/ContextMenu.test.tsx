@@ -61,6 +61,12 @@ describe("ContextMenu", () => {
     expect(other).not.toHaveBeenCalled();
   });
 
+  it("keeps Escape from macOS, which would leave full screen", () => {
+    render(<ContextMenu spec={{ x: 0, y: 0, items: items() }} onClose={() => {}} />);
+    // False if its default was prevented.
+    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+  });
+
   it("closes on a click outside, scrolling elsewhere or losing focus, but not on a click inside", () => {
     const onClose = vi.fn();
     render(

@@ -384,6 +384,7 @@ export function Toolbar(props: Props) {
                 e.preventDefault();
                 search.onStep(e.shiftKey ? -1 : 1);
               } else if (e.key === "Escape" && search.query) {
+                e.preventDefault();
                 e.stopPropagation();
                 search.onQuery("");
               }

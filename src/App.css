@@ -1677,9 +1677,21 @@ body.ref-dragging * {
   font-size: 12px;
 }
 
+/* The folder gives way before the name does. */
 .file-row .file-path {
+  display: flex;
   flex: 1;
   min-width: 0;
+}
+
+.file-path > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.file-path > .file-dir {
+  flex-shrink: 9999;
 }
 
 .row-action {
@@ -4949,10 +4961,19 @@ body.resizing-rows {
   margin: 4px 0;
   font-size: 13px;
   line-height: 1.45;
+}
+
+.pull-text p {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.pull-text .link {
+  padding: 2px 0;
+  font-size: 12px;
 }
 
 .pull-merge {

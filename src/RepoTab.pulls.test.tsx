@@ -256,6 +256,30 @@ it("merges one after asking, then fetches", async () => {
   await waitFor(() => expect(fetchAll).toHaveBeenCalled());
 });
 
+it("shows it as it is now when a merge is refused", async () => {
+  const user = await openReview();
+  mergePull.mockRejectedValueOnce("There are newer commits in it than the ones you looked at.");
+  pullDetails.mockResolvedValueOnce({ ...details, body: "Newer" });
+  await user.click(screen.getByRole("button", { name: "Merge…" }));
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  expect(await screen.findByText(/^Couldn't merge #12\. There are newer commits/)).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByText("Newer")).toBeInTheDocument();
+  expect(fetchAll).not.toHaveBeenCalled();
+});
+
+it("cuts a long comment short until asked for all of it", async () => {
+  const body = Array.from({ length: 30 }, (_, i) => `- **line ${i}**`).join("\n");
+  pullDetails.mockResolvedValueOnce({ ...details, comments: [{ ...details.comments[0], body }] });
+  const user = await openReview();
+  expect(screen.getByText(/- line 0/)).toBeInTheDocument();
+  expect(screen.queryByText(/line 29/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getByText(/line 29/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.queryByText(/line 29/)).toBeNull();
+});
+
 it("can't approve or merge before its changes are there to see", async () => {
   fetchPull.mockReturnValueOnce(new Promise(() => {}));
   const user = await openTab();

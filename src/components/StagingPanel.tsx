@@ -429,7 +429,7 @@ function FileRow(props: {
       <span className={`file-status ${entry.status}`}>{LETTER[entry.status]}</span>
       <span className="file-path">
         <span className="file-dir">{slash < 0 ? "" : entry.path.slice(0, slash + 1)}</span>
-        {entry.path.slice(slash + 1)}
+        <span>{entry.path.slice(slash + 1)}</span>
       </span>
       {props.lock && (
         <span className={`lock-mark${props.lock.ours ? "" : " theirs"}`} title={`Locked by ${holder(props.lock)}`}>

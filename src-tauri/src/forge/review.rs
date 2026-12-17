@@ -211,7 +211,7 @@ impl Forge {
                     .collect();
                 if let Err(e) = fetch(&missing) {
                     first?;
-                    return Err(e.context("Its commits have changed. Reload it, then try again"));
+                    return Err(e.context("Its commits have changed"));
                 }
             }
             // No ref has them, but that doesn't make them lost work.
@@ -395,8 +395,8 @@ impl Forge {
     }
 }
 
-const CHANGED: &str = "There are newer commits in it than the ones you looked at. Reload it, look \
-                       at those, then try again.";
+const CHANGED: &str = "There are newer commits in it than the ones you looked at. Look at those, \
+                       then try again.";
 
 /// Whether `now` still has the commit, and the target, that were looked at.
 fn unchanged(now: &PullDetails, head: &str, base: &str) -> Result<()> {
@@ -405,7 +405,7 @@ fn unchanged(now: &PullDetails, head: &str, base: &str) -> Result<()> {
     }
     if now.base != base {
         bail!(
-            "It goes into {} now, not {base}. Reload it, look at its changes, then try again.",
+            "It goes into {} now, not {base}. Look at its changes, then try again.",
             now.base
         );
     }

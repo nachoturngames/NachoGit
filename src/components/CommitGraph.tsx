@@ -444,7 +444,10 @@ function RefPopover(props: {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      // Or macOS takes the window out of full screen too.
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("keydown", key);
