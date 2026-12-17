@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoSnapshot, WorkingStatus } from "./types";
@@ -132,6 +132,8 @@ describe("App theme", () => {
     render(<App />);
     await screen.findByRole("button", { name: "Open a repository" });
     expect(document.documentElement.dataset.theme).toBeUndefined();
+    // The window may be listening for shortcuts only a moment after the button shows.
+    await act(async () => {});
 
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox"), "daylight{Enter}");
