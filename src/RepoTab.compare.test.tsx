@@ -35,6 +35,7 @@ const comparison: Comparison = {
   from: "c1",
   to: "c3",
   unrelated: false,
+  shallow: false,
   commits: [{ id: "c3", summary: "on dev", author: "Ana", time: 0 }],
   ahead: 1,
   behind: 2,

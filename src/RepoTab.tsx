@@ -724,10 +724,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function showChanges() {
     if (!dirty) return;
     setComparing(null);
-    if (!wipSelected) {
-      setWipSelected(true);
-      setDiffTarget(null);
-    }
+    // A file of a comparison isn't one of these changes.
+    setDiffTarget((t) => (wipSelected && t?.kind !== "range" ? t : null));
+    setWipSelected(true);
     setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
     setSummaryFocus((n) => n + 1);
   }
@@ -2054,18 +2053,22 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function compareWith(head: CompareSide) {
     if (!repo) return;
     const { path, refs } = repo;
+    // A branch and a tag can have the same name; those are told apart as git does.
+    const count = new Map<string, number>();
+    for (const r of refs) count.set(r.short, (count.get(r.short) ?? 0) + 1);
+    const nameOf = (r: RefInfo) => (count.get(r.short) === 1 ? r.short : r.name.replace(/^refs\//, ""));
     openDialog({
       title: `Compare ${head.label}`,
       message: `Shows the commits and changes in ${head.label} that the other one doesn't have.`,
       input: {
         value: "",
         placeholder: "Branch, tag or commit",
-        suggestions: refs.map((r) => r.short).filter((name) => name !== head.label),
+        suggestions: refs.filter((r) => r.name !== head.rev).map(nameOf),
       },
       confirmLabel: "Compare",
       onConfirm: async (value) => {
         const label = value.trim();
-        const ref = refs.find((r) => r.short === label);
+        const ref = refs.find((r) => nameOf(r) === label) ?? refs.find((r) => r.short === label);
         const base = { rev: ref?.name ?? label, label };
         try {
           await compare(path, base.rev, head.rev, false);
