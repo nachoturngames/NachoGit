@@ -70,15 +70,7 @@ export function changedFileItems(host: ActionHost, entry: StatusEntry): MenuItem
           message: "Saves this file's staged and unstaged changes, then puts it back as it was in the last commit.",
           input: { value: "", placeholder: "Message (optional)", optional: true },
           confirmLabel: "Stash",
-          onConfirm: (message) =>
-            host.change("Stashing…", (path) =>
-              // Both names of a renamed file, or half the rename would stay.
-              stashFiles(
-                path,
-                entry.status === "renamed" && entry.oldPath ? [entry.oldPath, entry.path] : [entry.path],
-                message,
-              ),
-            ),
+          onConfirm: (message) => host.change("Stashing…", (path) => stashFiles(path, [entry.path], message)),
         }),
     },
   ];

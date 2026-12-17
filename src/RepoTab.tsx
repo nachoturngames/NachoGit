@@ -690,7 +690,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const jumpTo = useCallback(
     (commitId: string, focus = true) => {
       const row = rowById.get(commitId);
-      if (row === undefined) return;
+      if (row === undefined) {
+        // The parent of a lost commit is often lost as well.
+        setRecovering((r) => r && { id: commitId });
+        return;
+      }
       setComparing(null);
       setRecovering(null);
       setSelected(row);
@@ -754,10 +758,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!dirty) return;
     setComparing(null);
     setRecovering(null);
-    if (!wipSelected) {
-      setWipSelected(true);
-      setDiffTarget(null);
-    }
+    // A file of a comparison isn't one of these changes.
+    setDiffTarget((t) => (wipSelected && t?.kind !== "range" ? t : null));
+    setWipSelected(true);
     setScrollRequest({ index: -1, nonce: Date.now(), focus: false });
     setSummaryFocus((n) => n + 1);
   }
@@ -2086,18 +2089,22 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   function compareWith(head: CompareSide) {
     if (!repo) return;
     const { path, refs } = repo;
+    // A branch and a tag can have the same name; those are told apart as git does.
+    const count = new Map<string, number>();
+    for (const r of refs) count.set(r.short, (count.get(r.short) ?? 0) + 1);
+    const nameOf = (r: RefInfo) => (count.get(r.short) === 1 ? r.short : r.name.replace(/^refs\//, ""));
     openDialog({
       title: `Compare ${head.label}`,
       message: `Shows the commits and changes in ${head.label} that the other one doesn't have.`,
       input: {
         value: "",
         placeholder: "Branch, tag or commit",
-        suggestions: refs.map((r) => r.short).filter((name) => name !== head.label),
+        suggestions: refs.filter((r) => r.name !== head.rev).map(nameOf),
       },
       confirmLabel: "Compare",
       onConfirm: async (value) => {
         const label = value.trim();
-        const ref = refs.find((r) => r.short === label);
+        const ref = refs.find((r) => nameOf(r) === label) ?? refs.find((r) => r.short === label);
         const base = { rev: ref?.name ?? label, label };
         try {
           await compare(path, base.rev, head.rev, false);
@@ -2119,6 +2126,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   // ---------- Lost commits ----------
+
+  // What decides whether something is lost. These are made anew with every refresh, and looking again
+  // can take minutes, so only when one is different.
+  const lostVersion = useMemo(
+    () => JSON.stringify([repo?.headId, repo?.refs.map((r) => [r.name, r.target]), repo?.stashes.map((s) => s.id)]),
+    [repo],
+  );
 
   function showLost() {
     setMenu(null);
@@ -2760,7 +2774,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   repoPath={repo.path}
                   // Keeps what it found while a diff is in front of it.
                   hidden={diffTarget !== null || fileView !== null}
-                  version={repo.refs}
+                  version={lostVersion}
                   stashes={repo.stashes}
                   picked={recovering.id}
                   onPick={pickLost}

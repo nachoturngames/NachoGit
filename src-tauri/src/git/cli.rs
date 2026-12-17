@@ -47,6 +47,8 @@ fn command(dir: &Path, access: Access) -> Command {
         .arg(dir)
         // Output is parsed, so keep it plain and stable.
         .args(["-c", "color.ui=false", "-c", "core.quotepath=false"])
+        // Puts what it says of a signature in front of each commit of a log.
+        .args(["-c", "log.showSignature=false"])
         // Never wait on a terminal prompt nobody can see.
         .env("GIT_TERMINAL_PROMPT", "0")
         // Paths passed to git are file names the user picked, never patterns:
@@ -297,11 +299,22 @@ pub fn network_unattended(
 /// false, git is stopped and the result is a [`Cancelled`] error. Returns the
 /// whole output, which can have more at the end than `follow` was shown.
 pub fn read_followed(dir: &Path, args: &[&str], follow: Watch<'_>) -> Result<Vec<u8>> {
+    read_followed_ok(dir, args, &[], follow)
+}
+
+/// [`read_followed`], for a command that also succeeds with `ok_codes`.
+pub fn read_followed_ok(
+    dir: &Path,
+    args: &[&str],
+    ok_codes: &[i32],
+    follow: Watch<'_>,
+) -> Result<Vec<u8>> {
     run_with(
         dir,
         Access::Read,
         args,
         Opts {
+            ok_codes,
             // It may well be quiet for long.
             idle: Some(Duration::MAX),
             follow: Some(follow),
@@ -348,6 +361,38 @@ impl std::error::Error for Cancelled {}
 /// Sees the end of a command's stderr as it runs; see [`network_watched`].
 pub type Watch<'a> = &'a mut dyn FnMut(&[u8]) -> bool;
 
+/// Who and when [`commit_tree`] says wrote a commit.
+pub struct Author<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+    /// As git stores it: seconds since the epoch and a time zone.
+    pub date: &'a str,
+}
+
+/// Runs `git commit-tree`, which makes a commit that nothing points to yet.
+pub fn commit_tree(
+    dir: &Path,
+    args: &[&str],
+    message: &str,
+    author: &Author<'_>,
+) -> Result<Vec<u8>> {
+    let date = format!("@{}", author.date);
+    run_with(
+        dir,
+        Access::Write,
+        args,
+        Opts {
+            stdin: Some(message.as_bytes()),
+            env: &[
+                ("GIT_AUTHOR_NAME", author.name),
+                ("GIT_AUTHOR_EMAIL", author.email),
+                ("GIT_AUTHOR_DATE", &date),
+            ],
+            ..Opts::default()
+        },
+    )
+}
+
 /// How [`run_with`] runs a command.
 #[derive(Default)]
 struct Opts<'a> {
@@ -375,6 +420,8 @@ struct Opts<'a> {
     unattended: bool,
     /// The index file to use in place of the repository's own.
     index: Option<&'a Path>,
+    /// Set for git on top of the rest.
+    env: &'a [(&'a str, &'a str)],
 }
 
 fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result<Vec<u8>> {
@@ -390,10 +437,12 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         editor,
         unattended,
         index,
+        env,
     } = opts;
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);
+    cmd.envs(env.iter().copied());
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index);
     }

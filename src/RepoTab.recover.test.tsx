@@ -37,9 +37,11 @@ const commit = {
   left: { action: "reset: moving to HEAD~3", time: 0 },
 };
 const stash = { ...commit, id: "5ta5h", summary: "On main: mine", count: 1, stash: true, left: null };
-const lostCommits = vi.fn((_path: string, deep: boolean) =>
-  Promise.resolve<LostCommits>({ commits: deep ? [commit, stash] : [commit], truncated: false }),
-);
+const cancelSearch = vi.fn();
+const lostCommits = vi.fn((_path: string, deep: boolean) => ({
+  done: Promise.resolve<LostCommits>({ commits: deep ? [commit, stash] : [commit], truncated: false }),
+  cancel: cancelSearch,
+}));
 const createBranch = vi.fn<(...args: unknown[]) => Promise<null>>(() => Promise.resolve(null));
 const restoreStash = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve());
 const commitDetails = vi.fn<(...args: unknown[]) => Promise<never>>(() => new Promise(() => {}));
@@ -101,7 +103,19 @@ describe("recovering lost commits", () => {
     await user.click(await screen.findByRole("button", { name: "Put back in stashes" }));
     expect(restoreStash).toHaveBeenCalledWith("/code/app", "5ta5h");
     expect(await screen.findByText("The stash is back, at the top of the list.")).toBeVisible();
+    // The same answer again, and no new search: nothing moved.
+    expect(lostCommits).toHaveBeenCalledTimes(2);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("listbox", { name: "Lost commits" })).toBeNull();
+  });
+
+  it("stops a deeper search when it's closed", async () => {
+    const user = await openLost();
+    lostCommits.mockReturnValueOnce({ done: new Promise(() => {}), cancel: cancelSearch });
+    await user.click(screen.getByRole("button", { name: "Search deeper" }));
+    expect(await screen.findByText(/This can take minutes/)).toBeVisible();
+    expect(cancelSearch).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(cancelSearch).toHaveBeenCalledTimes(1);
   });
 });
