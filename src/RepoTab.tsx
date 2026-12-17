@@ -3081,6 +3081,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 repoPath={repo.path}
                 pull={reviewingNow ?? reviewing}
                 listed={!!reviewingNow}
+                onCompared={(result) => setDiffTarget((t) => followRange(t, result))}
                 busy={busy !== null}
                 openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
                 onOpenFile={openDiff}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ciJobs, compare, fetchPull, pullDetails, reviewPull } from "../api";
 import { fullDate, relativeTime } from "../lib/format";
 import { MERGE_LABEL, PULL_WORDS, plainText, pullNumber } from "../lib/pulls";
+import { rangeTarget } from "../lib/range";
 import type {
   CiJobs,
   Comparison,
@@ -33,6 +34,8 @@ interface Props {
   /** Path of the file open in the diff view, to highlight it. */
   openPath: string | null;
   onOpenFile: (target: DiffTarget) => void;
+  /** What it changes is known, maybe anew. */
+  onCompared: (result: Comparison) => void;
   onFileMenu: (e: React.MouseEvent, file: FileChange, rev: string) => void;
   onCommit: (id: string) => void;
   onOpenInBrowser: () => void;
@@ -86,7 +89,7 @@ export function PullPanel(props: Props) {
 
   const base = details?.baseId;
   const head = details?.head;
-  const { changes, error: changesError } = useChanges(repoPath, pull, base, head, asks);
+  const { changes, error: changesError } = useChanges(repoPath, pull, base, head, asks, props.onCompared);
   const jobs = useJobs(repoPath, pull, head);
   // Compared with all of the other branch, for want of the commit where they split.
   const inexact = changes !== null && changes.unrelated && changes.shallow;
@@ -159,16 +162,7 @@ export function PullPanel(props: Props) {
               <ChangedFiles
                 files={changes.files}
                 openPath={props.openPath}
-                onOpen={(f) =>
-                  props.onOpenFile({
-                    kind: "range",
-                    from: changes.from,
-                    to: changes.to,
-                    file: f.path,
-                    // A copy's source may have changed too, and that isn't this file's change.
-                    oldFile: f.status === "renamed" ? f.oldPath : null,
-                  })
-                }
+                onOpen={(f) => props.onOpenFile(rangeTarget(changes, f))}
                 onMenu={(e, f) => props.onFileMenu(e, f, changes.to)}
               />
             </>
@@ -204,21 +198,25 @@ function useChanges(
   base: string | undefined,
   head: string | undefined,
   asks: number,
+  onCompared: (result: Comparison) => void,
 ) {
   const [answer, setAnswer] = useState<{ key: string; result: Comparison | null; error: string | null } | null>(null);
   const key = `${base}..${head}`;
-  const latest = useRef(pull);
+  const latest = useRef({ pull, onCompared });
   useEffect(() => {
-    latest.current = pull;
+    latest.current = { pull, onCompared };
   });
   useEffect(() => {
     if (!base || !head) return;
     let current = true;
     const done = (result: Comparison | null, error: string | null) =>
       current && setAnswer({ key: `${base}..${head}`, result, error });
-    fetchPull(repoPath, latest.current, base, head)
+    fetchPull(repoPath, latest.current.pull, base, head)
       .then(() => compare(repoPath, base, head, false))
-      .then((result) => done(result, null))
+      .then((result) => {
+        done(result, null);
+        if (current) latest.current.onCompared(result);
+      })
       .catch((e) => done(null, String(e)));
     return () => {
       current = false;
