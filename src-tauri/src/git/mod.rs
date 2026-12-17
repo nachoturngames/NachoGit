@@ -1,6 +1,7 @@
 //! Git engine. Reads mostly go through gitoxide; changes go through the `git` CLI.
 
 mod align;
+pub mod bisect;
 pub mod branch;
 pub mod cli;
 pub mod clone;

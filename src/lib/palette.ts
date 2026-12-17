@@ -72,6 +72,8 @@ export interface CommandContext {
   addRemote: () => void;
   /** Lists commits nothing points to any more. */
   recover: () => void;
+  /** Looks for the commit that broke something. */
+  findBroken: () => void;
   /** Gets the rest of the history; null when it's all here. */
   deepen: (() => void) | null;
   /** Asks for a branch, tag or commit to compare what's checked out with. */
@@ -247,6 +249,14 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         terms: ["diff"],
         disabled: repo.headId ? undefined : "Make a first commit first",
         run: ctx.compare,
+      },
+      {
+        key: "findBroken",
+        kind: "command",
+        label: "Find the commit that broke something…",
+        terms: ["bisect", "regression"],
+        disabled: notIdle,
+        run: ctx.findBroken,
       },
       {
         key: "recover",
