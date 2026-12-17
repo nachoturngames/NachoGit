@@ -35,8 +35,8 @@ pub struct Bisect {
     pub found: Option<Commit>,
     /// The commits it can be when all that are left were skipped.
     pub suspects: Vec<Commit>,
-    /// What was said of the commits can't all be true, so there's nothing left
-    /// but to stop.
+    /// No commit can have broken it, going by what was said of them, so there's
+    /// nothing left but to stop.
     pub contradiction: bool,
 }
 
@@ -131,12 +131,13 @@ pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
         return Ok(Some(state));
     };
     let vars = String::from_utf8_lossy(&vars);
-    let var = |name: &str| {
+    let text = |name: &str| {
         vars.lines()
             .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0)
+            .unwrap_or_default()
+            .trim_matches('\'')
     };
+    let var = |name: &str| text(name).parse::<u32>().unwrap_or(0);
     let left = var("bisect_all");
     state.left = Some(left);
     // Git first tries where the two parted, when neither is built on the
@@ -145,7 +146,14 @@ pub(super) fn state_in(dir: &Path, git_dir: &Path) -> Result<Option<Bisect>> {
         state.tries = var("bisect_steps") + 2;
         return Ok(Some(state));
     }
-    if left <= 1 {
+    if left == 0 {
+        // Limited to paths that none of them changed, or that broke nothing.
+        state.contradiction = true;
+        return Ok(Some(state));
+    }
+    // With paths, the last one left can be another than the one known to be
+    // broken, and then it's still to be tried.
+    if left == 1 && text("bisect_rev") == bad {
         state.found = commits(dir, &["-1", bad])?.pop();
         return Ok(Some(state));
     }
@@ -435,5 +443,36 @@ mod tests {
         assert!(now.contradiction);
         stop(&dir).unwrap();
         assert_eq!(state(&dir).unwrap(), None);
+    }
+
+    #[test]
+    fn tries_the_last_one_that_changed_the_paths() {
+        let dir = temp_repo("bisect-last-path");
+        for (i, file) in ["a.txt", "b.txt", "a.txt", "a.txt"].iter().enumerate() {
+            commit(
+                &dir,
+                file,
+                &format!("{i}\n"),
+                &format!("c{i}"),
+                1_000 + u32::try_from(i).unwrap(),
+            );
+        }
+        let good = rev(&dir, "HEAD~3");
+        let begin = || git(&dir, &["bisect", "start", "main", &good, "--", "b.txt"]);
+        begin();
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!((now.current.summary.as_str(), now.found), ("c1", None));
+        assert!(now.tries > 0);
+        mark(&dir, Verdict::Bad, None).unwrap();
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!(now.found.unwrap().summary, "c1");
+        stop(&dir).unwrap();
+
+        // It wasn't that one either.
+        begin();
+        let _ = mark(&dir, Verdict::Good, None);
+        let now = state(&dir).unwrap().unwrap();
+        assert!(now.contradiction && now.found.is_none());
+        stop(&dir).unwrap();
     }
 }

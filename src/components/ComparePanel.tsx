@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { compare } from "../api";
 import type { CompareSpec, Comparison, DiffTarget, FileChange } from "../types";
+import { rangeTarget } from "../lib/range";
 import { ChangedFiles } from "./ChangedFiles";
 import { ComparedCommits } from "./ComparedCommits";
 import { Icon } from "./Icon";
@@ -14,6 +15,8 @@ interface Props {
   /** Path of the file open in the diff view, to highlight it. */
   openPath: string | null;
   onOpenFile: (target: DiffTarget) => void;
+  /** They were compared, maybe again. */
+  onCompared: (result: Comparison) => void;
   onFileMenu: (e: React.MouseEvent, file: FileChange, rev: string) => void;
   onCommit: (id: string) => void;
   onClose: () => void;
@@ -26,6 +29,10 @@ export function ComparePanel(props: Props) {
   // With what it's the answer to, so an older one shows as such until the next is there.
   const [answer, setAnswer] = useState<{ spec: CompareSpec; result: Comparison } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const onCompared = useRef(props.onCompared);
+  useEffect(() => {
+    onCompared.current = props.onCompared;
+  });
 
   useEffect(() => {
     let current = true;
@@ -33,6 +40,7 @@ export function ComparePanel(props: Props) {
       .then((next) => {
         if (!current) return;
         setAnswer({ spec, result: next });
+        onCompared.current(next);
         setError(null);
       })
       .catch((e) => current && setError(String(e)));
@@ -104,16 +112,7 @@ export function ComparePanel(props: Props) {
           <ChangedFiles
             files={result.files}
             openPath={props.openPath}
-            onOpen={(f) =>
-              props.onOpenFile({
-                kind: "range",
-                from: result.from,
-                to: result.to,
-                file: f.path,
-                // A copy's source may have changed too, and that isn't this file's change.
-                oldFile: f.status === "renamed" ? f.oldPath : null,
-              })
-            }
+            onOpen={(f) => props.onOpenFile(rangeTarget(result, f))}
             onMenu={(e, f) => props.onFileMenu(e, f, result.to)}
           />
         </>

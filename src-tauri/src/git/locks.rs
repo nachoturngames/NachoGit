@@ -55,7 +55,12 @@ fn parse(out: &[u8]) -> Result<Vec<Lock>> {
         serde_json::from_slice(out).context("couldn't read the list of locked files")?;
     let lock = |raw: RawLock, ours| Lock {
         id: raw.id,
-        path: raw.path.replace('\\', "/"),
+        // Elsewhere, a name can have one.
+        path: if cfg!(windows) {
+            raw.path.replace('\\', "/")
+        } else {
+            raw.path
+        },
         owner: raw.owner.map(|o| o.name).filter(|n| !n.is_empty()),
         locked_at: raw.locked_at,
         ours,
@@ -125,7 +130,7 @@ mod tests {
     fn reads_whose_locks_they_are() {
         let out = br#"{"ours":[{"id":"7","path":"b.psd","owner":{"name":"Ana"},
             "locked_at":"2026-12-16T10:00:00Z"}],
-            "theirs":[{"id":"3","path":"art\\a.psd","owner":{"name":"Bo"},
+            "theirs":[{"id":"3","path":"art/a.psd","owner":{"name":"Bo"},
             "locked_at":"2026-12-15T10:00:00Z"}]}"#;
         let locks = parse(out).unwrap();
         let shown: Vec<_> = locks

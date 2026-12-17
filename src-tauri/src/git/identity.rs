@@ -47,7 +47,16 @@ fn used(dir: &Path, what: &str) -> Result<Option<(String, String)>> {
 /// can have a config of its own, which goes before the one they share.
 fn own(dir: &Path, key: &str) -> Result<Option<(String, &'static str)>> {
     // Without this, git takes `--worktree` for `--local`, or refuses it.
-    if value(dir, "extensions.worktreeConfig", Some("--local"))?.as_deref() == Some("true")
+    let args = [
+        "config",
+        "--local",
+        "--type=bool",
+        "--get",
+        "extensions.worktreeConfig",
+    ];
+    // Exit code 1: not set.
+    let on = cli::run(dir, Access::Read, &args, None, &[1])?;
+    if on.trim_ascii() == b"true"
         && let Some(value) = value(dir, key, Some("--worktree"))?
     {
         return Ok(Some((value, "--worktree")));
@@ -269,7 +278,7 @@ mod tests {
     #[test]
     fn sets_it_where_a_worktree_has_its_own() {
         let dir = temp_repo("identity-worktree");
-        git(&dir, &["config", "extensions.worktreeConfig", "true"]);
+        git(&dir, &["config", "extensions.worktreeConfig", "yes"]);
         git(
             &dir,
             &["config", "--worktree", "user.email", "a@example.com"],

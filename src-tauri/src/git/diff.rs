@@ -220,12 +220,38 @@ fn renamed_section<'a>(raw: &'a [u8], path: &str, old_path: Option<&str>) -> &'a
     let mut starts = vec![0];
     starts.extend((0..raw.len()).filter(|&i| raw[i..].starts_with(START)));
     starts.push(raw.len());
-    let from = format!("\nrename from {old}\n");
+    let from = format!("\nrename from {}\n", quoted(old));
     starts
         .windows(2)
         .map(|part| &raw[part[0]..part[1]])
         .find(|part| part.windows(from.len()).any(|w| w == from.as_bytes()))
         .unwrap_or(raw)
+}
+
+/// A path as git writes it in a diff's header: in quotes, with escapes, if it
+/// has characters that could be taken for something else.
+fn quoted(path: &str) -> String {
+    let odd = |c: char| c.is_ascii_control() || matches!(c, '"' | '\\');
+    if !path.contains(odd) {
+        return path.to_owned();
+    }
+    let mut text = String::from('"');
+    for c in path.chars() {
+        match c {
+            '"' | '\\' => text.extend(['\\', c]),
+            '\x07' => text.push_str("\\a"),
+            '\x08' => text.push_str("\\b"),
+            '\t' => text.push_str("\\t"),
+            '\n' => text.push_str("\\n"),
+            '\x0b' => text.push_str("\\v"),
+            '\x0c' => text.push_str("\\f"),
+            '\r' => text.push_str("\\r"),
+            c if c.is_ascii_control() => text.push_str(&format!("\\{:03o}", u32::from(c))),
+            c => text.push(c),
+        }
+    }
+    text.push('"');
+    text
 }
 
 /// Diff of one file in a commit, against its first parent.
@@ -1111,5 +1137,23 @@ index 1111111,2222222..0000000
             assert!(d.header.contains(&"rename from a".to_owned()), "{d:?}");
             assert_eq!(d.hunks[0].lines.len(), 5);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_a_rename_away_from_an_odd_name() {
+        let dir = temp_repo("diff-odd-rename");
+        let old = "a\"q\\\t\u{1}é";
+        let text: String = (0..20).map(|i| format!("line {i}\n")).collect();
+        commit(&dir, old, &text, "first", 1);
+        git(&dir, &["mv", old, "z"]);
+        std::fs::create_dir(dir.join(old)).unwrap();
+        std::fs::write(dir.join(old).join("child"), "child\n").unwrap();
+        std::fs::write(dir.join("z"), format!("{text}more\n")).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "second"]);
+        let diff = range_file(&dir, "HEAD~1", "HEAD", "z", Some(old), false).unwrap();
+        let text = format!("{:?}", diff.hunks);
+        assert!(text.contains("more") && !text.contains("child"), "{text}");
     }
 }

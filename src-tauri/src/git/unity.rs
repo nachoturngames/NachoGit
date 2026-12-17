@@ -248,8 +248,58 @@ deleted_once() {{
 # The order of objects and of entries in a list can differ between the two ways.
 same() {{ [ "$(sort "$mine" | cksum)" = "$(sort "$other" | cksum)" ]; }}
 
+# Whether both sides changed or removed the same entry of a list, or added one
+# each for the same thing. The tool keeps both versions of it, or either, and
+# says nothing.
+same_entry() {{
+  awk '
+    function end_entry() {{
+      if (entry == "") return
+      n[side, list, entry]++
+      # Not split again later: some awks would also do that at each line.
+      in_list[list, entry] = list
+      text[list, entry] = entry
+      entry = ""
+    }}
+    FNR == 1 {{ end_entry(); side++; object = list = "" }}
+    {{ sub(/\r$/, "") }}
+    /^--- / {{ end_entry(); object = $3; next }}
+    match($0, /^ *- /) && (entry == "" || RLENGTH <= indent) {{
+      end_entry(); indent = RLENGTH; list = object SUBSEP field; entry = $0; next
+    }}
+    entry != "" {{
+      match($0, /^ */)
+      if (RLENGTH >= indent) {{ entry = entry "\n" $0; next }}
+      end_entry()
+    }}
+    {{ field = $0; sub(/:.*/, "", field) }}
+    END {{
+      end_entry()
+      for (e in text) {{
+        list = in_list[e]
+        base = n[1, e] + 0; ours = n[2, e] + 0; theirs = n[3, e] + 0
+        if (ours < base && theirs < base) gone[list] = 1
+        if (ours > base || theirs > base) new[list] = 1
+        # What an entry is for: all of it up to the path, for a change to a
+        # prefab, or its first line.
+        what = text[e]
+        if (match(what, /\n *propertyPath:[^\n]*/)) what = substr(what, 1, RSTART + RLENGTH - 1)
+        else if (!sub(/\n.*/, "", what)) continue
+        if (ours > base && theirs <= base) mine[list, what] = 1
+        if (theirs > base && ours <= base) other[list, what] = 1
+      }}
+      for (list in gone) if (list in new) exit 0
+      for (e in mine) if (e in other) exit 0
+      exit 1
+    }}
+  ' "$1" "$2" "$3"
+}}
+
 unsure=
 [ -x "$tool" ] || by_git "$@"
+same_entry "$@"
+# Anything else is yes, or awk not having worked.
+[ $? -eq 1 ] || by_git "$@"
 "$tool" merge -r -h --force --fallback none "$1" "$3" "$2" "$mine" >/dev/null 2>&1
 first=$?
 case $first in
@@ -773,5 +823,84 @@ mod tests {
         fs::remove_file(script_path(&moved.join(".git"))).unwrap();
         conflict();
         let _ = fs::remove_dir_all(&moved);
+    }
+
+    /// A prefab placed in a scene, with what was changed on it there.
+    fn placed(changes: &[(&str, u32)]) -> String {
+        let changes: String = changes
+            .iter()
+            .map(|(path, value)| {
+                format!(
+                    "    - target: {{fileID: 7, guid: 0123456789abcdef0123456789abcdef,\n        \
+                     type: 3}}\n      propertyPath: {path}\n      value: {value}\n      \
+                     objectReference: {{fileID: 0}}\n"
+                )
+            })
+            .collect();
+        format!(
+            "--- !u!1001 &500\nPrefabInstance:\n  m_ObjectHideFlags: 0\n  serializedVersion: 2\n  \
+             m_Modification:\n    m_TransformParent: {{fileID: 0}}\n    m_Modifications:\n{changes}    \
+             m_RemovedComponents: []\n  m_SourcePrefab: {{fileID: 100100000, \
+             guid: 0123456789abcdef0123456789abcdef, type: 3}}\n"
+        )
+    }
+
+    /// Unity's tool keeps both, and says it merged.
+    #[test]
+    fn the_same_prefab_change_on_both_sides_is_a_conflict() {
+        let Some(tool) = tool() else { return };
+        let base = [("x", 1), ("y", 2), ("z", 3), ("w", 4)];
+        let with = |change: (&str, u32)| {
+            let mut all = base.to_vec();
+            match all.iter_mut().find(|(path, _)| *path == change.0) {
+                Some(one) => one.1 = change.1,
+                None => all.push(change),
+            }
+            placed(&all)
+        };
+        for (name, ours, theirs, merges) in [
+            ("unity-both-move", with(("x", 5)), with(("x", 9)), false),
+            ("unity-both-add", with(("hp", 5)), with(("hp", 9)), false),
+            ("unity-revert", placed(&base[1..]), with(("x", 9)), false),
+            ("unity-each-own", with(("x", 5)), with(("z", 9)), true),
+            ("unity-each-adds", with(("hp", 5)), with(("mp", 9)), true),
+        ] {
+            let dir = versions(name, &placed(&base), &ours, &theirs);
+            set_up(&dir, &tool).unwrap();
+            assert_eq!(merge(&dir), merges, "{name}");
+        }
+    }
+
+    /// With a tool that's always sure, as CI doesn't have the real one.
+    #[cfg(unix)]
+    #[test]
+    fn never_asks_the_tool_about_the_same_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let numbers = |list: [u32; 4]| {
+            let list: String = list.iter().map(|n| format!("  - {n}\n")).collect();
+            format!("--- !u!114 &9\nMonoBehaviour:\n  waves:\n{list}  last: 1\n")
+        };
+        for (name, theirs, merges) in [
+            ("unity-sure-same", [1, 9, 3, 4], false),
+            ("unity-sure-other", [1, 2, 3, 9], true),
+        ] {
+            let dir = versions(
+                name,
+                &numbers([1, 2, 3, 4]),
+                &numbers([1, 5, 3, 4]),
+                &numbers(theirs),
+            );
+            let tool = dir.join(".git/sure");
+            fs::write(
+                &tool,
+                "#!/bin/sh\nfor last; do :; done\necho sure > \"$last\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+            set_up(&dir, &tool).unwrap();
+            assert_eq!(merge(&dir), merges, "{name}");
+            let text = fs::read_to_string(dir.join("Main.unity")).unwrap();
+            assert_eq!(text == "sure\n", merges, "{text}");
+        }
     }
 }

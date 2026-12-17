@@ -111,6 +111,7 @@ import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { useUnity } from "./lib/unity";
 import { remoteBranchName, shortId } from "./lib/format";
+import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
 import { MERGE_LABEL, newPullBlocked, PULL_WORDS, pullNumber, pullsByRef } from "./lib/pulls";
 import { forgetRepo, recentRepos, rememberRepo } from "./lib/recent";
@@ -1130,11 +1131,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (!repo) return;
     const at: typeof start | null =
       start ??
-      (!wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
-        ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
-        : repo.headId
-          ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
-          : null);
+      (recovering?.id
+        ? { id: recovering.id, label: shortId(recovering.id) }
+        : !wipSelected && selected >= 0 && repo.commits[selected] && !repo.commits[selected].stash
+          ? { id: repo.commits[selected].id, label: shortId(repo.commits[selected].id) }
+          : repo.headId
+            ? { id: repo.headId, label: repo.headBranch ?? shortId(repo.headId) }
+            : null);
     if (!at) return;
     const path = repo.path;
     openDialog({
@@ -3104,6 +3107,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   setComparing(spec);
                 }}
                 version={repo.refs}
+                onCompared={(result) => setDiffTarget((t) => followRange(t, result))}
                 openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
                 onOpenFile={openDiff}
                 onFileMenu={(e, f, rev) => fileMenu(e, { file: f.path }, rev, f.status !== "deleted")}
@@ -3157,6 +3161,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             ) : (
               <DetailsPanel
                 repoPath={repo.path}
+                version={repo.refs}
                 details={details}
                 stash={details ? repo.stashes.find((s) => s.id === details.id) : undefined}
                 loading={detailsLoading}
