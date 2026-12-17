@@ -168,7 +168,7 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
 /// Asks for all there is to know about one merge request. It scores 50 for
 /// complexity.
 pub const PULL: &str = "query($path:ID!,$iid:String!){currentUser{username} \
-     project(fullPath:$path){mergeRequest(iid:$iid){id state description diffHeadSha \
+     project(fullPath:$path){mergeRequest(iid:$iid){id state description targetBranch diffHeadSha \
      diffRefs{baseSha} detailedMergeStatus mergeOngoing autoMergeEnabled squashOnMerge \
      squashReadOnly forceRemoveSourceBranch author{username} \
      userPermissions{canMerge canApprove removeSourceBranch} approvedBy{nodes{username}} \
@@ -210,6 +210,7 @@ pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
     comments.sort_by(|a, b| a.at.cmp(&b.at));
     Ok(PullDetails {
         id: text(&request["id"]).ok_or_else(missing)?,
+        base: text(&request["targetBranch"]).ok_or_else(missing)?,
         state: request_state(request).ok_or_else(missing)?,
         body: text(&request["description"]).unwrap_or_default(),
         head: text(&request["diffHeadSha"]).ok_or_else(missing)?,
@@ -232,6 +233,7 @@ pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
         methods,
         delete_branch: (allowed["removeSourceBranch"] == true)
             .then(|| request["forceRemoveSourceBranch"] == true),
+        branch: None,
     })
 }
 
@@ -253,7 +255,14 @@ fn readiness(request: &Value) -> Readiness {
     }
     let why = match request["detailedMergeStatus"].as_str() {
         Some("MERGEABLE") => return Readiness::Ready { but: None },
-        None | Some("UNCHECKED" | "CHECKING" | "PREPARING" | "APPROVALS_SYNCING") => {
+        // It can stay like this for good, as GitLab checks when it has to, and
+        // it does before it merges.
+        Some("UNCHECKED") => {
+            return Readiness::Ready {
+                but: Some("GitLab checks it for conflicts once you merge it.".to_owned()),
+            };
+        }
+        None | Some("CHECKING" | "PREPARING" | "APPROVALS_SYNCING") => {
             return Readiness::Checking;
         }
         Some("DRAFT_STATUS") => "It's a draft. Mark it as ready on GitLab first.",

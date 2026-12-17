@@ -1752,6 +1752,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     );
   }
 
+  const reviewingNow =
+    reviewing && pulls?.list.find((p) => p.project === reviewing.project && p.number === reviewing.number);
+
   function showPull(pull: PullRequest) {
     setMenu(null);
     setDiffTarget(null);
@@ -1762,8 +1765,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /** Asks whether to merge `pull`, and how that should leave its branch. `then` runs once it's done. */
-  function confirmMerge(pull: PullRequest, details: PullDetails, method: MergeMethod, then: () => void) {
+  function confirmMerge(listed: PullRequest, details: PullDetails, method: MergeMethod, then: () => void) {
     if (!repo) return;
+    const pull = { ...listed, base: details.base };
     const { path } = repo;
     const number = pullNumber(pull);
     const { site } = PULL_WORDS[pull.kind];
@@ -1779,7 +1783,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         let done = false;
         const failed = await withLock(`Merging ${number}…`, async () => {
           try {
-            const merged = await mergePull(path, pull, { head: details.head, method, deleteBranch });
+            const merged = await mergePull(path, pull, {
+              head: details.head,
+              base: details.base,
+              method,
+              deleteBranch,
+            });
             done = merged.done;
             const kept = merged.branchKept ? `\n${pull.branch} wasn't deleted: ${merged.branchKept}` : "";
             setNotice(done ? `Merged ${number} into ${pull.base}.${kept}` : `${site} is merging ${number}.`);
@@ -3067,9 +3076,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               <PullPanel
                 key={`${reviewing.project} ${reviewing.number}`}
                 repoPath={repo.path}
-                pull={
-                  pulls?.list.find((p) => p.project === reviewing.project && p.number === reviewing.number) ?? reviewing
-                }
+                pull={reviewingNow ?? reviewing}
+                listed={!!reviewingNow}
                 busy={busy !== null}
                 openPath={diffTarget?.kind === "range" ? diffTarget.file : null}
                 onOpenFile={openDiff}

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   CheckedOutPull,
+  CiJobs,
   Comparison,
   MergedPull,
   PullDetails,
@@ -80,6 +81,7 @@ const createPull = vi.fn<(...args: unknown[]) => Promise<PullRequest>>(() =>
 );
 const pullPage = vi.fn<(...args: unknown[]) => Promise<string>>(() => Promise.resolve("https://github.com/form"));
 const details: PullDetails = {
+  base: "main",
   state: "open",
   body: "<!-- hidden -->Why it's needed",
   head: "c9",
@@ -99,6 +101,7 @@ const comparison: Comparison = {
   from: "c1",
   to: "c9",
   unrelated: false,
+  shallow: false,
   commits: [{ id: "c9", summary: "Change it", author: "grace", time: 0 }],
   ahead: 1,
   behind: 0,
@@ -110,6 +113,8 @@ const reviewPull = vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.re
 const mergePull = vi.fn<(...args: unknown[]) => Promise<MergedPull>>(() =>
   Promise.resolve({ done: true, branchKept: null }),
 );
+const compare = vi.fn(() => Promise.resolve(comparison));
+const ciJobs = vi.fn<(...args: unknown[]) => Promise<CiJobs | null>>(() => Promise.resolve(null));
 const fetchAll = vi.fn(() => Promise.resolve());
 const openUrl = vi.fn<(url: string) => Promise<void>>(() => Promise.resolve());
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
@@ -129,8 +134,8 @@ vi.mock("./api", async () => ({
   reviewPull,
   mergePull,
   fetchAll,
-  compare: () => Promise.resolve(comparison),
-  ciJobs: () => Promise.resolve(null),
+  compare,
+  ciJobs,
   homeFolder: () => Promise.resolve("/home"),
   commitDetails: () => new Promise(() => {}),
   logError: vi.fn(),
@@ -222,7 +227,7 @@ it("shows one and approves the commit that was looked at", async () => {
   expect(screen.getByText("Approved by bo")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Approve" }));
-  expect(reviewPull).toHaveBeenCalledWith("/repo", theirs, { head: "c9", verdict: "approve", body: "" });
+  expect(reviewPull).toHaveBeenCalledWith("/repo", theirs, { head: "c9", base: "main", verdict: "approve", body: "" });
 });
 
 it("keeps what was written if it couldn't be sent", async () => {
@@ -241,7 +246,12 @@ it("merges one after asking, then fetches", async () => {
   expect(mergePull).not.toHaveBeenCalled();
   await user.click(screen.getByRole("checkbox", { name: "Delete change on GitHub after" }));
   await user.click(screen.getByRole("button", { name: "Merge" }));
-  expect(mergePull).toHaveBeenCalledWith("/repo", theirs, { head: "c9", method: "merge", deleteBranch: true });
+  expect(mergePull).toHaveBeenCalledWith("/repo", theirs, {
+    head: "c9",
+    base: "main",
+    method: "merge",
+    deleteBranch: true,
+  });
   expect(await screen.findByText("Merged #12 into main.")).toBeInTheDocument();
   await waitFor(() => expect(fetchAll).toHaveBeenCalled());
 });
@@ -253,4 +263,43 @@ it("can't approve or merge before its changes are there to see", async () => {
   await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
   expect(await screen.findByRole("button", { name: "Approve" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Merge…" })).toBeDisabled();
+});
+
+it("says which branch it goes into now, and merges into that", async () => {
+  pullDetails.mockResolvedValue({ ...details, base: "release" });
+  const user = await openReview();
+  expect(screen.getByText("release")).toBeInTheDocument();
+  expect(ciJobs).toHaveBeenCalledWith("/repo", "c9", { ...theirs, base: "release" });
+  await user.click(screen.getByRole("button", { name: "Merge…" }));
+  expect(screen.getByRole("dialog", { name: "Merge #12 into release?" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  expect(mergePull).toHaveBeenCalledWith(
+    "/repo",
+    { ...theirs, base: "release" },
+    expect.objectContaining({ base: "release" }),
+  );
+  pullDetails.mockResolvedValue(details);
+});
+
+it("can't approve or merge changes it couldn't get, but can try again", async () => {
+  fetchPull.mockRejectedValueOnce("no connection");
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  await screen.findByText(/no connection/);
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge…" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Get them again" }));
+  await screen.findByText("a.txt");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+it("doesn't show changes it can't tell in a shallow clone", async () => {
+  compare.mockResolvedValueOnce({ ...comparison, unrelated: true, shallow: true });
+  const user = await openTab();
+  await user.click(screen.getByRole("button", { name: /^Their change/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Review #12" }));
+  expect(await screen.findByText(/doesn't have enough history/)).toBeInTheDocument();
+  expect(screen.queryByText("a.txt")).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
 });

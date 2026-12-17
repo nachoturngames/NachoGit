@@ -270,6 +270,7 @@ mockIPC(
       case "pull_details":
         return {
           state: pullMerged ? "merged" : "open",
+          base: "main",
           body: "<!-- Say what this is for. -->\nPeople asked for this a lot.\n\n- Adds the form\n- Checks the address",
           head: REFS.find((r) => r.short === "origin/feature/signup")?.target ?? "f".repeat(40),
           baseId: "a".repeat(40),

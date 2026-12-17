@@ -180,9 +180,10 @@ pub fn read_new_pull(answer: &Value) -> Result<Result<PullRequest, String>, Trou
 /// Asks for all there is to know about one pull request.
 pub const PULL: &str = "query($owner:String!,$name:String!,$number:Int!){\
      repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
-     viewerDefaultMergeMethod deleteBranchOnMerge viewerPermission pullRequest(number:$number){\
-     id state body isDraft headRefOid baseRefOid baseRef{target{oid}} mergeable mergeStateStatus \
-     reviewDecision isMergeQueueEnabled viewerDidAuthor viewerCanDeleteHeadRef \
+     viewerDefaultMergeMethod deleteBranchOnMerge viewerPermission id defaultBranchRef{name} \
+     pullRequest(number:$number){id state body isDraft headRefOid headRefName headRef{id} \
+     isCrossRepository baseRefOid baseRefName baseRef{target{oid}} mergeable mergeStateStatus \
+     reviewDecision isMergeQueueEnabled viewerDidAuthor \
      latestOpinionatedReviews(first:50){nodes{state author{login}}} \
      comments(last:50){pageInfo{hasPreviousPage} nodes{author{login} body createdAt isMinimized}} \
      reviews(last:50){pageInfo{hasPreviousPage} nodes{author{login} body submittedAt isMinimized}}\
@@ -220,6 +221,21 @@ pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
     .collect();
     methods.sort_by_key(|(_, usual)| !usual);
 
+    let can_merge = matches!(
+        repository["viewerPermission"].as_str(),
+        Some("WRITE" | "MAINTAIN" | "ADMIN")
+    );
+    // `viewerCanDeleteHeadRef` is of no use: it's false for as long as the
+    // pull request is open. GitHub has the last word on a protected branch.
+    let deletable = can_merge
+        && pull["isCrossRepository"] == false
+        && pull["headRef"].is_object()
+        && repository["deleteBranchOnMerge"] != true
+        && pull["headRefName"] != repository["defaultBranchRef"]["name"];
+    let branch = text(&repository["id"])
+        .zip(text(&pull["headRefName"]))
+        .filter(|_| deletable);
+
     let nodes = |list: &Value| list["nodes"].as_array().cloned().unwrap_or_default();
     let more = |list: &Value| list["pageInfo"]["hasPreviousPage"] == true;
     let (comments, reviews) = (&pull["comments"], &pull["reviews"]);
@@ -240,6 +256,7 @@ pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
 
     Ok(PullDetails {
         id: text(&pull["id"]).ok_or_else(missing)?,
+        base: text(&pull["baseRefName"]).ok_or_else(missing)?,
         state,
         body: text(&pull["body"]).unwrap_or_default(),
         head: text(&pull["headRefOid"]).ok_or_else(missing)?,
@@ -263,15 +280,11 @@ pub fn read_pull(answer: &Value) -> Result<PullDetails, Trouble> {
         mine,
         can_approve: !mine,
         can_request_changes: !mine,
-        can_merge: matches!(
-            repository["viewerPermission"].as_str(),
-            Some("WRITE" | "MAINTAIN" | "ADMIN")
-        ),
+        can_merge,
         readiness: readiness(pull),
         methods: methods.into_iter().map(|(method, _)| method).collect(),
-        delete_branch: (pull["viewerCanDeleteHeadRef"] == true
-            && repository["deleteBranchOnMerge"] != true)
-            .then_some(false),
+        delete_branch: branch.is_some().then_some(false),
+        branch,
     })
 }
 
@@ -323,7 +336,7 @@ pub fn review(id: &str, head: &str, verdict: Verdict, body: &str) -> Value {
 }
 
 pub const MERGE: &str = "mutation($input:MergePullRequestInput!){\
-     mergePullRequest(input:$input){pullRequest{state headRef{id target{oid}}}}}";
+     mergePullRequest(input:$input){pullRequest{state headRef{target{oid}}}}}";
 
 pub fn merge(id: &str, head: &str, method: Method) -> Value {
     let method = match method {
@@ -334,18 +347,43 @@ pub fn merge(id: &str, head: &str, method: Method) -> Value {
     json!({ "input": { "pullRequestId": id, "expectedHeadOid": head, "mergeMethod": method } })
 }
 
-/// The id and the tip of the branch that was merged, if it's still there.
-pub fn read_merged(answer: &Value) -> Result<Result<Option<(String, String)>, String>, Trouble> {
+/// The tip of the branch that was merged, if it's still there.
+pub fn read_merged(answer: &Value) -> Result<Result<Option<String>, String>, Trouble> {
     let done = read_done(answer, "mergePullRequest")?;
     let branch = &answer["data"]["mergePullRequest"]["pullRequest"]["headRef"];
-    Ok(done.map(|()| Some((text(&branch["id"])?, text(&branch["target"]["oid"])?))))
+    Ok(done.map(|()| text(&branch["target"]["oid"])))
 }
 
-pub const DELETE_REF: &str =
-    "mutation($input:DeleteRefInput!){deleteRef(input:$input){clientMutationId}}";
+/// Asks for open pull requests that go into a branch, or come from it.
+pub const BRANCH_USES: &str = "query($owner:String!,$name:String!,$branch:String!){\
+     repository(owner:$owner,name:$name){\
+     into:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} \
+     from:pullRequests(states:OPEN,headRefName:$branch,first:50){nodes{isCrossRepository}}}}";
 
-pub fn delete_ref(id: &str) -> Value {
-    json!({ "input": { "refId": id } })
+pub fn branch_variables(path: &str, branch: &str) -> Value {
+    let mut variables = variables(path);
+    variables["branch"] = json!(branch);
+    variables
+}
+
+pub fn read_branch_uses(answer: &Value) -> Result<bool, Trouble> {
+    let repository = repository(answer)?;
+    let from = repository["from"]["nodes"].as_array();
+    // A fork's branch can have the same name.
+    let from = from.is_none_or(|nodes| nodes.iter().any(|n| n["isCrossRepository"] != true));
+    Ok(from || repository["into"]["totalCount"] != 0)
+}
+
+pub const UPDATE_REFS: &str =
+    "mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}";
+
+/// The variables of [`UPDATE_REFS`] to delete `branch`, unless it has moved
+/// off `tip`.
+pub fn delete_branch(repository: &str, branch: &str, tip: &str) -> Value {
+    let update = json!({
+        "name": format!("refs/heads/{branch}"), "beforeOid": tip, "afterOid": "0".repeat(tip.len()),
+    });
+    json!({ "input": { "repositoryId": repository, "refUpdates": [update] } })
 }
 
 /// Whether the change called `name` was made, or why not.

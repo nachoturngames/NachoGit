@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ciJobs, compare, fetchPull, pullDetails, reviewPull } from "../api";
 import { fullDate, relativeTime } from "../lib/format";
 import { MERGE_LABEL, PULL_WORDS, plainText, pullNumber } from "../lib/pulls";
@@ -26,6 +26,8 @@ interface Props {
   repoPath: string;
   /** As it was last listed. */
   pull: PullRequest;
+  /** Whether it's still among the open ones. */
+  listed: boolean;
   /** A git operation is running. */
   busy: boolean;
   /** Path of the file open in the diff view, to highlight it. */
@@ -43,12 +45,14 @@ interface Props {
 
 /** One pull request: what it changes, what's said about it, and whether it can be merged. */
 export function PullPanel(props: Props) {
-  const { repoPath, pull, onMerged } = props;
-  const words = PULL_WORDS[pull.kind];
+  const { repoPath, onMerged } = props;
   const [details, setDetails] = useState<PullDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asks, setAsks] = useState(0);
   const reload = () => setAsks((n) => n + 1);
+  // It can be pointed at another branch, which the list may not know yet.
+  const pull = details ? { ...props.pull, base: details.base } : props.pull;
+  const words = PULL_WORDS[pull.kind];
   const latest = useRef({ pull, onMerged });
   useEffect(() => {
     latest.current = { pull, onMerged };
@@ -78,16 +82,19 @@ export function PullPanel(props: Props) {
       current = false;
       clearTimeout(timer);
     };
-  }, [repoPath, pull.updated, pull.head, asks]);
+  }, [repoPath, pull.updated, pull.head, props.listed, asks]);
 
   const base = details?.baseId;
   const head = details?.head;
-  const { changes, error: changesError } = useChanges(repoPath, pull, base, head);
-  const jobs = useJobs(repoPath, head);
-  // Nobody should approve or merge commits while the ones before them are on screen.
-  const seen = changes !== null || changesError !== null;
+  const { changes, error: changesError } = useChanges(repoPath, pull, base, head, asks);
+  const jobs = useJobs(repoPath, pull, head);
+  // Compared with all of the other branch, for want of the commit where they split.
+  const inexact = changes !== null && changes.unrelated && changes.shallow;
+  // Nobody should approve or merge what isn't on screen.
+  const seen = changes !== null && !inexact;
 
-  const body = details && plainText(details.body);
+  const body = useMemo(() => details && plainText(details.body), [details]);
+  const comments = useMemo(() => details?.comments.map((c) => ({ ...c, body: plainText(c.body) })) ?? [], [details]);
   return (
     <aside className="details compare pull-panel" aria-label={words.title}>
       <div className="compare-head">
@@ -125,9 +132,22 @@ export function PullPanel(props: Props) {
             onReload={reload}
           />
           {jobs && jobs.state !== "none" && <JobList list={jobs} />}
-          {changesError && <p className="details-error">Couldn't get its changes: {changesError}</p>}
-          {!seen && <p className="muted">Getting its changes…</p>}
-          {changes && (
+          {changesError && (
+            <p className="details-error">
+              Couldn't get its changes: {changesError}{" "}
+              <button className="link" onClick={reload}>
+                Get them again
+              </button>
+            </p>
+          )}
+          {!changes && !changesError && <p className="muted">Getting its changes…</p>}
+          {inexact && (
+            <p>
+              This clone doesn't have enough history to tell what it changes. Get the full history, or review it on{" "}
+              {words.site}.
+            </p>
+          )}
+          {changes && !inexact && (
             <>
               <h2>
                 {changes.ahead} commit{changes.ahead === 1 ? "" : "s"}
@@ -153,20 +173,22 @@ export function PullPanel(props: Props) {
               />
             </>
           )}
-          {details.comments.length > 0 && <h2>Comments</h2>}
+          {comments.length > 0 && <h2>Comments</h2>}
           {details.moreComments && <p className="muted">Older ones are on {words.site}.</p>}
-          {details.comments.map((c, i) => (
+          {comments.map((c, i) => (
             <div className="pull-comment" key={i}>
               <div className="muted" title={fullDate(Date.parse(c.at) / 1000)}>
                 <b>{c.author ?? "Someone"}</b> · {relativeTime(Date.parse(c.at) / 1000)}
               </div>
-              <p className="pull-text">{plainText(c.body)}</p>
+              <p className="pull-text">{c.body}</p>
             </div>
           ))}
           <ReviewForm
             details={details}
             unseen={!seen}
-            onSend={(verdict, text) => reviewPull(repoPath, pull, { head: details.head, verdict, body: text })}
+            onSend={(verdict, text) =>
+              reviewPull(repoPath, pull, { head: details.head, base: details.base, verdict, body: text })
+            }
             onSent={reload}
           />
         </>
@@ -176,7 +198,13 @@ export function PullPanel(props: Props) {
 }
 
 /** Gets a pull request's commits and compares them with where they'd go. */
-function useChanges(repoPath: string, pull: PullRequest, base: string | undefined, head: string | undefined) {
+function useChanges(
+  repoPath: string,
+  pull: PullRequest,
+  base: string | undefined,
+  head: string | undefined,
+  asks: number,
+) {
   const [answer, setAnswer] = useState<{ key: string; result: Comparison | null; error: string | null } | null>(null);
   const key = `${base}..${head}`;
   const latest = useRef(pull);
@@ -195,7 +223,7 @@ function useChanges(repoPath: string, pull: PullRequest, base: string | undefine
     return () => {
       current = false;
     };
-  }, [repoPath, base, head]);
+  }, [repoPath, base, head, asks]);
   const now = answer?.key === key ? answer : null;
   return { changes: now?.result ?? null, error: now?.error ?? null };
 }
@@ -204,19 +232,27 @@ function useChanges(repoPath: string, pull: PullRequest, base: string | undefine
  * What ran on its newest commit. The marks in the graph don't know, as the branch of one from a fork isn't on any
  * remote here.
  */
-function useJobs(repoPath: string, head: string | undefined): CiJobs | null {
+function useJobs(repoPath: string, pull: PullRequest, head: string | undefined): CiJobs | null {
   const [answer, setAnswer] = useState<{ head: string; jobs: CiJobs | null } | null>(null);
+  const latest = useRef(pull);
+  useEffect(() => {
+    latest.current = pull;
+  });
   useEffect(() => {
     if (!head) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function ask(head: string) {
       // The backend logs why, if it can't tell.
-      const jobs = await ciJobs(repoPath, head).catch(() => null);
+      const jobs = await ciJobs(repoPath, head, latest.current).catch(() => undefined);
       if (!current) return;
-      setAnswer({ head, jobs });
+      const retryIn = jobs === undefined ? JOBS_EVERY / 1000 : (jobs?.retryIn ?? null);
+      // Better what was known before than nothing, while the forge can't be reached.
+      const missing = retryIn !== null && !jobs?.jobs.length;
+      setAnswer((before) => (missing && before?.head === head ? before : { head, jobs: jobs ?? null }));
       const running = jobs?.state === "pending" || jobs?.jobs.some((j) => j.state === "running");
-      if (running) timer = setTimeout(() => void ask(head), JOBS_EVERY);
+      if (retryIn !== null) timer = setTimeout(() => void ask(head), Math.max(retryIn * 1000, RETRY));
+      else if (running) timer = setTimeout(() => void ask(head), JOBS_EVERY);
     }
     void ask(head);
     return () => {

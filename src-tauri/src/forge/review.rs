@@ -13,6 +13,7 @@ use super::pulls::{No, PullRequest};
 use super::remotes::Located;
 use super::{Forge, Kind, Project, github, gitlab, path_on};
 use crate::git::cli::{self, Access};
+use crate::git::recover;
 
 /// One pull request, as it is now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -21,6 +22,8 @@ pub struct PullDetails {
     /// What the forge calls it in a change.
     #[serde(skip)]
     pub id: String,
+    /// The branch it goes into, which can change without its commits changing.
+    pub base: String,
     pub state: PullState,
     pub body: String,
     /// The newest commit in it.
@@ -45,6 +48,10 @@ pub struct PullDetails {
     /// Whether to delete its branch after, to start with. None if that's not
     /// this account's to choose.
     pub delete_branch: Option<bool>,
+    /// GitHub's id for the project its branch is in, and that branch, if it
+    /// could be deleted.
+    #[serde(skip)]
+    pub branch: Option<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -112,19 +119,22 @@ pub enum Verdict {
     Comment,
 }
 
-/// What to say about a pull request whose newest commit is `head`.
+/// What to say about a pull request whose newest commit is `head`, and that
+/// goes into the branch `base`.
 #[derive(Debug, Deserialize)]
 pub struct NewReview {
     pub head: String,
+    pub base: String,
     pub verdict: Verdict,
     pub body: String,
 }
 
-/// How to merge a pull request whose newest commit is `head`.
+/// How to merge a pull request whose newest commit is `head` into `base`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergePull {
     pub head: String,
+    pub base: String,
     pub method: Method,
     pub delete_branch: bool,
 }
@@ -180,20 +190,32 @@ impl Forge {
                 Kind::GitLab => format!("refs/merge-requests/{}/head", pull.number),
             };
             let target = format!("refs/heads/{}", pull.base);
-            let fetch = ["fetch", "--no-tags", "--no-write-fetch-head", "--"];
+            let fetch = [
+                "fetch",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--",
+            ];
             let fetch = |what: &[&str]| {
                 let args = [&fetch[..], &[url.as_str()], what].concat();
                 cli::network(dir, Access::Write, &args)
             };
-            fetch(&[&kept, &target])?;
+            let first = fetch(&[&kept, &target]);
             if !here() {
-                // Pushed over a moment ago, or the branch it goes into is gone.
+                // Pushed over a moment ago, or the branch it goes into is gone,
+                // and then git gets neither.
                 let missing: Vec<&str> = [base, head]
                     .into_iter()
                     .filter(|id| !has_commit(dir, id))
                     .collect();
-                fetch(&missing).context("Its commits have changed. Reload it, then try again")?;
+                if let Err(e) = fetch(&missing) {
+                    first?;
+                    return Err(e.context("Its commits have changed. Reload it, then try again"));
+                }
             }
+            // No ref has them, but that doesn't make them lost work.
+            recover::not_lost(dir, head);
         }
         Ok(())
     }
@@ -207,8 +229,8 @@ impl Forge {
         let (_, project) = self.place_of(dir, pull)?;
         let now = self.look_at(&project, pull.number)?;
         // A comment isn't about a commit, so it can't be too late.
-        if new.verdict != Verdict::Comment && now.head != new.head {
-            bail!(CHANGED);
+        if new.verdict != Verdict::Comment {
+            unchanged(&now, &new.head, &new.base)?;
         }
         let said = match project.kind {
             Kind::GitHub => self.change(
@@ -255,12 +277,13 @@ impl Forge {
     ) -> Result<MergedPull> {
         let (_, project) = self.place_of(dir, pull)?;
         let now = self.look_at(&project, pull.number)?;
-        if now.head != merge.head {
-            bail!(CHANGED);
-        }
+        unchanged(&now, &merge.head, &merge.base)?;
         match (now.state, &now.readiness) {
             (PullState::Open, Readiness::Blocked { why }) => bail!("{why}"),
-            (PullState::Open, _) => {}
+            (PullState::Open, Readiness::Checking) => bail!(
+                "{project} is still checking whether it can be merged. Try again in a moment."
+            ),
+            (PullState::Open, Readiness::Ready { .. }) => {}
             (PullState::Merging, _) => bail!("It's being merged already"),
             (PullState::Merged, _) => bail!("It has been merged already"),
             (PullState::Closed, _) => bail!("It has been closed"),
@@ -272,21 +295,15 @@ impl Forge {
         let merged = match project.kind {
             Kind::GitHub => {
                 let input = github::merge(&now.id, &merge.head, merge.method);
-                let branch = self
+                let tip = self
                     .change(&project, github::MERGE, input, github::read_merged)
                     .map_err(|no| self.explain_change(no, &project))?;
-                let branch_kept = match branch {
+                let branch_kept = match tip {
                     // Commits pushed to it since aren't merged.
-                    Some((_, tip)) if delete && tip != merge.head => {
+                    Some(tip) if delete && tip != merge.head => {
                         Some("it has newer commits".to_owned())
                     }
-                    Some((id, _)) if delete => {
-                        let input = github::delete_ref(&id);
-                        let gone = self.change(&project, github::DELETE_REF, input, |answer| {
-                            github::read_done(answer, "deleteRef")
-                        });
-                        gone.err().map(|no| no.explain(&project).to_string())
-                    }
+                    Some(_) if delete => self.delete_on_github(&project, &now, &merge.head),
                     _ => None,
                 };
                 MergedPull {
@@ -313,6 +330,34 @@ impl Forge {
         };
         log::info!("merged a pull request in {project}");
         Ok(merged)
+    }
+
+    /// Deletes the branch that `merged` came from, if it's still at `tip`.
+    /// Returns why it's kept, if it is.
+    fn delete_on_github(
+        &self,
+        project: &Project,
+        merged: &PullDetails,
+        tip: &str,
+    ) -> Option<String> {
+        let (repository, branch) = merged.branch.as_ref()?;
+        // GitHub closes those when their branch goes.
+        let uses = self.ask_with(
+            project,
+            github::BRANCH_USES,
+            github::branch_variables(&project.path, branch),
+            github::read_branch_uses,
+        );
+        match uses {
+            Ok(false) => {}
+            Ok(true) => return Some("another pull request needs it".to_owned()),
+            Err(trouble) => return Some(No::Trouble(trouble).explain(project).to_string()),
+        }
+        let input = github::delete_branch(repository, branch, tip);
+        let gone = self.change(project, github::UPDATE_REFS, input, |answer| {
+            github::read_done(answer, "updateRefs")
+        });
+        gone.err().map(|no| no.explain(project).to_string())
     }
 
     /// GitLab has no GraphQL for this, only its older API.
@@ -352,6 +397,20 @@ impl Forge {
 
 const CHANGED: &str = "There are newer commits in it than the ones you looked at. Reload it, look \
                        at those, then try again.";
+
+/// Whether `now` still has the commit, and the target, that were looked at.
+fn unchanged(now: &PullDetails, head: &str, base: &str) -> Result<()> {
+    if now.head != head {
+        bail!(CHANGED);
+    }
+    if now.base != base {
+        bail!(
+            "It goes into {} now, not {base}. Reload it, look at its changes, then try again.",
+            now.base
+        );
+    }
+    Ok(())
+}
 
 /// Whether `id` is a full commit id.
 fn is_id(id: &str) -> bool {

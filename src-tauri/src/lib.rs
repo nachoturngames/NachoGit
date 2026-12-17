@@ -910,9 +910,10 @@ async fn ci_jobs(
     forge: tauri::State<'_, Arc<Forge>>,
     path: PathBuf,
     id: String,
+    pull: Option<PullRequest>,
 ) -> Result<Option<CiJobs>, String> {
     let forge = Arc::clone(&forge);
-    blocking(move || forge.ci_jobs(&path, &id)).await
+    blocking(move || forge.ci_jobs(&path, &id, pull.as_ref())).await
 }
 
 /// The open pull requests of the repository's projects on GitHub and GitLab.

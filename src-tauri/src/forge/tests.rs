@@ -132,7 +132,7 @@ fn stays_quiet_without_a_forge_or_an_account() {
     let (with_account, _) = forge(GITHUB, never);
     let ids = [id.clone()];
     assert!(!with_account.ci_states(&plain, &ids).unwrap().available);
-    assert_eq!(with_account.ci_jobs(&plain, &id).unwrap(), None);
+    assert_eq!(with_account.ci_jobs(&plain, &id, None).unwrap(), None);
 
     let (dir, pushed, _) = repo("forge-signed-out", "https://github.com/me/repo");
     let (signed_out, _) = forge(&[], never);
@@ -183,7 +183,7 @@ fn leaves_a_host_alone_once_it_cant_be_reached() {
         assert!(answer.available && answer.states.is_empty());
         assert!(answer.retry_in.is_some_and(|s| (1..=15).contains(&s)));
     }
-    let jobs = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    let jobs = forge.ci_jobs(&dir, &pushed, None).unwrap().unwrap();
     assert!(jobs.jobs.is_empty() && jobs.retry_in.is_some());
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
@@ -200,7 +200,7 @@ fn gives_up_quietly_on_a_project_it_cant_see() {
     });
     let ids = [pushed.clone()];
     assert_eq!(forge.ci_states(&dir, &ids).unwrap(), CiStates::default());
-    assert_eq!(forge.ci_jobs(&dir, &pushed).unwrap(), None);
+    assert_eq!(forge.ci_jobs(&dir, &pushed, None).unwrap(), None);
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn lists_every_page_of_jobs_with_failures_first() {
             } } } } }),
         ))
     });
-    let found = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    let found = forge.ci_jobs(&dir, &pushed, None).unwrap().unwrap();
     assert_eq!(found.state, CiState::Failed);
     assert!(!found.more);
     let listed: Vec<_> = found
@@ -345,7 +345,7 @@ fn keeps_the_pages_of_jobs_that_were_read() {
         let jobs = [("test", "FAILURE", "2026-01-01T01:00:00Z")];
         Ok((200, page("FAILURE", &jobs, Some("Mg"))))
     });
-    let found = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    let found = forge.ci_jobs(&dir, &pushed, None).unwrap().unwrap();
     assert_eq!(found.state, CiState::Failed);
     assert_eq!(found.jobs.len(), 1);
     assert!(found.more);
@@ -365,7 +365,7 @@ fn doesnt_take_a_forks_job_for_a_rerun_of_the_originals() {
         };
         Ok((200, page(state, &[("test", conclusion, started)], None)))
     });
-    let found = forge.ci_jobs(&dir, &pushed).unwrap().unwrap();
+    let found = forge.ci_jobs(&dir, &pushed, None).unwrap().unwrap();
     let listed: Vec<_> = found
         .jobs
         .iter()
@@ -950,13 +950,15 @@ fn one_pull(merge_state: &str) -> Value {
     json!({ "data": { "repository": {
         "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
         "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": false,
-        "viewerPermission": "WRITE",
+        "viewerPermission": "WRITE", "id": "REPO", "defaultBranchRef": { "name": "main" },
         "pullRequest": {
             "id": "PR", "state": "OPEN", "body": "Why", "isDraft": false,
             "headRefOid": HEAD, "baseRefOid": "old", "baseRef": { "target": { "oid": BASE } },
             "mergeable": "MERGEABLE", "mergeStateStatus": merge_state,
             "reviewDecision": "REVIEW_REQUIRED", "isMergeQueueEnabled": false,
-            "viewerDidAuthor": false, "viewerCanDeleteHeadRef": true,
+            "viewerDidAuthor": false, "viewerCanDeleteHeadRef": false,
+            "headRefName": "fix", "headRef": { "id": "REF" }, "isCrossRepository": false,
+            "baseRefName": "main",
             "latestOpinionatedReviews": { "nodes": [
                 { "state": "APPROVED", "author": { "login": "ana" } },
                 { "state": "DISMISSED", "author": { "login": "bo" } }
@@ -1017,11 +1019,12 @@ fn merges_only_what_was_looked_at() {
     let pull = listed(Kind::GitHub, "github.com/team/repo", 7);
     let merge = |head: &str, delete_branch| MergePull {
         head: head.to_owned(),
+        base: "main".to_owned(),
         method: Method::Squash,
         delete_branch,
     };
     // `tip` is where its branch is once it's merged.
-    let server = |state: &'static str, tip: &'static str| {
+    let server = |state: &'static str, tip: &'static str, others: u64| {
         forge(GITHUB, move |_, query, variables| {
             let input = &variables["input"];
             Ok((
@@ -1033,9 +1036,19 @@ fn merges_only_what_was_looked_at() {
                     json!({ "data": { "mergePullRequest": {
                         "pullRequest": { "state": "MERGED", "headRef": branch }
                     } } })
-                } else if query.contains("deleteRef") {
-                    assert_eq!(input["refId"], "REF");
-                    json!({ "data": { "deleteRef": { "clientMutationId": null } } })
+                } else if query.contains("updateRefs") {
+                    assert_eq!(input["repositoryId"], "REPO");
+                    let update = &input["refUpdates"][0];
+                    assert_eq!(update["name"], "refs/heads/fix");
+                    assert_eq!(update["beforeOid"], HEAD);
+                    assert_eq!(update["afterOid"], "0".repeat(40));
+                    json!({ "data": { "updateRefs": { "clientMutationId": null } } })
+                } else if query.contains("into:") {
+                    assert_eq!(variables["branch"], "fix");
+                    json!({ "data": { "repository": {
+                        "into": { "totalCount": others },
+                        "from": { "nodes": [{ "isCrossRepository": true }] }
+                    } } })
                 } else {
                     one_pull(state)
                 },
@@ -1047,25 +1060,42 @@ fn merges_only_what_was_looked_at() {
         asked.iter().filter(|q| q.contains(what)).count()
     };
 
-    let (forge, asked) = server("CLEAN", HEAD);
+    let (forge, asked) = server("CLEAN", HEAD, 0);
     let err = forge.merge_pull(&dir, &pull, &merge(BASE, true));
     assert!(err.unwrap_err().to_string().contains("newer commits"));
     assert_eq!(count(&asked, "mutation"), 0);
     let done = forge.merge_pull(&dir, &pull, &merge(HEAD, false)).unwrap();
     assert!(done.done && done.branch_kept.is_none());
-    assert_eq!(count(&asked, "deleteRef"), 0);
+    assert_eq!(count(&asked, "updateRefs"), 0);
     let done = forge.merge_pull(&dir, &pull, &merge(HEAD, true)).unwrap();
     assert!(done.branch_kept.is_none());
-    assert_eq!(count(&asked, "deleteRef"), 1);
+    assert_eq!(count(&asked, "updateRefs"), 1);
 
     // Someone pushed to the branch meanwhile, so it isn't deleted.
-    let (forge, asked) = server("CLEAN", BASE);
+    let (forge, asked) = server("CLEAN", BASE, 0);
     let done = forge.merge_pull(&dir, &pull, &merge(HEAD, true)).unwrap();
     assert!(done.branch_kept.is_some());
-    assert_eq!(count(&asked, "deleteRef"), 0);
+    assert_eq!(count(&asked, "updateRefs"), 0);
+
+    // Deleting it would close one that goes into it.
+    let (forge, asked) = server("CLEAN", HEAD, 1);
+    let done = forge.merge_pull(&dir, &pull, &merge(HEAD, true)).unwrap();
+    assert!(done.branch_kept.unwrap().contains("another pull request"));
+    assert_eq!(count(&asked, "updateRefs"), 0);
+
+    // It was pointed at another branch since, or isn't known to be mergeable.
+    let mut elsewhere = merge(HEAD, true);
+    elsewhere.base = "release".to_owned();
+    let err = forge.merge_pull(&dir, &pull, &elsewhere).unwrap_err();
+    assert!(err.to_string().contains("goes into main now"), "{err}");
+    let (forge, unsure) = server("UNKNOWN", HEAD, 0);
+    let err = forge.merge_pull(&dir, &pull, &merge(HEAD, true));
+    assert!(err.unwrap_err().to_string().contains("still checking"));
+    assert_eq!(count(&asked, "mutation"), 1);
+    assert_eq!(count(&unsure, "mutation"), 0);
 
     // Not around the project's rules, even for an account that could.
-    let (forge, asked) = server("BLOCKED", HEAD);
+    let (forge, asked) = server("BLOCKED", HEAD, 0);
     assert!(forge.merge_pull(&dir, &pull, &merge(HEAD, true)).is_err());
     assert_eq!(count(&asked, "mutation"), 0);
 }
@@ -1090,6 +1120,7 @@ fn reviews_on_github() {
         let (head, body) = (head.to_owned(), body.to_owned());
         let new = NewReview {
             head,
+            base: "main".to_owned(),
             verdict,
             body,
         };
@@ -1113,6 +1144,7 @@ fn approves_and_merges_on_a_gitlab_under_a_path() {
         "currentUser": { "username": "me" },
         "project": { "mergeRequest": {
             "id": "gid://gitlab/MergeRequest/1", "state": "opened", "description": null,
+            "targetBranch": "main",
             "diffHeadSha": HEAD, "diffRefs": { "baseSha": BASE },
             "detailedMergeStatus": "MERGEABLE", "squashOnMerge": false, "squashReadOnly": true,
             "forceRemoveSourceBranch": true, "author": { "username": "ana" },
@@ -1153,6 +1185,7 @@ fn approves_and_merges_on_a_gitlab_under_a_path() {
 
     let approve = NewReview {
         head: HEAD.to_owned(),
+        base: "main".to_owned(),
         verdict: Verdict::Approve,
         body: "Nice".to_owned(),
     };
@@ -1166,6 +1199,7 @@ fn approves_and_merges_on_a_gitlab_under_a_path() {
 
     let merge = MergePull {
         head: HEAD.to_owned(),
+        base: "main".to_owned(),
         method: Method::Merge,
         delete_branch: false,
     };
@@ -1206,6 +1240,21 @@ fn gets_a_pull_requests_commits_without_a_branch() {
     let changed = git(&dir, &["diff", "--name-only", &base, &head]);
     assert_eq!(changed.trim(), "b.txt");
     assert!(!dir.join(".git/FETCH_HEAD").exists());
+    // It isn't work that was lost here.
+    let lost = crate::git::recover::lost(&dir, true, &mut || true).unwrap();
+    assert!(lost.commits.iter().all(|c| c.id != head), "{lost:?}");
+
+    // The branch it goes into is gone, as for one merged a while ago.
+    commit(&grace, "c.txt", "c", "more", 7);
+    git(&grace, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
+    git(
+        &server,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    git(&server, &["update-ref", "-d", "refs/heads/main"]);
+    let newer = git(&grace, &["rev-parse", "HEAD"]).trim().to_owned();
+    let other = listed(Kind::GitHub, "github.com/team/repo", 8);
+    forge.fetch_pull(&dir, &other, &base, &newer).unwrap();
     assert!(
         forge
             .fetch_pull(&dir, &pull, "--upload-pack=x", &head)

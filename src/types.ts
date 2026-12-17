@@ -885,6 +885,8 @@ export interface PullRequests {
 
 /** One pull request, as it is now. Mirrors `PullDetails` in src-tauri/src/forge/review.rs. */
 export interface PullDetails {
+  /** The branch it goes into now. */
+  base: string;
   /** `merging` is GitLab doing it in the background. */
   state: "open" | "merging" | "merged" | "closed";
   body: string;
