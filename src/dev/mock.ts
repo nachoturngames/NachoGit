@@ -198,6 +198,7 @@ mockIPC(
           from: snapshot.commits[4].id,
           to: snapshot.commits[0].id,
           unrelated: false,
+          shallow: false,
           commits: snapshot.commits.slice(0, 4),
           ahead: 4,
           behind: 2,

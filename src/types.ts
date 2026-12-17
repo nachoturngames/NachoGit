@@ -225,7 +225,7 @@ export interface Identity {
 
 export interface Signature {
   /** `unchecked`: the key isn't known here, or the program that checks it isn't set up. */
-  state: "good" | "untrusted" | "expired" | "revoked" | "bad" | "unchecked";
+  state: "good" | "untrusted" | "expired" | "revoked" | "bad" | "refused" | "unchecked";
   signer: string | null;
   key: string | null;
 }
@@ -582,6 +582,8 @@ export interface Comparison {
   to: string;
   /** The two have no commit in common. */
   unrelated: boolean;
+  /** Not every commit is in this clone, so `unrelated` and the counts may be wrong. */
+  shallow: boolean;
   /** Commits only `head` has, newest first; the latest of them when there are many. */
   commits: ComparedCommit[];
   ahead: number;

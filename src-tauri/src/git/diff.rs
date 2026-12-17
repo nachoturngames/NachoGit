@@ -204,9 +204,28 @@ pub fn range_file(
     args.extend(["-M", "--end-of-options", from, to, "--"]);
     args.extend(old_path);
     args.push(path);
-    let mut diff = parse(path, &cli::read(dir, &args)?);
+    let out = cli::read(dir, &args)?;
+    let mut diff = parse(path, renamed_section(&out, path, old_path));
     diff.line_ops = false;
     Ok(diff)
+}
+
+/// The part of a diff that's the rename of `old_path` to `path`. Asking for
+/// both names also gets the files of a folder that took the old one.
+fn renamed_section<'a>(raw: &'a [u8], path: &str, old_path: Option<&str>) -> &'a [u8] {
+    let Some(old) = old_path.filter(|old| *old != path) else {
+        return raw;
+    };
+    const START: &[u8] = b"\ndiff --git ";
+    let mut starts = vec![0];
+    starts.extend((0..raw.len()).filter(|&i| raw[i..].starts_with(START)));
+    starts.push(raw.len());
+    let from = format!("\nrename from {old}\n");
+    starts
+        .windows(2)
+        .map(|part| &raw[part[0]..part[1]])
+        .find(|part| part.windows(from.len()).any(|w| w == from.as_bytes()))
+        .unwrap_or(raw)
 }
 
 /// Diff of one file in a commit, against its first parent.
@@ -240,7 +259,7 @@ pub fn commit_file(
     args.extend([id, "--"]);
     args.extend(paths);
     let out = cli::read(dir, &args)?;
-    Ok(parse(path, &out))
+    Ok(parse(path, renamed_section(&out, path, old_path)))
 }
 
 /// Parses git's unified diff output for a single file.
@@ -1075,5 +1094,22 @@ index 1111111,2222222..0000000
             .iter()
             .filter(|l| l.kind != LineKind::Context);
         assert_eq!(changed.count(), 2);
+    }
+
+    #[test]
+    fn shows_a_rename_and_not_what_took_its_old_name() {
+        let dir = temp_repo("diff-rename-folder");
+        commit(&dir, "a", "one\ntwo\nthree\nfour\n", "a", 1);
+        git(&dir, &["mv", "a", "z"]);
+        std::fs::create_dir(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/child"), "child\n").unwrap();
+        commit(&dir, "z", "one\ntwo\nthree\nfour!\n", "b", 2);
+        for d in [
+            range_file(&dir, "HEAD~1", "HEAD", "z", Some("a"), false).unwrap(),
+            commit_file(&dir, "HEAD", "z", Some("a"), false).unwrap(),
+        ] {
+            assert!(d.header.contains(&"rename from a".to_owned()), "{d:?}");
+            assert_eq!(d.hunks[0].lines.len(), 5);
+        }
     }
 }
