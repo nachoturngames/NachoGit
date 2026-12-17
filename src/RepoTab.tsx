@@ -105,6 +105,8 @@ import { changeCount, changeKinds } from "./lib/status";
 import { cantOpen, cantRemove, folderName, worktreeWithBranch } from "./lib/worktree";
 import { outOfStep, submoduleFolder } from "./lib/submodule";
 import { afterRedo, afterUndo, describeStep, EMPTY_HISTORY, nextStep, recordStep, type UndoHistory } from "./lib/undo";
+import { changedFileItems, outsideItems } from "./fileActions";
+import { useEditors } from "./lib/editor";
 import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
 import { useCi } from "./useCi";
@@ -134,6 +136,7 @@ import type {
   RepoSnapshot,
   ResetMode,
   StashInfo,
+  StatusEntry,
   SubmoduleInfo,
   TabTarget,
   TodoItem,
@@ -1971,7 +1974,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   /**
    * A file row's right-click menu. `file` names the file, with its name in
    * HEAD if that differs; `rev` is the commit to blame in, or null for the
-   * working folder.
+   * working folder. `entry` is its change there, when that's what was clicked.
    */
   function fileMenu(
     e: React.MouseEvent,
@@ -1979,14 +1982,26 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     rev: string | null,
     canBlame: boolean,
     hasHistory = true,
+    entry?: StatusEntry,
   ) {
     e.preventDefault();
+    if (!repo) return;
     const pattern = suggestedPattern(file.file);
-    const trackedWith = trackedBy(repo?.lfs.patterns ?? [], file.file);
+    const trackedWith = trackedBy(repo.lfs.patterns, file.file);
+    // What's unstaged comes after what's staged: a file can be back after its deletion was staged.
+    const change = [...(status?.unstaged ?? []), ...(status?.staged ?? [])].find((c) => c.path === file.file);
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
+        ...outsideItems(
+          repo.path,
+          file.file,
+          editors.chosen,
+          change?.status === "deleted" ? "This file was deleted from the working folder" : undefined,
+          setError,
+        ),
+        "separator",
         {
           label: "File history",
           disabled: !hasHistory,
@@ -1999,6 +2014,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           onSelect: () => showFileView({ ...file, mode: "blame", rev }),
         },
         "separator",
+        ...(entry ? changedFileItems(actionHost(repo), entry) : []),
         {
           label: `Track ${pattern} with Git LFS…`,
           disabled: trackedWith !== undefined,
@@ -2330,6 +2346,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [active, opening, resolving]);
 
+  const editors = useEditors();
   const themeState = useContext(ThemeContext);
   const paletteContext: CommandContext | null = paletteOpen
     ? {
@@ -2614,6 +2631,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                     null,
                     !["untracked", "added", "deleted", "conflicted", "renamed", "copied"].includes(entry.status),
                     entry.status !== "untracked" && entry.status !== "added",
+                    entry,
                   );
                 }}
                 onChanged={refreshStatus}

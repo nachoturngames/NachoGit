@@ -4,6 +4,7 @@
  * background fetch runs until it's stopped. Spread into a `vi.mock("./api")`.
  */
 export const liveApi = {
+  listEditors: () => Promise.resolve([]),
   watchRepo: () => () => {},
   listRefs: () => Promise.reject(new Error("not part of this test")),
   ciStates: () => Promise.resolve({ available: false, signIn: null, states: {}, incomplete: [], retryIn: null }),

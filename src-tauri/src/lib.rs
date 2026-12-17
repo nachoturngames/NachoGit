@@ -157,6 +157,45 @@ async fn stash_push(path: PathBuf, message: String, include_untracked: bool) -> 
     blocking(move || git::stash::push(&path, &message, include_untracked)).await
 }
 
+/// Stashes the changes to some files alone.
+#[tauri::command]
+async fn stash_files(path: PathBuf, files: Vec<String>, message: String) -> Result<(), String> {
+    blocking(move || git::stash::push_files(&path, &files, &message)).await
+}
+
+/// The editors installed on this computer.
+#[tauri::command]
+async fn list_editors() -> Result<Vec<git::files::Editor>, String> {
+    blocking(|| Ok(git::files::editors())).await
+}
+
+/// Opens a working file in an editor from `list_editors`, or the system's
+/// text editor.
+#[tauri::command]
+async fn open_in_editor(path: PathBuf, file: String, editor: Option<String>) -> Result<(), String> {
+    blocking(move || git::files::open_in_editor(&path, &file, editor.as_deref())).await
+}
+
+/// Shows a working file in Finder, Explorer or the file manager.
+#[tauri::command]
+async fn reveal_file(path: PathBuf, file: String) -> Result<(), String> {
+    blocking(move || {
+        let full = git::files::working_file(&path, &file)?;
+        // What a link leads to would be shown instead, or nothing if it's gone.
+        if let (true, Some(folder)) = (full.is_symlink(), full.parent()) {
+            return Ok(tauri_plugin_opener::open_path(folder, None::<&str>)?);
+        }
+        Ok(tauri_plugin_opener::reveal_item_in_dir(full)?)
+    })
+    .await
+}
+
+/// Adds an untracked file, or others like it, to `.gitignore`.
+#[tauri::command]
+async fn ignore_file(path: PathBuf, file: String, what: git::files::Ignore) -> Result<(), String> {
+    blocking(move || git::files::ignore(&path, &file, what)).await
+}
+
 /// Applies a stash, dropping it too with `pop`. `id` is the commit the stash
 /// was shown with, so a renumbered list can't apply the wrong one.
 #[tauri::command]
@@ -1072,6 +1111,11 @@ pub fn run() {
             discard_files,
             discard_hunks,
             stash_push,
+            stash_files,
+            list_editors,
+            open_in_editor,
+            reveal_file,
+            ignore_file,
             stash_apply,
             stash_drop,
             commit,

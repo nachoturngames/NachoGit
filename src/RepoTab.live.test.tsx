@@ -76,6 +76,7 @@ const resetBranch = vi.fn(() => Promise.resolve(null));
 const cherryPick = vi.fn(() => Promise.resolve({ outcome: { kind: "picked" }, step: null }));
 const createTag = vi.fn(() => Promise.resolve(null));
 vi.mock("./api", () => ({
+  listEditors: () => Promise.resolve([]),
   INTERNAL_ERROR: "NachoGit hit an internal error",
   openRepo,
   workingStatus: () => Promise.resolve(status),

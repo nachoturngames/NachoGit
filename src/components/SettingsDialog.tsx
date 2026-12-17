@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef } from "react";
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "../lib/autoFetch";
 import { setDiffLayout, useDiffLayout, type DiffLayout } from "../lib/diffLayout";
+import { setEditor, useEditors } from "../lib/editor";
 import { THEME_CHOICES, ThemeContext, type ThemeChoice } from "../lib/theme";
 import type { AccountPage } from "../types";
 import { AccountSettings } from "./AccountSettings";
@@ -18,6 +19,7 @@ export function SettingsDialog({ page, onClose }: Props) {
   const theme = useContext(ThemeContext);
   const fetchEvery = useAutoFetchMinutes();
   const layout = useDiffLayout();
+  const editors = useEditors();
   const backdropRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +87,18 @@ export function SettingsDialog({ page, onClose }: Props) {
                 <option value="split">Side by side</option>
               </select>
             </label>
+            {editors.installed.length > 0 && (
+              <label className="settings-row">
+                <span>Open files in</span>
+                <select value={editors.chosen?.id} onChange={(e) => setEditor(e.target.value)}>
+                  {editors.installed.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </section>
         </div>
         <div className="dialog-buttons">

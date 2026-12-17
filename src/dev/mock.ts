@@ -150,6 +150,11 @@ mockIPC(
         return blameOf(args.file);
       case "tracked_files":
         return trackedFiles();
+      case "list_editors":
+        return [
+          { id: "vscode", name: "VS Code" },
+          { id: "zed", name: "Zed" },
+        ];
       case "ci_states": {
         const ids = args.ids as unknown as string[];
         const states = Object.fromEntries(ids.map((id) => [id, ciOf(id)]));

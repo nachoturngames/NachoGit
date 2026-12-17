@@ -496,7 +496,7 @@ fn reopen(dir: &Path, path: &str, stages: &Stages) -> Result<()> {
 
 /// The working path of `path`, refused if a folder on the way is a symlink
 /// that leads out of the repository.
-fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
+pub(super) fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
     let full = dir.join(path);
     let root = dir.canonicalize()?;
     // A folder that doesn't exist holds nothing to read or to write through.
