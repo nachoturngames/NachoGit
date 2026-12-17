@@ -179,6 +179,8 @@ export interface RepoSnapshot {
   /** The repository's submodules, by path. Nested ones aren't listed. */
   submodules: SubmoduleInfo[];
   lfs: LfsInfo;
+  /** Only the latest commits were cloned; `deepen` gets the rest. */
+  shallow?: boolean;
   commits: CommitRow[];
   graph: GraphData;
 }
@@ -607,7 +609,15 @@ export interface CloneJob {
   url: string;
   parent: string;
   name: string;
+  /** How much of it to get; everything if not given. */
+  amount?: CloneAmount;
 }
+
+/**
+ * Everything; every commit but an older version of a file only when something needs it; or the
+ * latest commits alone. Mirrors src-tauri/src/git/clone.rs.
+ */
+export type CloneAmount = "everything" | "filesWhenNeeded" | "latest";
 
 /** What a tab is asked to show: a repository to open, or one to clone and open. */
 export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob };

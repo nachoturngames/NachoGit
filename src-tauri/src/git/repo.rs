@@ -36,6 +36,9 @@ pub struct RepoSnapshot {
     /// Whether the repository stores large files with Git LFS, and whether
     /// `git-lfs` is ready to handle them.
     pub lfs: LfsInfo,
+    /// Only the latest commits were cloned, so the oldest ones here aren't the
+    /// first; see [`super::clone::deepen`].
+    pub shallow: bool,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -257,6 +260,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         refs,
         stashes,
         remotes: remotes::list(&repo),
+        shallow: repo.is_shallow().unwrap_or(false),
         worktrees,
         // Like stashes, a failure here shouldn't stop the repository from opening.
         submodules: submodule::list(&root).unwrap_or_else(|e| {
@@ -622,15 +626,39 @@ fn changed_files(
     old_tree: Option<&gix::Tree<'_>>,
     new_tree: &gix::Tree<'_>,
 ) -> Result<Vec<FileChange>> {
-    use gix::object::tree::diff::ChangeDetached as Change;
-
     // Renames at 50% similarity, like git's default, plus copies whose source
     // was modified in the same commit, like `git show -C`.
-    let mut options = gix::diff::Options::default();
-    options.track_rewrites(Some(gix::diff::Rewrites {
+    let similar = gix::diff::Rewrites {
         copies: Some(gix::diff::rewrites::Copies::default()),
         ..Default::default()
-    }));
+    };
+    let error = match tree_changes(repo, old_tree, new_tree, similar) {
+        Ok(files) => return Ok(files),
+        Err(e) => e,
+    };
+    // Telling what was renamed and changed takes the files themselves, and a
+    // clone made without them may not have them. Getting them could take long
+    // or fail, and all this is for is a list, so only files renamed as they
+    // were are told apart then.
+    log::debug!("couldn't compare files that may not be here: {error:#}");
+    let same = gix::diff::Rewrites {
+        copies: None,
+        percentage: None,
+        ..Default::default()
+    };
+    tree_changes(repo, old_tree, new_tree, same).map_err(|_| error)
+}
+
+fn tree_changes(
+    repo: &gix::Repository,
+    old_tree: Option<&gix::Tree<'_>>,
+    new_tree: &gix::Tree<'_>,
+    rewrites: gix::diff::Rewrites,
+) -> Result<Vec<FileChange>> {
+    use gix::object::tree::diff::ChangeDetached as Change;
+
+    let mut options = gix::diff::Options::default();
+    options.track_rewrites(Some(rewrites));
     let changes = repo.diff_tree_to_tree(old_tree, Some(new_tree), options)?;
 
     let mut files: Vec<FileChange> = changes

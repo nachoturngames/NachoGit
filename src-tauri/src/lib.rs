@@ -776,6 +776,7 @@ async fn clone_repo(
     url: String,
     parent: PathBuf,
     name: String,
+    amount: Option<git::clone::Amount>,
     on_progress: tauri::ipc::Channel<git::clone::Progress>,
 ) -> Result<String, String> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -790,6 +791,7 @@ async fn clone_repo(
             &url,
             &parent,
             &name,
+            amount.unwrap_or_default(),
             |p| {
                 let _ = on_progress.send(p);
             },
@@ -799,6 +801,12 @@ async fn clone_repo(
     .await;
     clones.flags().remove(&id);
     result.map(|dest| dest.display().to_string())
+}
+
+/// Gets the commits a clone of only the latest ones left out.
+#[tauri::command]
+async fn deepen(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::clone::deepen(&path)).await
 }
 
 /// Fails with the reason if `parent`/`name` can't be cloned into.
@@ -1261,6 +1269,7 @@ pub fn run() {
             check_new_repo,
             create_repo,
             clone_repo,
+            deepen,
             check_clone_target,
             cancel_clone,
             terminal::commands::start_terminal,

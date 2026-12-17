@@ -4,12 +4,13 @@
 //! credential helpers, signing and the user's config behave exactly as they
 //! do in a terminal.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -393,6 +394,33 @@ pub fn commit_tree(
     )
 }
 
+/// Whether the repository at `dir` was cloned without every file. Asked for
+/// nearly every command, so it's remembered; [`forget_partial`] undoes that.
+fn is_partial(dir: &Path) -> bool {
+    if let Some(&known) = lock_partial().get(dir) {
+        return known;
+    }
+    // Not with `run_with`, which would ask this again.
+    let partial = command(dir, Access::Read)
+        .args(["config", "--get-regexp", r"^remote\..*\.promisor$"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    lock_partial().insert(dir.to_owned(), partial);
+    partial
+}
+
+/// Has [`is_partial`] look again, for a folder that has a new repository.
+pub fn forget_partial(dir: &Path) {
+    lock_partial().remove(dir);
+}
+
+fn lock_partial() -> std::sync::MutexGuard<'static, HashMap<PathBuf, bool>> {
+    static PARTIAL: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Mutex::default);
+    PARTIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// How [`run_with`] runs a command.
 #[derive(Default)]
 struct Opts<'a> {
@@ -439,6 +467,13 @@ fn run_with(dir: &Path, access: Access, args: &[&str], opts: Opts<'_>) -> Result
         index,
         env,
     } = opts;
+    // Looking at something never needs a password, except in a clone made
+    // without every file: git gets those from the remote when it comes to
+    // them. Nobody asked for that, so it may not ask for credentials, nor
+    // wait forever for a remote that doesn't answer.
+    let looking = access == Access::Read && (idle.is_none() || follow.is_some());
+    let unattended = unattended || looking;
+    let idle = idle.or_else(|| (looking && is_partial(dir)).then_some(NETWORK_IDLE_TIMEOUT));
     let started = Instant::now();
     let mut cmd = command(dir, access);
     cmd.args(args);

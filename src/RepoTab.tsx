@@ -21,6 +21,7 @@ import {
   createPull,
   createRepo,
   createTag,
+  deepen,
   deleteBranch,
   fetchAll,
   INTERNAL_ERROR,
@@ -835,7 +836,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
   async function runClone(job: CloneJob) {
     let cancelled = false;
-    const handle = cloneRepo(job.url, job.parent, job.name, (progress) => setCloning((c) => c && { ...c, progress }));
+    const handle = cloneRepo(job.url, job.parent, job.name, job.amount ?? "everything", (progress) =>
+      setCloning((c) => c && { ...c, progress }),
+    );
     cancelClone.current = handle.cancel;
     setCloning({
       job,
@@ -1146,6 +1149,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
 
   function fetchRemotes(keepView: boolean) {
     void runGit("Fetching…", online(fetchAll), { keepView, onSuccess: autoFetch.markFetched });
+  }
+
+  function getFullHistory() {
+    void runGit("Getting the rest of the history…", online(deepen), {
+      keepView: true,
+      onSuccess: () => setNotice("The whole history is here now."),
+    });
   }
 
   /** Says both sides have new commits, and offers the two ways to pull them into `branch`. */
@@ -2523,6 +2533,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
         recover: showLost,
+        deepen: repo?.shallow ? getFullHistory : null,
         addRemote: openRemoteDialog,
         newPull: pulls?.kind ? { kind: pulls.kind, blocked: cantCreatePull, run: () => void newPull() } : null,
         updateSubmodules: updateSubs,
@@ -2875,6 +2886,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               status={status}
               lastFetch={autoFetch.lastFetch}
               fetchProblem={autoFetch.problem}
+              onDeepen={repo.shallow && busy === null ? getFullHistory : undefined}
               onShowChanges={showChanges}
               onFetchMenu={fetchMenu}
               terminal={<TerminalStatus terminals={terminals} />}
