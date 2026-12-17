@@ -281,6 +281,24 @@ async fn fixup_commit(path: PathBuf, id: String, branch: String) -> Result<Optio
     blocking(move || git::undo::fixup(&path, &id, &branch)).await
 }
 
+/// Who commits in this repository are made as.
+#[tauri::command]
+async fn identity(path: PathBuf) -> Result<git::identity::Identity, String> {
+    blocking(move || git::identity::read(&path)).await
+}
+
+/// Sets who commits in this repository alone are made as.
+#[tauri::command]
+async fn set_identity(path: PathBuf, name: String, email: String) -> Result<(), String> {
+    blocking(move || git::identity::set(&path, &name, &email)).await
+}
+
+/// Checks a signed commit's signature.
+#[tauri::command]
+async fn commit_signature(path: PathBuf, id: String) -> Result<git::identity::Signature, String> {
+    blocking(move || git::identity::signature(&path, &id)).await
+}
+
 #[tauri::command]
 async fn create_branch(
     path: PathBuf,
@@ -1187,6 +1205,9 @@ pub fn run() {
             stash_drop,
             commit,
             fixup_commit,
+            identity,
+            set_identity,
+            commit_signature,
             create_branch,
             rename_branch,
             delete_branch,

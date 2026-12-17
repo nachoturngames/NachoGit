@@ -4762,3 +4762,34 @@ body.resizing-rows {
 .diff-view[hidden] {
   display: none;
 }
+
+/* ---------- Who commits, and signatures ---------- */
+
+.commit-identity {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.commit-identity > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-identity > button {
+  flex: none;
+}
+
+.signature.good {
+  color: var(--ok);
+}
+
+.signature.bad {
+  color: var(--danger);
+}
+
+.signature.muted {
+  color: var(--muted);
+}

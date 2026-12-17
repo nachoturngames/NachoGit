@@ -109,6 +109,8 @@ pub struct CommitDetails {
     pub author: Person,
     pub committer: Person,
     pub message: String,
+    /// Whether it's signed, which isn't to say the signature is any good.
+    pub signed: bool,
     /// Changes against the first parent (or against nothing, for a root
     /// commit). None when the first parent isn't available locally, as at the
     /// boundary of a shallow clone.
@@ -565,6 +567,8 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
     };
     let author = person(decoded.author().ok());
     let committer = person(decoded.committer().ok());
+    // The name stands for any kind of signature: SSH and X.509 ones too.
+    let signed = decoded.extra_headers().pgp_signature().is_some();
     let message = decoded.message.to_str_lossy().trim_end().to_owned();
 
     let new_tree = commit.tree()?;
@@ -597,6 +601,7 @@ pub fn commit_details(path: &Path, id: &str) -> Result<CommitDetails> {
         author,
         committer,
         message,
+        signed,
         files,
     })
 }

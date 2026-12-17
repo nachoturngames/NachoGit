@@ -26,6 +26,7 @@ import type {
   IgnoreWhat,
   ImageVersions,
   Integration,
+  Identity,
   LfsInfo,
   LostCommits,
   NewPull,
@@ -51,6 +52,7 @@ import type {
   TerminalOptions,
   TodoItem,
   TrackedFiles,
+  Signature,
   UndoStep,
   UpdatedBranch,
   WorkingStatus,
@@ -447,6 +449,21 @@ export function commit(
  */
 export function fixupCommit(path: string, id: string, branch: string): Promise<UndoStep | null> {
   return invoke("fixup_commit", { path, id, branch });
+}
+
+/** Who commits in this repository are made as. */
+export function readIdentity(path: string): Promise<Identity> {
+  return invoke("identity", { path });
+}
+
+/** Sets it for this repository alone. An empty name or email goes back to what's set for all of them. */
+export function setIdentity(path: string, name: string, email: string): Promise<void> {
+  return invoke("set_identity", { path, name, email });
+}
+
+/** Checks a signed commit's signature. */
+export function commitSignature(path: string, id: string): Promise<Signature> {
+  return invoke("commit_signature", { path, id });
 }
 
 /** Creates a branch at `start` (HEAD when null), checking it out if asked. */
