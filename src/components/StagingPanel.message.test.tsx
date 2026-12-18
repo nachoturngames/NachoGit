@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,8 @@ import type { CommitTemplate, WorkingStatus } from "../types";
 
 const commitTemplate = vi.fn<(path: string) => Promise<CommitTemplate | null>>(() => Promise.resolve(null));
 const commit = vi.fn(() => Promise.resolve(null));
-vi.mock("../api", () => ({ commitTemplate, commit }));
+const commitDetails = vi.fn(() => Promise.resolve({ message: "Old summary\n\nOld body" }));
+vi.mock("../api", () => ({ commitTemplate, commit, commitDetails }));
 const { StagingPanel } = await import("./StagingPanel");
 
 const status: WorkingStatus = {
@@ -88,6 +89,32 @@ describe("the commit message template", () => {
     await waitFor(() => expect(summary).toHaveValue("Ticket: "));
     await user.clear(summary);
     expect(summary).toHaveValue("");
+  });
+});
+
+describe("the commit message template, with other things going on", () => {
+  it("stays cleared when the user typed and cleared it before it came", async () => {
+    const user = userEvent.setup();
+    let give: (t: CommitTemplate | null) => void = () => {};
+    commitTemplate.mockReturnValue(new Promise((resolve) => (give = resolve)));
+    render(<Panel />);
+    const summary = screen.getByLabelText("Commit message");
+    await user.type(summary, "x");
+    await user.clear(summary);
+    await act(async () => give({ text: "Ticket: ", hints: "" }));
+    expect(summary).toHaveValue("");
+  });
+
+  it("gives way to the previous message when amending", async () => {
+    const user = userEvent.setup();
+    commitTemplate.mockResolvedValue({ text: "Ticket: ", hints: "" });
+    render(<Panel />);
+    const summary = screen.getByLabelText("Commit message");
+    await waitFor(() => expect(summary).toHaveValue("Ticket: "));
+    await user.click(screen.getByLabelText("Amend previous commit"));
+    await waitFor(() => expect(summary).toHaveValue("Old summary"));
+    expect(screen.getByLabelText("Description")).toHaveValue("Old body");
+    expect(screen.getByRole("button", { name: /^Amend|^Commit/ })).toBeEnabled();
   });
 });
 

@@ -2852,7 +2852,13 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             },
           ]),
       "separator",
-      { label: "Save as patch…", onSelect: () => void savePatch(c) },
+      {
+        label: "Save as patch…",
+        // A patch file holds a commit's own changes, and a merge has none of its own.
+        disabled: c.merge,
+        title: c.merge ? "A merge commit can't be saved as a patch" : undefined,
+        onSelect: () => void savePatch(c),
+      },
       {
         label: "Copy commit SHA",
         onSelect: () =>

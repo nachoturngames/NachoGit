@@ -7,6 +7,13 @@ export type Span = [number, number];
 const MAX_LINE = 1_000;
 /** Below this share of characters in common, two lines count as rewritten, not edited. */
 const MIN_SAME = 0.4;
+/**
+ * Comparing two lines fills a table of one token of each by one of the other. A pair of lines with more than
+ * this many isn't compared: they're dense with punctuation, likely data.
+ */
+const MAX_CELLS = 250_000;
+/** And a hunk stops being compared once its lines have filled this many, so a big one can't hold up the diff. */
+export const HUNK_CELLS = 4_000_000;
 
 /** Words, runs of spaces, and single other characters. */
 const TOKEN = /\w+|\s+|[^\w\s]/gu;
@@ -23,6 +30,11 @@ export function wordSpans(a: string, b: string): { old: Span[]; new: Span[] } | 
   if (a === b || a.length > MAX_LINE || b.length > MAX_LINE) return null;
   const x = tokens(a);
   const y = tokens(b);
+  return x.length * y.length > MAX_CELLS ? null : compare(a, b, x, y);
+}
+
+/** `wordSpans` for lines already split into tokens. */
+function compare(a: string, b: string, x: string[], y: string[]): { old: Span[]; new: Span[] } | null {
   // Longest common subsequence of the tokens, from the end.
   const width = y.length + 1;
   const table = new Uint16Array((x.length + 1) * width);
@@ -71,6 +83,8 @@ function spans(list: string[], kept: boolean[]): Span[] {
  */
 export function hunkWordSpans(lines: DiffLine[]): (Span[] | undefined)[] {
   const out: (Span[] | undefined)[] = new Array(lines.length);
+  // What's left of HUNK_CELLS; past it, the rest of the hunk has none.
+  let left = HUNK_CELLS;
   for (let i = 0; i < lines.length;) {
     if (lines[i].kind !== "del") {
       i++;
@@ -82,7 +96,16 @@ export function hunkWordSpans(lines: DiffLine[]): (Span[] | undefined)[] {
     while (i < lines.length && lines[i].kind === "add") i++;
     const pairs = Math.min(addFrom - delFrom, i - addFrom);
     for (let p = 0; p < pairs; p++) {
-      const found = wordSpans(lines[delFrom + p].text, lines[addFrom + p].text);
+      const a = lines[delFrom + p].text;
+      const b = lines[addFrom + p].text;
+      if (a === b || a.length > MAX_LINE || b.length > MAX_LINE) continue;
+      const x = tokens(a);
+      const y = tokens(b);
+      const cells = x.length * y.length;
+      if (cells > MAX_CELLS) continue;
+      if (cells > left) return out;
+      left -= cells;
+      const found = compare(a, b, x, y);
       if (!found) continue;
       out[delFrom + p] = found.old;
       out[addFrom + p] = found.new;
