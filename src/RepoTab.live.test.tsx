@@ -65,6 +65,7 @@ let status = clean;
 let change: (c: RepoChange) => void = () => {};
 let fetches: { finish: () => void; fail: (why: string) => void; cancel: ReturnType<typeof vi.fn> }[] = [];
 const openRepo = vi.fn(() => Promise.resolve(current));
+const engineProjects = vi.fn(() => Promise.resolve([]));
 const checkoutRemote = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
 const pullBranch = vi.fn<(path: string, name: string) => Promise<UpdatedBranch>>();
 const rebaseBranch = vi.fn(() => Promise.resolve({ outcome: { kind: "rebased" }, step: null }));
@@ -79,7 +80,7 @@ vi.mock("./api", () => ({
   listEditors: () => Promise.resolve([]),
   INTERNAL_ERROR: "NachoGit hit an internal error",
   unityInfo: () => Promise.resolve(null),
-  engineProjects: () => Promise.resolve([]),
+  engineProjects,
   openRepo,
   workingStatus: () => Promise.resolve(status),
   listRefs: () => Promise.resolve({ refs: current.refs, stashes: current.stashes }),
@@ -162,6 +163,18 @@ describe("staying current", () => {
     expect(document.querySelector(".loading-overlay")).toBeNull();
     expect(await screen.findByText("Summary of c3")).toBeInTheDocument();
     expect(selected()).toContain("Summary of c1");
+  });
+
+  it("looks for Godot and Unreal projects again after each edit to .gitignore", async () => {
+    // Every edit leaves the same status: .gitignore changed.
+    status = { ...clean, unstaged: [{ path: ".gitignore", oldPath: null, status: "modified" }] };
+    await openTab();
+    await waitFor(() => expect(engineProjects).toHaveBeenCalled());
+    const scans = engineProjects.mock.calls.length;
+    act(() => change({ git: false, files: true }));
+    await waitFor(() => expect(engineProjects).toHaveBeenCalledTimes(scans + 1));
+    act(() => change({ git: false, files: true }));
+    await waitFor(() => expect(engineProjects).toHaveBeenCalledTimes(scans + 2));
   });
 
   it("reads the history again only if something moved", async () => {

@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 it("keeps the latest scan when an older one finishes after it", async () => {
-  const { result } = renderHook(() => useEngines("/repo", "abc", status([])));
+  const { result } = renderHook(() => useEngines("/repo", "abc", status([]), 0));
   void result.current.reload("/repo");
   expect(scans).toHaveLength(2);
   await act(async () => scans[1]([]));
@@ -38,17 +38,28 @@ it("keeps the latest scan when an older one finishes after it", async () => {
   expect(result.current.projects).toEqual([]);
 });
 
-it("scans again for each new status while .gitignore is being edited", async () => {
-  const { rerender } = renderHook(({ s }) => useEngines("/repo", "abc", s), {
-    initialProps: { s: status([], [".gitignore"]) },
+it("scans again each time the status is read while .gitignore is being edited", async () => {
+  // Another edit to the file leaves the status as it was: the same object.
+  const edited = status([], [".gitignore"]);
+  const { rerender } = renderHook(({ reads }) => useEngines("/repo", "abc", edited, reads), {
+    initialProps: { reads: 1 },
   });
   expect(engineProjects).toHaveBeenCalledTimes(1);
-  rerender({ s: status([], [".gitignore"]) });
+  rerender({ reads: 2 });
   expect(engineProjects).toHaveBeenCalledTimes(2);
 });
 
+it("doesn't scan on reads while no settings file is changed", async () => {
+  const plain = status(["a.txt"]);
+  const { rerender } = renderHook(({ reads }) => useEngines("/repo", "abc", plain, reads), {
+    initialProps: { reads: 1 },
+  });
+  rerender({ reads: 2 });
+  expect(engineProjects).toHaveBeenCalledTimes(1);
+});
+
 it("doesn't offer a companion worked out for other staged files", async () => {
-  const { result, rerender } = renderHook(({ s }) => useEngines("/repo", "abc", s), {
+  const { result, rerender } = renderHook(({ s }) => useEngines("/repo", "abc", s, 0), {
     initialProps: { s: status(["a.gd"]) },
   });
   await act(async () => scans[0]([godot]));

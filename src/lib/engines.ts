@@ -35,8 +35,25 @@ function list(items: string[]): string {
 
 const NONE: MissingMeta[] = [];
 
-/** What NachoGit does for Godot and Unreal projects: setting them up, and what's staged without Godot's own files. */
-export function useEngines(path: string | undefined, headId: string | null, status: WorkingStatus | null) {
+/** Whether `status` has a change to what says how a project is set up: ignored folders, LFS, a project file. */
+export function touchesEngineSettings(status: WorkingStatus | null): boolean {
+  return Boolean(
+    status?.unstaged.some((e) => /(^|\/)\.git(ignore|attributes)$/.test(e.path)) ||
+    status?.staged.some((e) => /(^|\/)(\.git(ignore|attributes)|project\.godot|[^/]*\.uproject)$/.test(e.path)),
+  );
+}
+
+/**
+ * What NachoGit does for Godot and Unreal projects: setting them up, and what's staged without Godot's own files.
+ * `settingsReads` counts the times the status was read while it had a change in `touchesEngineSettings`: another
+ * edit to the same file reads as the same status, so the count is what shows it.
+ */
+export function useEngines(
+  path: string | undefined,
+  headId: string | null,
+  status: WorkingStatus | null,
+  settingsReads: number,
+) {
   const [info, setInfo] = useState<{ path: string; list: EngineProject[] } | null>(null);
   // `staged`: the staged files it was worked out for.
   const [missing, setMissing] = useState<{ path: string; staged: string; list: MissingMeta[] } | null>(null);
@@ -50,11 +67,8 @@ export function useEngines(path: string | undefined, headId: string | null, stat
     if (request === latest.current) setInfo({ path, list });
   }, []);
   // Ignoring a folder or tracking a kind of file changes these. While one is
-  // changed, every new status may hold another edit to it, so each one counts.
-  const settings =
-    status?.unstaged.some((e) => /(^|\/)\.git(ignore|attributes)$/.test(e.path)) ||
-    status?.staged.some((e) => /(^|\/)(\.git(ignore|attributes)|project\.godot|[^/]*\.uproject)$/.test(e.path));
-  const settingsSeen = settings ? status : null;
+  // changed, each read of the status may follow another edit to it.
+  const settingsSeen = touchesEngineSettings(status) ? settingsReads : null;
   useEffect(() => {
     if (path) void reload(path);
   }, [path, headId, settingsSeen, reload]);

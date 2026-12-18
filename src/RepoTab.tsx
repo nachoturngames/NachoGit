@@ -119,7 +119,7 @@ import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { usesConventionalCommits } from "./lib/conventional";
 import { useUnity } from "./lib/unity";
-import { ENGINE_NAMES, needsSetUp, useEngines } from "./lib/engines";
+import { ENGINE_NAMES, needsSetUp, touchesEngineSettings, useEngines } from "./lib/engines";
 import { remoteBranchName, shortId } from "./lib/format";
 import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
@@ -534,6 +534,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   // branch, graph and amend target are current. `unasked` keeps a failure to
   // the log.
   const statusSeq = useRef(0);
+  // Reads of a status with a change to .gitignore and the like, which may be another edit to it.
+  const [settingsReads, setSettingsReads] = useState(0);
   const refreshStatus = useCallback(
     async (unasked = false) => {
       const path = repoRef.current?.path;
@@ -549,6 +551,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
           await reloadInPlace(path);
         } else {
           setStatus((shown) => (same(shown, s) ? shown : s));
+          if (touchesEngineSettings(s)) setSettingsReads((n) => n + 1);
         }
       } catch (e) {
         if (unasked) logError(`Couldn't re-read the status of ${path}: ${e}`);
@@ -788,7 +791,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }, [sparsePending, repo, active]);
 
   const unity = useUnity(repo?.path, repo?.headId ?? null, status);
-  const engines = useEngines(repo?.path, repo?.headId ?? null, status);
+  const engines = useEngines(repo?.path, repo?.headId ?? null, status, settingsReads);
   const companions = useMemo(
     () => (engines.missing.length === 0 ? unity.missing : [...unity.missing, ...engines.missing]),
     [unity.missing, engines.missing],
