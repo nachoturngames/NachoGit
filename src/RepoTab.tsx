@@ -326,6 +326,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [lfsFiles, setLfsFiles] = useState<Set<string> | null>(null);
   const [identityDialog, setIdentityDialog] = useState(false);
   const [sparseDialog, setSparseDialog] = useState(false);
+  // A clone of only the files at the top, whose folders are to be picked
+  // once its tab is the one shown.
+  const [sparsePending, setSparsePending] = useState<string | null>(null);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
@@ -406,10 +409,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }, []);
 
   // `quiet` reloads after an operation: no "Opening…" overlay, and the
-  // operation's own error, if any, stays up.
+  // operation's own error, if any, stays up. Resolves to the repository's
+  // path once it's on screen, or null if it isn't.
   const load = useCallback(
-    async (path: string, keepSelection = false, quiet = false) => {
-      if (quiet && path !== activePath.current) return;
+    async (path: string, keepSelection = false, quiet = false): Promise<string | null> => {
+      if (quiet && path !== activePath.current) return null;
       if (!quiet) activePath.current = path;
       const seq = ++loadSeq.current;
       loading.current += 1;
@@ -419,7 +423,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       }
       try {
         const snap = await openRepo(path);
-        if (seq !== loadSeq.current) return;
+        if (seq !== loadSeq.current) return null;
         const prev = repoRef.current;
         const keepId = keepSelection && prev ? prev.commits[selectedRef.current]?.id : undefined;
         const keep = keepId ? snap.commits.findIndex((c) => c.id === keepId) : -1;
@@ -427,7 +431,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         const next = keep >= 0 ? keep : headRow >= 0 ? headRow : snap.commits.length > 0 ? 0 : -1;
 
         const snapStatus = await workingStatus(snap.path).catch(() => null);
-        if (seq !== loadSeq.current) return;
+        if (seq !== loadSeq.current) return null;
 
         if (prev?.path !== snap.path) {
           setDraft(EMPTY_DRAFT);
@@ -448,12 +452,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         setDiffTarget(null);
         setFileView(null);
         if (next >= 0) setScrollRequest({ index: next, nonce: Date.now() });
+        return snap.path;
       } catch (e) {
         if (seq === loadSeq.current) {
           setError(e);
           // The open failed, so the repository on screen is still the active one.
           if (!quiet) activePath.current = repoRef.current?.path ?? null;
         }
+        return null;
       } finally {
         loading.current -= 1;
         if (seq === loadSeq.current) setOpening(null);
@@ -771,6 +777,16 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     };
   }, [lfsReady, lfsHead]);
 
+  // Not in a tab that isn't shown: the dialog would block the one that is.
+  useEffect(() => {
+    if (!sparsePending || !repo) return;
+    if (repo.path !== sparsePending) setSparsePending(null);
+    else if (active) {
+      setSparsePending(null);
+      setSparseDialog(true);
+    }
+  }, [sparsePending, repo, active]);
+
   const unity = useUnity(repo?.path, repo?.headId ?? null, status);
   const engines = useEngines(repo?.path, repo?.headId ?? null, status);
   const companions = useMemo(
@@ -966,9 +982,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       setCloning(null);
       // A cancel that came too late to stop git still means don't open it.
       if (!cancelled) {
-        await load(path);
+        const opened = await load(path);
         // Only the files at the top came: the folders are picked next.
-        if (job.amount === "someFolders") setSparseDialog(true);
+        if (opened && job.amount === "someFolders") setSparsePending(opened);
       }
     } catch (e) {
       setCloning(null);
@@ -3276,9 +3292,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   );
                 }}
                 onChanged={refreshStatus}
-                onCommitted={(step) => {
+                onCommitted={async (step) => {
                   record(repo.path, step);
-                  return load(repo.path);
+                  await load(repo.path);
                 }}
                 gitBusy={busy !== null}
                 withLock={withLock}

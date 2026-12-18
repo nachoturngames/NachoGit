@@ -36,6 +36,12 @@ describe("issueOfBranch", () => {
     expect(issueOfBranch("v12-fix", issues)).toBeNull();
     expect(issueOfBranch(null, issues)).toBeNull();
   });
+
+  it("gives none when the number is open in more than one project", () => {
+    const upstream = { ...issue(12), project: "github.com/upstream/repo" };
+    expect(issueOfBranch("12-crash", [issue(12), upstream])).toBeNull();
+    expect(issueOfBranch("7-docs", [issue(12), upstream, issue(7)])?.number).toBe(7);
+  });
 });
 
 describe("linking a commit to an issue", () => {
@@ -43,5 +49,8 @@ describe("linking a commit to an issue", () => {
     expect(closesLine(issue(12))).toBe("Closes #12");
     expect(mentionsIssue("Fix crash\n\nRefs #12", issue(12))).toBe(true);
     expect(mentionsIssue("Fix crash\n\nRefs #123", issue(12))).toBe(false);
+    expect(mentionsIssue("Refs team/repo#12", issue(12))).toBe(true);
+    expect(mentionsIssue("Refs team/other#12", issue(12))).toBe(false);
+    expect(mentionsIssue("Refs team/other#12 and #12", issue(12))).toBe(true);
   });
 });

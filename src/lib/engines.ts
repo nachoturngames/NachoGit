@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { engineProjects, missingCompanions } from "../api";
 import type { Engine, EngineProject, MissingMeta, WorkingStatus } from "../types";
 
@@ -38,20 +38,26 @@ const NONE: MissingMeta[] = [];
 /** What NachoGit does for Godot and Unreal projects: setting them up, and what's staged without Godot's own files. */
 export function useEngines(path: string | undefined, headId: string | null, status: WorkingStatus | null) {
   const [info, setInfo] = useState<{ path: string; list: EngineProject[] } | null>(null);
-  const [missing, setMissing] = useState<{ path: string; list: MissingMeta[] } | null>(null);
+  // `staged`: the staged files it was worked out for.
+  const [missing, setMissing] = useState<{ path: string; staged: string; list: MissingMeta[] } | null>(null);
   const [hidden, setHidden] = useState(dismissed);
 
+  // Only the latest scan counts: an older one may finish after it.
+  const latest = useRef(0);
   const reload = useCallback(async (path: string) => {
+    const request = ++latest.current;
     const list = (await engineProjects(path).catch(() => null)) ?? [];
-    setInfo({ path, list });
+    if (request === latest.current) setInfo({ path, list });
   }, []);
-  // Ignoring a folder or tracking a kind of file changes these.
+  // Ignoring a folder or tracking a kind of file changes these. While one is
+  // changed, every new status may hold another edit to it, so each one counts.
   const settings =
     status?.unstaged.some((e) => /(^|\/)\.git(ignore|attributes)$/.test(e.path)) ||
     status?.staged.some((e) => /(^|\/)(\.git(ignore|attributes)|project\.godot|[^/]*\.uproject)$/.test(e.path));
+  const settingsSeen = settings ? status : null;
   useEffect(() => {
     if (path) void reload(path);
-  }, [path, headId, settings, reload]);
+  }, [path, headId, settingsSeen, reload]);
 
   const projects = info && info.path === path ? info.list : [];
   const godot = projects.filter((p) => p.engine === "godot").map((p) => p.path);
@@ -59,18 +65,19 @@ export function useEngines(path: string | undefined, headId: string | null, stat
   const godotKey = JSON.stringify(godot);
   const staged = status?.staged;
   const unstaged = status?.unstaged;
+  const stagedKey = JSON.stringify((staged ?? []).map((e) => e.path));
   useEffect(() => {
     const folders: string[] = JSON.parse(godotKey);
     if (!path || folders.length === 0 || !staged?.length) return;
     let current = true;
     missingCompanions(path, folders)
-      .then((list) => current && setMissing({ path, list }))
+      .then((list) => current && setMissing({ path, staged: stagedKey, list }))
       .catch(() => current && setMissing(null));
     return () => {
       current = false;
     };
     // `unstaged` too: the editor may just have made one.
-  }, [path, godotKey, staged, unstaged]);
+  }, [path, godotKey, staged, stagedKey, unstaged]);
 
   const keyOf = (p: EngineProject) => `${path}\0${p.engine}\0${p.path}`;
   const offer = projects.find((p) => needsSetUp(p) && !hidden.includes(keyOf(p))) ?? null;
@@ -91,6 +98,10 @@ export function useEngines(path: string | undefined, headId: string | null, stat
     offer,
     dismiss,
     reload,
-    missing: godot.length > 0 && staged?.length && missing && missing.path === path ? missing.list : NONE,
+    // Not what was worked out for other staged files: it could offer to stage the wrong file.
+    missing:
+      godot.length > 0 && staged?.length && missing && missing.path === path && missing.staged === stagedKey
+        ? missing.list
+        : NONE,
   };
 }

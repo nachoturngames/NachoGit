@@ -79,6 +79,7 @@ vi.mock("./api", () => ({
   listEditors: () => Promise.resolve([]),
   INTERNAL_ERROR: "NachoGit hit an internal error",
   unityInfo: () => Promise.resolve(null),
+  engineProjects: () => Promise.resolve([]),
   openRepo,
   workingStatus: () => Promise.resolve(status),
   listRefs: () => Promise.resolve({ refs: current.refs, stashes: current.stashes }),

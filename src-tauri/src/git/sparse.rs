@@ -30,24 +30,54 @@ pub fn info(repo: &gix::Repository) -> Option<SparseInfo> {
     if !on {
         return None;
     }
+    // Git reads the rules as folders only when this says to.
+    let cone = repo
+        .config_snapshot()
+        .boolean("core.sparseCheckoutCone")
+        .unwrap_or(false);
     let text =
         std::fs::read_to_string(repo.git_dir().join("info/sparse-checkout")).unwrap_or_default();
-    Some(parse(&text))
+    Some(parse(&text, cone))
 }
 
-fn parse(text: &str) -> SparseInfo {
+/// Whether `dir` (a line of the rules, between its slashes) names a folder
+/// rather than a pattern: cone mode escapes the characters patterns use.
+fn literal(dir: &str) -> bool {
+    let mut chars = dir.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '*' | '?' | '[' => return false,
+            _ => {}
+        }
+    }
+    !dir.is_empty()
+}
+
+fn parse(text: &str, cone_mode: bool) -> SparseInfo {
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim_end)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    // Cone mode writes "/*" and "!/*/" first, then each folder and its parents.
-    let cone = lines.len() >= 2
+    // Cone mode writes "/*" and "!/*/" first, then each folder, and each
+    // parent of one followed by a rule leaving its other subfolders out.
+    let folder = |l: &str| {
+        l.strip_prefix('/')
+            .and_then(|l| l.strip_suffix('/'))
+            .is_some_and(literal)
+    };
+    let cone = cone_mode
+        && lines.len() >= 2
         && lines[0] == "/*"
         && lines[1] == "!/*/"
-        && lines[2..].iter().all(|l| {
-            let dir = l.strip_prefix('!').unwrap_or(l);
-            dir.starts_with('/') && dir.ends_with('/')
+        && lines[2..].iter().all(|l| match l.strip_prefix('!') {
+            Some(left_out) => left_out
+                .strip_suffix("*/")
+                .is_some_and(|parent| folder(parent) && lines.contains(&parent)),
+            None => folder(l),
         });
     if !cone {
         return SparseInfo {
@@ -88,22 +118,35 @@ fn unescape(text: &str) -> String {
 /// Checks out only `folders`, with everything in them, and the files at the
 /// top of the repository. No folders leaves only those files.
 pub fn set(dir: &Path, folders: &[String]) -> Result<()> {
-    let mut args = vec!["sparse-checkout", "set", "--cone"];
+    // The folders come from the picker, so they're names, not patterns:
+    // `--skip-checks` lets one hold `[`, `*`, `?` or start with `!`, which
+    // cone mode then escapes.
+    let mut args = vec!["sparse-checkout", "set", "--cone", "--skip-checks"];
     let folders: Vec<&str> = folders.iter().map(|f| f.trim_matches('/')).collect();
     for folder in &folders {
-        if folder.is_empty() || folder.starts_with('-') || folder.split('/').any(|p| p == "..") {
+        if folder.is_empty() || folder.split('/').any(|p| p.is_empty() || p == "..") {
             bail!("{folder} isn't a folder of the repository");
         }
     }
     args.push("--");
     args.extend(folders);
-    cli::write(dir, &args, None)?;
-    Ok(())
+    update(dir, &args)
 }
 
 /// Checks every file out again.
 pub fn disable(dir: &Path) -> Result<()> {
-    cli::write(dir, &["sparse-checkout", "disable"], None)?;
+    update(dir, &["sparse-checkout", "disable"])
+}
+
+/// Changes which files are checked out. In a clone made without every file,
+/// git fetches the ones that come in, so it's stopped if the remote stops
+/// answering.
+fn update(dir: &Path, args: &[&str]) -> Result<()> {
+    if cli::is_partial(dir) {
+        cli::network(dir, cli::Access::Write, args)?;
+    } else {
+        cli::write(dir, args, None)?;
+    }
     Ok(())
 }
 
@@ -111,7 +154,7 @@ pub fn disable(dir: &Path) -> Result<()> {
 /// out, whether they're checked out or not.
 pub fn folders(dir: &Path, parent: &str) -> Result<Vec<String>> {
     let parent = parent.trim_matches('/');
-    if parent.starts_with('-') {
+    if parent.split('/').any(|p| p == "..") {
         bail!("{parent} isn't a folder of the repository");
     }
     // Nothing is checked out before the first commit.
@@ -209,14 +252,54 @@ mod tests {
     fn refuses_paths_outside_the_repository() {
         let dir = repo_with_folders("sparse-refuse");
         assert!(set(&dir, &["../x".to_owned()]).is_err());
-        assert!(set(&dir, &["--no-cone".to_owned()]).is_err());
+        assert!(folders(&dir, "../x").is_err());
+    }
+
+    #[test]
+    fn takes_folders_named_like_options_or_patterns() {
+        let dir = temp_repo("sparse-odd-names");
+        for path in ["-assets/textures", "[Shared]", "!keep", "other"] {
+            fs::create_dir_all(dir.join(path)).unwrap();
+            fs::write(dir.join(path).join("f.txt"), path).unwrap();
+        }
+        commit(&dir, "README", "hi\n", "First", 1);
+        assert_eq!(folders(&dir, "-assets").unwrap(), ["-assets/textures"]);
+
+        let picked = [
+            "-assets".to_owned(),
+            "[Shared]".to_owned(),
+            "!keep".to_owned(),
+        ];
+        set(&dir, &picked).unwrap();
+        let info = sparse(&dir).unwrap();
+        assert!(info.cone);
+        let mut got = info.folders.clone();
+        got.sort();
+        assert_eq!(got, ["!keep", "-assets", "[Shared]"]);
+        assert!(dir.join("-assets/textures/f.txt").exists());
+        assert!(dir.join("[Shared]/f.txt").exists());
+        assert!(dir.join("!keep/f.txt").exists());
+        assert!(!dir.join("other/f.txt").exists());
     }
 
     #[test]
     fn parses_cone_patterns() {
         let text = "/*\n!/*/\n/src/\n!/src/*/\n/src/app/\n/my\\*dir/\n";
-        let info = parse(text);
+        let info = parse(text, true);
         assert!(info.cone);
         assert_eq!(info.folders, ["src/app", "my*dir"]);
+    }
+
+    #[test]
+    fn folder_patterns_arent_taken_for_cone_mode() {
+        // Patterns that only look like cone mode's.
+        let text = "/*\n!/*/\n/art*/\n";
+        let info = parse(text, true);
+        assert!(!info.cone);
+        assert_eq!(info.patterns, ["/*", "!/*/", "/art*/"]);
+        // Rules that are cone mode's, read without it, are patterns too.
+        let info = parse("/*\n!/*/\n/src/\n", false);
+        assert!(!info.cone);
+        assert_eq!(info.patterns, ["/*", "!/*/", "/src/"]);
     }
 }

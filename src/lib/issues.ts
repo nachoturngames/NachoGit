@@ -14,7 +14,9 @@ export function issueBranchName(issue: Pick<Issue, "number" | "title">): string 
 
 /**
  * The issue a branch is for, going by a number at the start of its name
- * ("12-crash", "fix/12-crash", "issue-12"), if it's one of `issues`.
+ * ("12-crash", "fix/12-crash", "issue-12"), if it's one of `issues`. The
+ * name doesn't say which project, so a number open in more than one (a fork
+ * and the project it came from) gives none.
  */
 export function issueOfBranch(branch: string | null, issues: Issue[]): Issue | null {
   if (!branch) return null;
@@ -22,7 +24,8 @@ export function issueOfBranch(branch: string | null, issues: Issue[]): Issue | n
   const match = /^(?:issue-)?(\d+)(?:[-_]|$)/i.exec(name);
   if (!match) return null;
   const number = Number(match[1]);
-  return issues.find((i) => i.number === number) ?? null;
+  const found = issues.filter((i) => i.number === number);
+  return found.length === 1 ? found[0] : null;
 }
 
 /** The line that closes an issue once its commit is merged, on GitHub and GitLab. */
@@ -30,9 +33,17 @@ export function closesLine(issue: Pick<Issue, "number">): string {
   return `Closes #${issue.number}`;
 }
 
-/** Whether a commit message already mentions the issue. */
-export function mentionsIssue(message: string, issue: Pick<Issue, "number">): boolean {
-  return new RegExp(`#${issue.number}(?!\\d)`).test(message);
+/**
+ * Whether a commit message already mentions the issue: as "#12", or as
+ * "team/repo#12" with its own project's path.
+ */
+export function mentionsIssue(message: string, issue: Pick<Issue, "number" | "project">): boolean {
+  // The project is the host, then its path there.
+  const path = issue.project.slice(issue.project.indexOf("/") + 1).toLowerCase();
+  for (const [, project, number] of message.matchAll(/([\w.-]+(?:\/[\w.-]+)+)?#(\d+)/g)) {
+    if (Number(number) === issue.number && (!project || project.toLowerCase() === path)) return true;
+  }
+  return false;
 }
 
 /** The issue's tooltip: its number and title, labels, and who opened it. */

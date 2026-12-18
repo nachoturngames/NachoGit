@@ -23,3 +23,19 @@ it("doesn't let a slow answer replace a newer one", async () => {
   await act(async () => answers[0](pulls(5)));
   expect(result.current.pulls).toBe(newer);
 });
+
+it("asks again on coming back when the time to came while the window was hidden", async () => {
+  answers.length = 0;
+  pullRequests.mockClear();
+  const repo = { path: "/repo", remotes: [], refs: [] } as unknown as RepoSnapshot;
+  renderHook(() => usePulls(repo, true));
+  await act(async () => answers[0]({ kind: "github", list: [], more: false, signIn: null, retryIn: 5 }));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => void vi.advanceTimersByTime(6_000));
+  expect(pullRequests).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  // Sooner than the 15 seconds that make a list stale on their own.
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  expect(pullRequests).toHaveBeenCalledTimes(2);
+  hidden.mockRestore();
+});

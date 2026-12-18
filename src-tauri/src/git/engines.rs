@@ -183,19 +183,28 @@ pub fn set_up(dir: &Path, engine: Engine, path: &str) -> Result<()> {
     };
     if !project.unignored.is_empty() {
         let file = root.join(path).join(".gitignore");
-        let mut text = fs::read_to_string(&file).unwrap_or_default();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        // Git itself doesn't follow a `.gitignore` that's a link.
+        if fs::symlink_metadata(&file).is_ok_and(|meta| !meta.is_file()) {
+            bail!(
+                "{} isn't a regular file, so NachoGit won't change it",
+                file.display()
+            );
+        }
+        // As bytes: rules in another encoding are kept as they are.
+        let mut text = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e).with_context(|| format!("can't read {}", file.display())),
+        };
+        if !text.is_empty() && !text.ends_with(b"\n") {
+            text.push(b'\n');
         }
         if !text.is_empty() {
-            text.push('\n');
+            text.push(b'\n');
         }
-        text.push_str(&format!(
-            "# NachoGit: what the {} editor makes\n",
-            engine.name()
-        ));
+        text.extend(format!("# NachoGit: what the {} editor makes\n", engine.name()).bytes());
         for dir in &project.unignored {
-            text.push_str(&format!("/{dir}\n"));
+            text.extend(format!("/{dir}\n").bytes());
         }
         fs::write(&file, text).with_context(|| format!("can't write {}", file.display()))?;
     }
@@ -224,13 +233,13 @@ pub fn missing_companions(dir: &Path, projects: &[String]) -> Result<Vec<Missing
     let out = String::from_utf8_lossy(&out);
     let in_project = |path: &str| {
         projects.iter().any(|p| {
-            let inside = p.is_empty() || path.starts_with(&format!("{p}/"));
             let rest = if p.is_empty() {
-                path
+                Some(path)
             } else {
-                &path[p.len() + 1..]
+                path.strip_prefix(p.as_str())
+                    .and_then(|r| r.strip_prefix('/'))
             };
-            inside && !rest.starts_with(".godot/") && !rest.starts_with(".import/")
+            rest.is_some_and(|rest| !rest.starts_with(".godot/") && !rest.starts_with(".import/"))
         })
     };
     let mut changes = Vec::new();
@@ -319,6 +328,32 @@ mod tests {
         );
         assert!(projects(&dir).unwrap()[0].unignored.is_empty());
         assert!(set_up(&dir, Engine::Unreal, "game").is_err());
+    }
+
+    #[test]
+    fn setting_up_keeps_rules_that_arent_utf8() {
+        let dir = temp_repo("engines-latin1");
+        fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        // "# Caf\xe9" in Latin-1, which isn't valid UTF-8.
+        fs::write(dir.join(".gitignore"), b"# Caf\xe9\nexport/\n").unwrap();
+        set_up(&dir, Engine::Godot, "").unwrap();
+        assert_eq!(
+            fs::read(dir.join(".gitignore")).unwrap(),
+            b"# Caf\xe9\nexport/\n\n# NachoGit: what the Godot editor makes\n/.godot/\n"
+        );
+    }
+
+    #[test]
+    fn a_short_path_outside_a_nested_project_is_left_alone() {
+        let dir = temp_repo("engines-nested");
+        fs::create_dir_all(dir.join("games/my-game")).unwrap();
+        fs::write(dir.join("games/my-game/project.godot"), "").unwrap();
+        commit(&dir, "README", "", "First", 1);
+        fs::write(dir.join("a"), "x").unwrap();
+        fs::write(dir.join("a.uid"), "uid://c").unwrap();
+        git(&dir, &["add", "a"]);
+        let nested = [String::from("games/my-game")];
+        assert!(missing_companions(&dir, &nested).unwrap().is_empty());
     }
 
     #[test]

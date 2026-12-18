@@ -9,6 +9,7 @@ export const liveApi = {
   commitTemplate: () => Promise.resolve(null),
   listLocks: () => Promise.resolve([]),
   unityInfo: () => Promise.resolve(null),
+  engineProjects: () => Promise.resolve([]),
   watchRepo: () => () => {},
   listRefs: () => Promise.reject(new Error("not part of this test")),
   ciStates: () => Promise.resolve({ available: false, signIn: null, states: {}, incomplete: [], retryIn: null }),

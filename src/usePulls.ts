@@ -43,9 +43,12 @@ function useForgeList<T extends ForgeList>(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let asked = 0;
     let latest = 0;
+    // The time to ask again came while the window was hidden.
+    let due = false;
 
     async function run(path: string) {
       clearTimeout(timer);
+      due = false;
       asked = Date.now();
       // One that took so long that another was asked meanwhile has older news.
       const request = ++latest;
@@ -63,11 +66,14 @@ function useForgeList<T extends ForgeList>(
       }
       if (over()) return;
       clearTimeout(timer);
-      timer = setTimeout(() => !document.hidden && void run(path), wait);
+      timer = setTimeout(() => {
+        if (document.hidden) due = true;
+        else void run(path);
+      }, wait);
     }
 
     const back = () => {
-      if (!document.hidden && Date.now() - asked > STALE) void run(path);
+      if (!document.hidden && (due || Date.now() - asked > STALE)) void run(path);
     };
     void run(path);
     window.addEventListener("focus", back);

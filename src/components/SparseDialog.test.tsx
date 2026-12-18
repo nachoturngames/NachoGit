@@ -47,6 +47,21 @@ describe("SparseDialog", () => {
     expect(app).toBeDisabled();
   });
 
+  it("takes the focus when it opens", async () => {
+    show();
+    await screen.findByLabelText("docs");
+    expect(screen.getByRole("dialog")).toHaveFocus();
+  });
+
+  it("lets a folder list that couldn't be read be asked for again", async () => {
+    const user = userEvent.setup();
+    sparseFolders.mockRejectedValueOnce(new Error("git broke"));
+    show();
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("docs")).toBeInTheDocument();
+    expect(screen.queryByText(/git broke/)).toBeNull();
+  });
+
   it("can check out everything again, once some folders are left out", async () => {
     const user = userEvent.setup();
     const { onCheckOutAll } = show({ cone: true, folders: [], patterns: [] });

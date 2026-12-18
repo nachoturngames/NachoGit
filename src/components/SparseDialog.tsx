@@ -15,8 +15,8 @@ interface Props {
   onClose: () => void;
 }
 
-/** A folder's subfolders: still loading, or loaded. */
-type Children = "loading" | string[];
+/** A folder's subfolders: still loading, couldn't be read, or loaded. */
+type Children = "loading" | "failed" | string[];
 
 /** Picks the folders a sparse checkout has. */
 export function SparseDialog({ repoPath, current, onSave, onCheckOutAll, onClose }: Props) {
@@ -29,6 +29,8 @@ export function SparseDialog({ repoPath, current, onSave, onCheckOutAll, onClose
   const formRef = useRef<HTMLFormElement>(null);
 
   useModal(backdropRef, formRef, busy, onClose);
+  // The folders aren't there yet, so the dialog itself takes the focus.
+  useEffect(() => formRef.current?.focus(), []);
 
   const load = useCallback(
     (parent: string) => {
@@ -36,7 +38,8 @@ export function SparseDialog({ repoPath, current, onSave, onCheckOutAll, onClose
       sparseFolders(repoPath, parent).then(
         (list) => setChildren((m) => new Map(m).set(parent, list)),
         (e) => {
-          setChildren((m) => new Map(m).set(parent, []));
+          // Not an empty folder: it can be asked again.
+          setChildren((m) => new Map(m).set(parent, "failed"));
           setError(String(e));
         },
       );
@@ -51,7 +54,8 @@ export function SparseDialog({ repoPath, current, onSave, onCheckOutAll, onClose
     if (next.has(folder)) next.delete(folder);
     else {
       next.add(folder);
-      if (!children.has(folder)) load(folder);
+      const sub = children.get(folder);
+      if (sub === undefined || sub === "failed") load(folder);
     }
     setOpen(next);
   }
@@ -77,6 +81,23 @@ export function SparseDialog({ repoPath, current, onSave, onCheckOutAll, onClose
       return (
         <li className="sparse-note muted" style={{ paddingLeft: depth * 16 + 22 }}>
           Loading…
+        </li>
+      );
+    }
+    if (list === "failed") {
+      return (
+        <li className="sparse-note muted" style={{ paddingLeft: depth * 16 + 22 }}>
+          Couldn't list the folders here.{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setError(null);
+              load(parent);
+            }}
+          >
+            Try again
+          </button>
         </li>
       );
     }
