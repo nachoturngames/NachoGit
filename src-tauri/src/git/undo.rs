@@ -35,6 +35,7 @@ use super::branch::{self, CheckoutTarget};
 use super::cli::{self, Access};
 use super::index;
 use super::merge::{self, OperationKind, Outcome};
+use super::patch;
 use super::pick;
 use super::rebase::{self, TodoItem};
 use super::remote::{self, PullMode};
@@ -681,6 +682,26 @@ pub fn cherry_pick(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integra
 /// be the one checked out, and returns how to undo it.
 pub fn revert(dir: &Path, id: &str, branch: Option<&str>) -> Result<Integration> {
     record_pick(dir, "revert", || pick::revert(dir, id, branch))
+}
+
+/// What applying a patch did, and how to undo it when it made commits.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchResult {
+    pub applied: patch::Applied,
+    pub step: Option<Step>,
+}
+
+/// Applies the patch at `file` (see [`patch::apply`]) and returns how to
+/// undo the commits it made, if it made any.
+pub fn apply_patch(dir: &Path, file: &Path) -> Result<PatchResult> {
+    ensure_no_operation_in_progress(dir)?;
+    let mut applied = patch::Applied::Changes;
+    let step = record_move(dir, "patch", || {
+        applied = patch::apply(dir, file)?;
+        Ok(())
+    })?;
+    Ok(PatchResult { applied, step })
 }
 
 fn record_pick(

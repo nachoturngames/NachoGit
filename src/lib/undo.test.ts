@@ -85,6 +85,10 @@ describe("describeStep", () => {
     [{ kind: "moveHead", operation: "pull", branch: "main", before: id("a"), after: id("b") }, "pull into main"],
     [{ kind: "moveHead", operation: "rebase", branch: "topic", before: id("a"), after: id("b") }, "rebase of topic"],
     [{ kind: "moveHead", operation: "merge", branch: null, before: id("a"), after: id("b") }, "merge"],
+    [
+      { kind: "moveHead", operation: "patch", branch: "main", before: id("a"), after: id("b") },
+      "patch applied to main",
+    ],
   ])("%o reads as %s", (step, text) => {
     expect(describeStep(step)).toBe(text);
   });

@@ -72,6 +72,8 @@ export interface CommandContext {
   addRemote: () => void;
   /** Lists commits nothing points to any more. */
   recover: () => void;
+  /** Asks for a patch file to apply. */
+  applyPatch: () => void;
   /** Whether a Unity project's scenes are merged with Unity's tool; null where they can't be. */
   unityMerge: { on: boolean; set: (on: boolean) => void } | null;
   /** Asks for a file to lock with Git LFS. */
@@ -268,6 +270,14 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         label: "Recover lost commits…",
         terms: ["reflog", "dropped stash", "deleted branch"],
         run: ctx.recover,
+      },
+      {
+        key: "patch:apply",
+        kind: "command",
+        label: "Apply patch…",
+        terms: ["git am", "diff file", "mbox"],
+        disabled: !repo.headId ? "Make a first commit first" : notIdle,
+        run: ctx.applyPatch,
       },
       ...(ctx.deepen
         ? [

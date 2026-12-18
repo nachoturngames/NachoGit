@@ -287,6 +287,12 @@ async fn identity(path: PathBuf) -> Result<git::identity::Identity, String> {
     blocking(move || git::identity::read(&path)).await
 }
 
+/// The commit message template `commit.template` names, if any.
+#[tauri::command]
+async fn commit_template(path: PathBuf) -> Result<Option<git::message::Template>, String> {
+    blocking(move || git::message::template(&path)).await
+}
+
 /// Sets who commits in this repository alone are made as.
 #[tauri::command]
 async fn set_identity(path: PathBuf, name: String, email: String) -> Result<(), String> {
@@ -400,6 +406,18 @@ async fn set_remote_url(path: PathBuf, name: String, url: String) -> Result<(), 
 #[tauri::command]
 async fn remove_remote(path: PathBuf, name: String) -> Result<(), String> {
     blocking(move || git::remotes::remove(&path, &name)).await
+}
+
+/// Saves commit `id` as a patch file at `dest`.
+#[tauri::command]
+async fn export_patch(path: PathBuf, id: String, dest: PathBuf) -> Result<(), String> {
+    blocking(move || git::patch::export(&path, &id, &dest)).await
+}
+
+/// Applies the patch file at `file`: its commits, or its changes.
+#[tauri::command]
+async fn apply_patch(path: PathBuf, file: PathBuf) -> Result<git::undo::PatchResult, String> {
+    blocking(move || git::undo::apply_patch(&path, &file)).await
 }
 
 /// Copies the commit `id` onto `branch`, the one checked out (None: detached).
@@ -1336,6 +1354,9 @@ pub fn run() {
             stop_bisect,
             identity,
             set_identity,
+            commit_template,
+            export_patch,
+            apply_patch,
             commit_signature,
             create_branch,
             rename_branch,

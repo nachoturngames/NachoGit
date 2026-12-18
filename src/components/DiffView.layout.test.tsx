@@ -80,7 +80,7 @@ const press = (text: string, shiftKey = false) => fireEvent.mouseDown(screen.get
 
 beforeEach(() => {
   vi.clearAllMocks();
-  diff = diffOf([" same", "-old 1", "-old 2", "+new 1", " end"]);
+  diff = diffOf([" same", "-old 1", "-old 2", "+fresh text", " end"]);
 });
 afterEach(() => {
   setDiffLayout("unified");
@@ -92,9 +92,9 @@ describe("a side-by-side diff", () => {
     const user = userEvent.setup();
     show();
     await screen.findByText("old 1");
-    expect(rows()).toEqual(["1|1| |same", "2||-|old 1", "3||-|old 2", "|2|+|new 1", "4|3| |end"]);
+    expect(rows()).toEqual(["1|1| |same", "2||-|old 1", "3||-|old 2", "|2|+|fresh text", "4|3| |end"]);
     await user.click(screen.getByRole("button", { name: "Side by side" }));
-    expect(rows()).toEqual(["1| |same|1| |same", "2|-|old 1|2|+|new 1", "3|-|old 2|", "4| |end|3| |end"]);
+    expect(rows()).toEqual(["1| |same|1| |same", "2|-|old 1|2|+|fresh text", "3|-|old 2|", "4| |end|3| |end"]);
     expect(localStorage.getItem("nachogit.diffLayout")).toBe("split");
   });
 
@@ -113,7 +113,7 @@ describe("a side-by-side diff", () => {
     const body = container.querySelector<HTMLElement>(".diff-body")!;
     press("old 1");
     expect(body.dataset.side).toBe("left");
-    press("new 1");
+    press("fresh text");
     expect(body.dataset.side).toBe("right");
   });
 });
@@ -134,7 +134,7 @@ describe.each(["unified", "split"] as const)("staging in the %s layout", (layout
     show();
     await screen.findByText("old 1");
     press("old 2");
-    press("new 1");
+    press("fresh text");
     press("old 1");
     press("old 1");
     await user.click(screen.getByRole("button", { name: "Stage 2 lines" }));
@@ -145,19 +145,19 @@ describe.each(["unified", "split"] as const)("staging in the %s layout", (layout
     show();
     await screen.findByText("old 1");
     press("old 1");
-    press("new 1", true);
+    press("fresh text", true);
     // Side by side those two share a row, so the line under it isn't between them.
     const count = layout === "split" ? 2 : 3;
     expect(screen.getByRole("button", { name: `Stage ${count} lines` })).toBeInTheDocument();
   });
 
   it("colors code once it's highlighted, each side as its own text", async () => {
-    highlight.mockResolvedValueOnce(["    \nkkk  \nkkk  \n   ", "    \nsss  \n   "]);
+    highlight.mockResolvedValueOnce(["    \nkkk  \nkkk  \n   ", "    \nsssss     \n   "]);
     show();
     await screen.findAllByText("old");
-    expect(highlight).toHaveBeenCalledWith("a.ts", ["same\nold 1\nold 2\nend", "same\nnew 1\nend"]);
+    expect(highlight).toHaveBeenCalledWith("a.ts", ["same\nold 1\nold 2\nend", "same\nfresh text\nend"]);
     expect(screen.getAllByText("old")[0]).toHaveClass("tok-keyword");
-    expect(screen.getByText("new")).toHaveClass("tok-string");
+    expect(screen.getByText("fresh")).toHaveClass("tok-string");
   });
 });
 
@@ -183,5 +183,14 @@ describe("a long diff", () => {
     act(() => watched[3].see());
     expect(screen.getAllByRole("row")).toHaveLength(300);
     expect(screen.getByText("line 599")).toBeInTheDocument();
+  });
+});
+
+describe("word changes", () => {
+  it("marks the words that changed in an edited line", async () => {
+    diff = diffOf(["-let total = price * count;", "+let total = price * amount;"]);
+    show();
+    expect(await screen.findByText("count")).toHaveClass("word-change");
+    expect(screen.getByText("amount")).toHaveClass("word-change");
   });
 });

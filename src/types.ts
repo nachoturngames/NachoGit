@@ -213,6 +213,14 @@ export interface CommitDetails {
   files: FileChange[] | null;
 }
 
+/** A commit message template. Mirrors src-tauri/src/git/message.rs. */
+export interface CommitTemplate {
+  /** The lines a message starts with. */
+  text: string;
+  /** The comment lines, without their comment character. */
+  hints: string;
+}
+
 /** The name and email new commits get. Mirrors src-tauri/src/git/identity.rs. */
 export interface Identity {
   /** What applies here, from whichever of git's config files says so. */
@@ -353,6 +361,14 @@ export type MergeOutcome =
 /** What a merge or rebase, or a step of one, did, and how to undo it if it moved a branch. */
 export interface Integration {
   outcome: MergeOutcome;
+  step: UndoStep | null;
+}
+
+/** What applying a patch did. Mirrors src-tauri/src/git/patch.rs. */
+export type PatchApplied = "commits" | "changes" | "conflicts";
+
+export interface PatchResult {
+  applied: PatchApplied;
   step: UndoStep | null;
 }
 

@@ -1,12 +1,30 @@
-import { Fragment, useMemo, useState } from "react";
-import { commit, commitDetails, discardFiles, stageAll, stageFiles, unstageAll, unstageFiles } from "../api";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  commit,
+  commitDetails,
+  commitTemplate,
+  discardFiles,
+  stageAll,
+  stageFiles,
+  unstageAll,
+  unstageFiles,
+} from "../api";
+import { COMMIT_TYPES, typeOf, withType } from "../lib/conventional";
 import { discardPrompt } from "../lib/discard";
-import { draftMessage, EMPTY_DRAFT, withoutAmend, type CommitDraft } from "../lib/draft";
+import {
+  draftMessage,
+  EMPTY_DRAFT,
+  fromTemplate,
+  isUntouchedTemplate,
+  withoutAmend,
+  type CommitDraft,
+} from "../lib/draft";
 import { MOD } from "../lib/platform";
 import { metaWarning } from "../lib/unity";
 import { changeCount } from "../lib/status";
 import type {
   ChangeKind,
+  CommitTemplate,
   DiffSource,
   DiffTarget,
   FileLock,
@@ -56,6 +74,8 @@ interface Props {
   identity?: Identity | null;
   /** Asks who commits here are made as. */
   onIdentity?: () => void;
+  /** The branch's commits follow Conventional Commits, so offer their types. */
+  conventional?: boolean;
 }
 
 const LETTER: Record<ChangeKind, string> = {
@@ -74,9 +94,31 @@ const SUMMARY_LIMIT = 72;
 export function StagingPanel(props: Props) {
   const { repoPath, status } = props;
   const { summary, description, amend } = props.draft;
-  const update = (change: Partial<CommitDraft>) => props.onDraftChange({ ...props.draft, ...change });
+  // Once the user has written, a template that comes later doesn't replace it, not even when they cleared it.
+  const update = (change: Partial<CommitDraft>) =>
+    props.onDraftChange({ ...props.draft, ...(props.draft.template === undefined && { template: "" }), ...change });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [template, setTemplate] = useState<CommitTemplate | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    commitTemplate(repoPath).then(
+      (t) => current && setTemplate(t),
+      // A template that can't be read is git's to complain about at commit time.
+      () => current && setTemplate(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [repoPath]);
+
+  // A new message starts from the template, once: clearing it leaves it clear.
+  const { draft, onDraftChange } = props;
+  useEffect(() => {
+    const fresh = draft.template === undefined && !draft.summary && !draft.description && !draft.amend;
+    if (fresh && template?.text) onDraftChange(fromTemplate(template.text));
+  }, [draft, template, onDraftChange]);
 
   const lockOf = useMemo(() => new Map((props.locks ?? []).map((l) => [l.path, l])), [props.locks]);
   // Their change can't be pushed while someone else has the lock.
@@ -150,11 +192,19 @@ export function StagingPanel(props: Props) {
   }
 
   async function toggleAmend(on: boolean) {
-    if (on && !summary && !description && props.headId) {
+    // The new-message template isn't the user's: amending starts from the previous message instead.
+    const empty = (!summary && !description) || isUntouchedTemplate(props.draft);
+    if (on && empty && props.headId) {
       try {
         const head = await commitDetails(repoPath, props.headId);
         const [first, ...rest] = head.message.split("\n");
-        update({ amend: true, summary: first, description: rest.join("\n").trim(), amendSource: head.message });
+        update({
+          amend: true,
+          summary: first,
+          description: rest.join("\n").trim(),
+          amendSource: head.message,
+          template: "",
+        });
       } catch (e) {
         update({ amend: true });
         setError(String(e));
@@ -181,7 +231,15 @@ export function StagingPanel(props: Props) {
   }
 
   const canCommit =
-    !locked && summary.trim() !== "" && (status.staged.length > 0 || amend) && status.conflicted.length === 0;
+    !locked &&
+    summary.trim() !== "" &&
+    !isUntouchedTemplate(props.draft) &&
+    (status.staged.length > 0 || amend) &&
+    status.conflicted.length === 0;
+  // A type the list doesn't have stays shown as it is.
+  const type = typeOf(summary);
+  const types: readonly string[] =
+    !type || (COMMIT_TYPES as readonly string[]).includes(type) ? COMMIT_TYPES : [...COMMIT_TYPES, type];
   const isOpen = (e: StatusEntry, source: DiffSource) =>
     props.openFile?.kind === "working" &&
     props.openFile.file === e.path &&
@@ -267,9 +325,27 @@ export function StagingPanel(props: Props) {
       />
 
       <div className="commit-box">
-        <label className="field-label" htmlFor="commit-summary">
-          Commit message
-        </label>
+        <div className="commit-label-row">
+          <label className="field-label" htmlFor="commit-summary">
+            Commit message
+          </label>
+          {props.conventional && (
+            <select
+              className="commit-type"
+              aria-label="Commit type"
+              title="Conventional Commits type"
+              value={typeOf(summary)}
+              onChange={(e) => update({ summary: withType(summary, e.target.value) })}
+            >
+              <option value="">No type</option>
+              {types.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
         <div className="summary-field">
           <input
             id="commit-summary"
@@ -287,7 +363,7 @@ export function StagingPanel(props: Props) {
         </div>
         <textarea
           aria-label="Description"
-          placeholder="Description (optional)"
+          placeholder={template?.hints || "Description (optional)"}
           rows={4}
           value={description}
           onChange={(e) => update({ description: e.target.value })}

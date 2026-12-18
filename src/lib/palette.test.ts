@@ -61,6 +61,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     newWorktree: vi.fn(),
     compare: vi.fn(),
     recover: vi.fn(),
+    applyPatch: vi.fn(),
     unityMerge: null,
     lockFile: vi.fn(),
     findBroken: vi.fn(),
@@ -114,6 +115,15 @@ describe("buildCommands", () => {
       "main has no upstream branch",
     );
     expect(find(context(), "fetch")?.disabled).toBeUndefined();
+  });
+
+  it("applies a patch once there's a commit to apply it on", () => {
+    expect(find(context({ repo: { ...repo, headId: null } }), "patch:apply")?.disabled).toBe(
+      "Make a first commit first",
+    );
+    const ctx = context();
+    find(ctx, "patch:apply")?.run();
+    expect(ctx.applyPatch).toHaveBeenCalled();
   });
 
   it("checks out local branches, and remote ones that have no local branch", () => {
