@@ -34,6 +34,9 @@ pub enum Amount {
     /// The latest commits of each branch. The rest can be fetched later (see
     /// [`deepen`]).
     Latest,
+    /// Every commit, but only the files at the top are checked out; the
+    /// folders to check out are picked afterwards (see [`super::sparse`]).
+    SomeFolders,
 }
 
 impl Amount {
@@ -44,6 +47,7 @@ impl Amount {
             // Alone, --depth gets only the default branch, and keeps every
             // later fetch to it.
             Amount::Latest => &[LATEST, "--no-single-branch"],
+            Amount::SomeFolders => &["--filter=blob:none", "--sparse"],
         }
     }
 }
@@ -526,5 +530,22 @@ mod tests {
         git(&dest, &["remote", "add", "origin", &url]);
         deepen(&dest).unwrap();
         assert!(!repo::load(&dest).unwrap().shallow);
+    }
+
+    #[test]
+    fn some_folders_checks_out_only_the_top_files() {
+        let src = temp_repo("clone-src-sparse");
+        fs::create_dir_all(src.join("art")).unwrap();
+        fs::write(src.join("art/big.bin"), "big").unwrap();
+        commit(&src, "README", "hi\n", "First", 1_000);
+        let parent = temp_repo("clone-parent-sparse");
+        let dest = clone_some(&src, &parent, Amount::SomeFolders);
+        assert!(dest.join("README").exists());
+        assert!(!dest.join("art/big.bin").exists());
+        let sparse = repo::load(&dest).unwrap().sparse.unwrap();
+        assert!(sparse.cone);
+        assert!(sparse.folders.is_empty());
+        let _ = fs::remove_dir_all(&src);
+        let _ = fs::remove_dir_all(&parent);
     }
 }

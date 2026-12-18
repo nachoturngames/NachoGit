@@ -62,6 +62,10 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     compare: vi.fn(),
     recover: vi.fn(),
     applyPatch: vi.fn(),
+    sparse: vi.fn(),
+    checkOutAll: null,
+    engineProjects: [],
+    setUpEngine: vi.fn(),
     unityMerge: null,
     lockFile: vi.fn(),
     findBroken: vi.fn(),
@@ -124,6 +128,21 @@ describe("buildCommands", () => {
     const ctx = context();
     find(ctx, "patch:apply")?.run();
     expect(ctx.applyPatch).toHaveBeenCalled();
+  });
+
+  it("offers to check out every folder only when some are left out", () => {
+    expect(find(context(), "sparse:off")).toBeUndefined();
+    const checkOutAll = vi.fn();
+    find(context({ checkOutAll }), "sparse:off")?.run();
+    expect(checkOutAll).toHaveBeenCalled();
+  });
+
+  it("sets up a Godot or Unreal project that needs it", () => {
+    const project = { engine: "unreal" as const, path: "game", unignored: ["Saved/"], notInLfs: [] };
+    const ctx = context({ engineProjects: [project] });
+    const command = buildCommands(ctx).find((c) => c.label === "Set up Unreal project in game");
+    command?.run();
+    expect(ctx.setUpEngine).toHaveBeenCalledWith(project);
   });
 
   it("checks out local branches, and remote ones that have no local branch", () => {

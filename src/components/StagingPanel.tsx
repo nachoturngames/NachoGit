@@ -10,6 +10,7 @@ import {
   unstageFiles,
 } from "../api";
 import { COMMIT_TYPES, typeOf, withType } from "../lib/conventional";
+import { closesLine, mentionsIssue } from "../lib/issues";
 import { discardPrompt } from "../lib/discard";
 import {
   draftMessage,
@@ -20,12 +21,13 @@ import {
   type CommitDraft,
 } from "../lib/draft";
 import { MOD } from "../lib/platform";
-import { metaWarning } from "../lib/unity";
+import { metaWarning, stageCompanionsLabel } from "../lib/unity";
 import { changeCount } from "../lib/status";
 import type {
   ChangeKind,
   CommitTemplate,
   DiffSource,
+  Issue,
   DiffTarget,
   FileLock,
   Identity,
@@ -76,6 +78,8 @@ interface Props {
   onIdentity?: () => void;
   /** The branch's commits follow Conventional Commits, so offer their types. */
   conventional?: boolean;
+  /** The open issue the checked-out branch is named after, to offer closing it. */
+  issue?: Issue | null;
 }
 
 const LETTER: Record<ChangeKind, string> = {
@@ -371,6 +375,19 @@ export function StagingPanel(props: Props) {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit) doCommit();
           }}
         />
+        {props.issue && !mentionsIssue(message, props.issue) && (
+          <button
+            type="button"
+            className="link commit-issue"
+            title={`#${props.issue.number} ${props.issue.title}`}
+            onClick={() => {
+              const line = closesLine(props.issue!);
+              update({ description: description.trim() ? `${description.trimEnd()}\n\n${line}` : line });
+            }}
+          >
+            Add “{closesLine(props.issue)}”
+          </button>
+        )}
         <label className="amend">
           <input
             type="checkbox"
@@ -390,7 +407,7 @@ export function StagingPanel(props: Props) {
                 disabled={locked}
                 onClick={() => run(() => stageFiles(repoPath, metasToStage))}
               >
-                Stage {metasToStage.length === 1 ? "the .meta" : "the .meta files"}
+                {stageCompanionsLabel(metasToStage, missingMetas)}
               </button>
             )}
           </div>

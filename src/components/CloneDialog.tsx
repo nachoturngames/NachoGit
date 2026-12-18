@@ -16,6 +16,8 @@ const AMOUNT_NOTES: Record<Exclude<CloneAmount, "everything">, string> = {
   filesWhenNeeded:
     "Faster for a large repository. Looking at an old change fetches its files, so that takes a connection.",
   latest: "The fastest. Gets the last 50 commits of each branch; you can get the rest later from the status bar.",
+  someFolders:
+    "For a repository too big to check out whole. Gets the files at the top; then you choose the folders you want.",
 };
 
 /** Asks what to clone and where. The clone itself runs in a tab, not here. */
@@ -135,6 +137,7 @@ export function CloneDialog({ initial = {}, onClone, onClose }: Props) {
             <option value="everything">The whole history</option>
             <option value="filesWhenNeeded">Every commit, older files only when needed</option>
             <option value="latest">Only the latest commits</option>
+            <option value="someFolders">Every commit, only some folders</option>
           </select>
         </label>
         {amount !== "everything" && <div className="dialog-message muted">{AMOUNT_NOTES[amount]}</div>}

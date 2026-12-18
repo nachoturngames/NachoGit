@@ -19,6 +19,8 @@ import type {
   DiffSource,
   DiffTarget,
   Editor,
+  Engine,
+  EngineProject,
   FileDiff,
   FileHistory,
   FileLock,
@@ -26,6 +28,7 @@ import type {
   GitLabHost,
   HunkPick,
   IgnoreWhat,
+  Issues,
   ImageVersions,
   Integration,
   Identity,
@@ -283,6 +286,21 @@ export function setUnityMerge(path: string, on: boolean): Promise<void> {
 /** What's staged in the Unity `projects` without its `.meta`. */
 export function missingMetas(path: string, projects: string[]): Promise<MissingMeta[]> {
   return invoke("missing_metas", { path, projects });
+}
+
+/** The Godot and Unreal projects in the repository, and what of setting them up is left. */
+export function engineProjects(path: string): Promise<EngineProject[]> {
+  return invoke("engine_projects", { path });
+}
+
+/** Ignores what the editor of the project at `project` makes, and stores Unreal's assets with LFS, lockable. */
+export function setUpEngine(path: string, engine: Engine, project: string): Promise<void> {
+  return invoke("set_up_engine", { path, engine, project });
+}
+
+/** What's staged in the Godot `projects` without its `.uid` or `.import`. */
+export function missingCompanions(path: string, projects: string[]): Promise<MissingMeta[]> {
+  return invoke("missing_companions", { path, projects });
 }
 
 /** The files locked on the remote, and by whom. */
@@ -611,6 +629,21 @@ export function cherryPick(path: string, id: string, branch: string | null): Pro
   return invoke("cherry_pick", { path, id, branch });
 }
 
+/** Checks out only `folders`, each with everything in it, and the files at the top of the repository. */
+export function setSparse(path: string, folders: string[]): Promise<void> {
+  return invoke("set_sparse", { path, folders });
+}
+
+/** Checks every file out again. */
+export function disableSparse(path: string): Promise<void> {
+  return invoke("disable_sparse", { path });
+}
+
+/** The folders right inside `parent` ("" for the top) in the commit checked out. */
+export function sparseFolders(path: string, parent: string): Promise<string[]> {
+  return invoke("sparse_folders", { path, parent });
+}
+
 /** Asks where to save a patch, then saves commit `id` there. Resolves to the file, or null if the user cancels. */
 export async function exportPatch(path: string, id: string, name: string): Promise<string | null> {
   const dest = await save({
@@ -842,6 +875,11 @@ export function ciStates(path: string, ids: string[]): Promise<CiStates> {
 /** What ran on the commit `id`, or on the newest one of `pull`, or null when there's no one to ask. */
 export function ciJobs(path: string, id: string, pull: PullRequest | null = null): Promise<CiJobs | null> {
   return invoke("ci_jobs", { path, id, pull });
+}
+
+/** The open issues of the repository's project on GitHub or GitLab. */
+export function issues(path: string): Promise<Issues> {
+  return invoke("issues", { path });
 }
 
 /** The open pull requests of the repository's projects on GitHub and GitLab. */

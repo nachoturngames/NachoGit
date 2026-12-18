@@ -12,6 +12,7 @@ use super::cli;
 use super::graph::{self, GraphData};
 use super::lfs::{self, LfsInfo, LfsState};
 use super::remotes::{self, RemoteInfo};
+use super::sparse;
 use super::submodule::{self, SubmoduleInfo};
 use super::worktree::{self, WorktreeInfo};
 
@@ -39,6 +40,8 @@ pub struct RepoSnapshot {
     /// Only the latest commits were cloned, so the oldest ones here aren't the
     /// first; see [`super::clone::deepen`].
     pub shallow: bool,
+    /// Which folders are checked out, when not all of them are.
+    pub sparse: Option<sparse::SparseInfo>,
     pub commits: Vec<CommitRow>,
     /// Lines of the commit graph. Node positions are on each [`CommitRow`].
     pub graph: GraphData,
@@ -261,6 +264,7 @@ pub fn load(path: &Path) -> Result<RepoSnapshot> {
         stashes,
         remotes: remotes::list(&repo),
         shallow: repo.is_shallow().unwrap_or(false),
+        sparse: sparse::info(&repo),
         worktrees,
         // Like stashes, a failure here shouldn't stop the repository from opening.
         submodules: submodule::list(&root).unwrap_or_else(|e| {

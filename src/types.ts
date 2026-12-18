@@ -181,6 +181,8 @@ export interface RepoSnapshot {
   lfs: LfsInfo;
   /** Only the latest commits were cloned; `deepen` gets the rest. */
   shallow?: boolean;
+  /** Which folders are checked out, when not all of them are. */
+  sparse?: SparseInfo | null;
   commits: CommitRow[];
   graph: GraphData;
 }
@@ -289,6 +291,19 @@ export interface MissingMeta {
   meta: string;
   /** Added with its `.meta` not staged, or not there at all; or deleted without it. */
   problem: "notStaged" | "notMade" | "leftBehind";
+}
+
+/** A game engine NachoGit helps with besides Unity. Mirrors src-tauri/src/git/engines.rs. */
+export type Engine = "godot" | "unreal";
+
+export interface EngineProject {
+  engine: Engine;
+  /** Where it is, from the top of the repository; empty for the top itself. */
+  path: string;
+  /** Folders the editor makes that git doesn't ignore yet. */
+  unignored: string[];
+  /** Kinds of file that should be stored with Git LFS, lockable, and aren't. */
+  notInLfs: string[];
 }
 
 // Mirrors src-tauri/src/git/locks.rs.
@@ -695,7 +710,17 @@ export interface CloneJob {
  * Everything; every commit but an older version of a file only when something needs it; or the
  * latest commits alone. Mirrors src-tauri/src/git/clone.rs.
  */
-export type CloneAmount = "everything" | "filesWhenNeeded" | "latest";
+export type CloneAmount = "everything" | "filesWhenNeeded" | "latest" | "someFolders";
+
+/** Which folders a sparse checkout has. Mirrors src-tauri/src/git/sparse.rs. */
+export interface SparseInfo {
+  /** Set up by folder: the files at the top, and each folder listed with everything in it. */
+  cone: boolean;
+  /** In cone mode, the folders checked out; none means only the files at the top. */
+  folders: string[];
+  /** Otherwise, the patterns that say what's checked out. */
+  patterns: string[];
+}
 
 /** What a tab is asked to show: a repository to open, or one to clone and open. */
 export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob };
@@ -884,6 +909,33 @@ export interface PullRequest {
   remote: string | null;
   /** In ISO 8601. */
   updated: string;
+}
+
+/** An open issue. Mirrors src-tauri/src/forge/issues.rs. */
+export interface Issue {
+  kind: ForgeKind;
+  /** The project it's in: the host and the project's path there. */
+  project: string;
+  number: number;
+  title: string;
+  url: string;
+  author: string | null;
+  /** Whether it's assigned to the account asking. */
+  mine: boolean;
+  labels: string[];
+  /** In ISO 8601. */
+  updated: string;
+}
+
+export interface Issues {
+  /** What the repository is on; null if there's no one to ask. */
+  kind: ForgeKind | null;
+  signIn: AccountPage | null;
+  /** Those assigned to the account asking first, then the most recently updated. */
+  list: Issue[];
+  more: boolean;
+  /** In how many seconds to ask again, when some couldn't be read. */
+  retryIn: number | null;
 }
 
 /** Mirrors `PullRequests` in src-tauri/src/forge/pulls.rs. */

@@ -7,6 +7,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 
 use super::http::Trouble;
+use super::issues::{Issue, IssuePage};
 use super::pulls::{About, NewPull, PullPage, PullRequest};
 use super::review::{Comment, Method, PullDetails, PullState, Readiness, Review, Verdict};
 use super::{CiJob, CiState, JobPage, JobState, Kind, Project, text, web_link};
@@ -121,6 +122,48 @@ fn pull(node: &Value, path: &str) -> Option<PullRequest> {
         source,
         remote: None,
         updated: text(&node["updatedAt"]).unwrap_or_default(),
+    })
+}
+
+/// Asks for the open issues, and who's asking.
+pub const ISSUES: &str = "query($owner:String!,$name:String!){viewer{login} \
+     repository(owner:$owner,name:$name){parent{nameWithOwner} hasIssuesEnabled \
+     issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){\
+     pageInfo{hasNextPage} nodes{number title url updatedAt author{login} \
+     assignees(first:20){nodes{login}} labels(first:5){nodes{name}}}}}}";
+
+pub fn read_issues(answer: &Value) -> Result<IssuePage, Trouble> {
+    let repository = repository(answer)?;
+    let viewer = text(&answer["data"]["viewer"]["login"]);
+    let issues = &repository["issues"];
+    let nodes = issues["nodes"].as_array().into_iter().flatten();
+    let names = |list: &Value, key: &str| -> Vec<String> {
+        let nodes = list["nodes"].as_array().into_iter().flatten();
+        nodes.filter_map(|n| text(&n[key])).collect()
+    };
+    Ok(IssuePage {
+        parent: text(&repository["parent"]["nameWithOwner"]),
+        enabled: repository["hasIssuesEnabled"] != false,
+        list: nodes
+            .filter_map(|node| {
+                Some(Issue {
+                    kind: Kind::GitHub,
+                    project: String::new(),
+                    number: node["number"].as_u64()?,
+                    title: text(&node["title"]).unwrap_or_default(),
+                    url: web_link(&node["url"])?,
+                    author: text(&node["author"]["login"]),
+                    mine: viewer.as_ref().is_some_and(|v| {
+                        names(&node["assignees"], "login")
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(v))
+                    }),
+                    labels: names(&node["labels"], "name"),
+                    updated: text(&node["updatedAt"]).unwrap_or_default(),
+                })
+            })
+            .collect(),
+        more: issues["pageInfo"]["hasNextPage"] == true,
     })
 }
 

@@ -396,7 +396,7 @@ pub fn commit_tree(
 
 /// Whether the repository at `dir` was cloned without every file. Asked for
 /// nearly every command, so it's remembered; [`forget_partial`] undoes that.
-fn is_partial(dir: &Path) -> bool {
+pub fn is_partial(dir: &Path) -> bool {
     if let Some(&known) = lock_partial().get(dir) {
         return known;
     }

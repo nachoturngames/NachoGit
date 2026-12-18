@@ -7,6 +7,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 
 use super::http::Trouble;
+use super::issues::{Issue, IssuePage};
 use super::pulls::{About, NewPull, PullPage, PullRequest};
 use super::review::{Comment, Method, PullDetails, PullState, Readiness, Review};
 use super::{CiJob, CiState, JobPage, JobState, Kind, Project, text, web_link};
@@ -110,6 +111,46 @@ fn pull(node: &Value, path: &str) -> Option<PullRequest> {
         source,
         remote: None,
         updated: text(&node["updatedAt"]).unwrap_or_default(),
+    })
+}
+
+/// Asks for the open issues, and who's asking.
+pub const ISSUES: &str = "query($path:ID!){currentUser{username} project(fullPath:$path){\
+     forkedFrom{fullPath} issuesEnabled issues(state:opened,sort:UPDATED_DESC,first:50){\
+     pageInfo{hasNextPage} nodes{iid title webUrl updatedAt author{username} \
+     assignees{nodes{username}} labels{nodes{title}}}}}}";
+
+pub fn read_issues(answer: &Value) -> Result<IssuePage, Trouble> {
+    let project = project(answer)?;
+    let viewer = text(&answer["data"]["currentUser"]["username"]);
+    let issues = &project["issues"];
+    let nodes = issues["nodes"].as_array().into_iter().flatten();
+    let names = |list: &Value, key: &str| -> Vec<String> {
+        let nodes = list["nodes"].as_array().into_iter().flatten();
+        nodes.filter_map(|n| text(&n[key])).collect()
+    };
+    Ok(IssuePage {
+        parent: text(&project["forkedFrom"]["fullPath"]),
+        enabled: project["issuesEnabled"] != false,
+        list: nodes
+            .filter_map(|node| {
+                Some(Issue {
+                    kind: Kind::GitLab,
+                    project: String::new(),
+                    // A number, but GitLab sends it as text.
+                    number: node["iid"].as_str()?.parse().ok()?,
+                    title: text(&node["title"]).unwrap_or_default(),
+                    url: web_link(&node["webUrl"])?,
+                    author: text(&node["author"]["username"]),
+                    mine: viewer.as_ref().is_some_and(|v| {
+                        names(&node["assignees"], "username").iter().any(|a| a == v)
+                    }),
+                    labels: names(&node["labels"], "title"),
+                    updated: text(&node["updatedAt"]).unwrap_or_default(),
+                })
+            })
+            .collect(),
+        more: issues["pageInfo"]["hasNextPage"] == true,
     })
 }
 
@@ -476,6 +517,34 @@ mod tests {
         ] {
             assert_eq!(pipeline_state(&json!({ "status": said })), expected);
         }
+    }
+
+    #[test]
+    fn reads_open_issues_and_whose_they_are() {
+        let answer = json!({ "data": { "currentUser": { "username": "me" }, "project": {
+            "forkedFrom": null, "issuesEnabled": true,
+            "issues": { "pageInfo": { "hasNextPage": true }, "nodes": [
+                { "iid": "7", "title": "Crash on load", "webUrl": "https://gitlab.com/g/p/-/issues/7",
+                  "updatedAt": "2026-12-01T00:00:00Z", "author": { "username": "bo" },
+                  "assignees": { "nodes": [{ "username": "me" }] },
+                  "labels": { "nodes": [{ "title": "bug" }, { "title": "P1" }] } },
+                { "iid": "8", "title": "Docs", "webUrl": "javascript:alert(1)",
+                  "assignees": { "nodes": [] }, "labels": { "nodes": [] } }
+            ] }
+        } } });
+        let page = read_issues(&answer).unwrap();
+        assert!(page.enabled && page.more);
+        assert_eq!(
+            page.list.len(),
+            1,
+            "a link that isn't to a web page is left out"
+        );
+        let issue = &page.list[0];
+        assert_eq!(
+            (issue.number, issue.mine, issue.title.as_str()),
+            (7, true, "Crash on load")
+        );
+        assert_eq!(issue.labels, ["bug", "P1"]);
     }
 
     #[test]

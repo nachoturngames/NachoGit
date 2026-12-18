@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use forge::{
-    Account, CiJobs, CiStates, Forge, GitLabHost, Kind as ForgeKind, MergePull, MergedPull,
+    Account, CiJobs, CiStates, Forge, GitLabHost, Issues, Kind as ForgeKind, MergePull, MergedPull,
     NewPull, NewReview, Prompt, PullDetails, PullDraft, PullRequest, PullRequests, SignIn,
 };
 use git::branch::CheckoutTarget;
@@ -408,6 +408,24 @@ async fn remove_remote(path: PathBuf, name: String) -> Result<(), String> {
     blocking(move || git::remotes::remove(&path, &name)).await
 }
 
+/// Checks out only `folders` (and the files at the top of the repository).
+#[tauri::command]
+async fn set_sparse(path: PathBuf, folders: Vec<String>) -> Result<(), String> {
+    blocking(move || git::sparse::set(&path, &folders)).await
+}
+
+/// Checks every file out again.
+#[tauri::command]
+async fn disable_sparse(path: PathBuf) -> Result<(), String> {
+    blocking(move || git::sparse::disable(&path)).await
+}
+
+/// The folders right inside `parent` in the commit checked out.
+#[tauri::command]
+async fn sparse_folders(path: PathBuf, parent: String) -> Result<Vec<String>, String> {
+    blocking(move || git::sparse::folders(&path, &parent)).await
+}
+
 /// Saves commit `id` as a patch file at `dest`.
 #[tauri::command]
 async fn export_patch(path: PathBuf, id: String, dest: PathBuf) -> Result<(), String> {
@@ -643,6 +661,31 @@ async fn lfs_track(path: PathBuf, pattern: String, lockable: bool) -> Result<(),
 #[tauri::command]
 async fn unity_info(path: PathBuf) -> Result<Option<git::unity::UnityInfo>, String> {
     blocking(move || git::unity::info(&path)).await
+}
+
+/// The Godot and Unreal projects in the repository, and what of setting them up is left.
+#[tauri::command]
+async fn engine_projects(path: PathBuf) -> Result<Vec<git::engines::EngineProject>, String> {
+    blocking(move || git::engines::projects(&path)).await
+}
+
+/// Ignores what a Godot or Unreal editor makes, and stores Unreal's assets with LFS.
+#[tauri::command]
+async fn set_up_engine(
+    path: PathBuf,
+    engine: git::engines::Engine,
+    project: String,
+) -> Result<(), String> {
+    blocking(move || git::engines::set_up(&path, engine, &project)).await
+}
+
+/// What's staged in the Godot `projects` without its `.uid` or `.import`.
+#[tauri::command]
+async fn missing_companions(
+    path: PathBuf,
+    projects: Vec<String>,
+) -> Result<Vec<git::unity::MissingMeta>, String> {
+    blocking(move || git::engines::missing_companions(&path, &projects)).await
 }
 
 /// Merges scenes and prefabs with Unity's own tool, or stops doing so.
@@ -932,6 +975,13 @@ async fn ci_jobs(
 ) -> Result<Option<CiJobs>, String> {
     let forge = Arc::clone(&forge);
     blocking(move || forge.ci_jobs(&path, &id, pull.as_ref())).await
+}
+
+/// The open issues of the repository's project on GitHub or GitLab.
+#[tauri::command]
+async fn issues(forge: tauri::State<'_, Arc<Forge>>, path: PathBuf) -> Result<Issues, String> {
+    let forge = Arc::clone(&forge);
+    blocking(move || forge.issues(&path)).await
 }
 
 /// The open pull requests of the repository's projects on GitHub and GitLab.
@@ -1356,6 +1406,13 @@ pub fn run() {
             set_identity,
             commit_template,
             export_patch,
+            issues,
+            engine_projects,
+            set_up_engine,
+            missing_companions,
+            set_sparse,
+            disable_sparse,
+            sparse_folders,
             apply_patch,
             commit_signature,
             create_branch,

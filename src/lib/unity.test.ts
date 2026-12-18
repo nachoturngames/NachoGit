@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MissingMeta } from "../types";
-import { metaWarning } from "./unity";
+import { metaWarning, stageCompanionsLabel } from "./unity";
 
 const missing = (file: string, problem: MissingMeta["problem"]): MissingMeta => ({
   file,
@@ -25,5 +25,27 @@ describe("metaWarning", () => {
       "2 files or folders are staged without a .meta, so whatever uses them may lose it. " +
         "Open the project in Unity to have it made. c is deleted, but its .meta stays.",
     );
+  });
+});
+
+describe("Godot's files", () => {
+  const godot = (file: string, kind: string, problem: MissingMeta["problem"]): MissingMeta => ({
+    file,
+    meta: `${file}${kind}`,
+    problem,
+  });
+
+  it("names the kind of file missing", () => {
+    expect(metaWarning([godot("player.gd", ".uid", "notStaged")])).toBe(
+      "player.gd is staged without a .uid, so whatever uses it may lose it.",
+    );
+    expect(metaWarning([godot("old.gd", ".uid", "leftBehind")])).toBe("old.gd is deleted, but its .uid stays.");
+  });
+
+  it("counts a file missing both kinds once", () => {
+    const both = [godot("a.png", ".uid", "notStaged"), godot("a.png", ".import", "notStaged")];
+    expect(metaWarning(both)).toBe("a.png is staged without a .uid or .import, so whatever uses it may lose it.");
+    expect(stageCompanionsLabel(["a.png.uid", "a.png.import"], both)).toBe("Stage the .uid and .import files");
+    expect(stageCompanionsLabel(["a.png.uid"], both)).toBe("Stage the .uid");
   });
 });

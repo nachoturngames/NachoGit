@@ -285,6 +285,38 @@ mockIPC(
         return null;
       case "pull_requests":
         return pullRequestsMade();
+      case "issues": {
+        const issue = (number: number, title: string, mine: boolean, labels: string[]) => ({
+          kind: "github",
+          project: "github.com/nacho/demo",
+          number,
+          title,
+          url: `https://github.com/nacho/demo/issues/${number}`,
+          author: "grace",
+          mine,
+          labels,
+          updated: "2026-12-15T09:00:00Z",
+        });
+        return {
+          kind: "github",
+          signIn: null,
+          list: [
+            issue(51, "Signup form forgets the email", true, ["bug"]),
+            issue(48, "Dark mode for the login page", false, ["enhancement"]),
+          ],
+          more: false,
+          retryIn: null,
+        };
+      }
+      case "sparse_folders":
+        return (
+          (
+            { "": ["art", "docs", "src"], src: ["src/app", "src/lib"], art: ["art/models", "art/textures"] } as Record<
+              string,
+              string[]
+            >
+          )[String(args.parent)] ?? []
+        );
       case "pull_details":
         return {
           state: pullMerged ? "merged" : "open",

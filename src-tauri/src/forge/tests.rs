@@ -1261,3 +1261,62 @@ fn gets_a_pull_requests_commits_without_a_branch() {
             .is_err()
     );
 }
+
+fn issues(parent: Option<&str>, enabled: bool, list: &[(u64, &[&str])]) -> Value {
+    let nodes: Vec<Value> = list
+        .iter()
+        .map(|(number, assignees)| {
+            let assignees: Vec<Value> = assignees.iter().map(|a| json!({ "login": a })).collect();
+            json!({
+                "number": number, "title": format!("Issue {number}"),
+                "url": format!("https://github.com/team/repo/issues/{number}"),
+                "updatedAt": format!("2026-01-{number:02}T00:00:00Z"),
+                "author": { "login": "octo" },
+                "assignees": { "nodes": assignees },
+                "labels": { "nodes": [{ "name": "bug" }] }
+            })
+        })
+        .collect();
+    json!({ "data": { "viewer": { "login": "Me" }, "repository": {
+        "parent": parent.map(|p| json!({ "nameWithOwner": p })),
+        "hasIssuesEnabled": enabled,
+        "issues": { "pageInfo": { "hasNextPage": false }, "nodes": nodes }
+    } } })
+}
+
+#[test]
+fn lists_issues_from_where_a_fork_without_them_came_from_mine_first() {
+    let (dir, ..) = repo("forge-issues", "git@github.com:me/repo.git");
+    let (forge, asked) = forge(GITHUB, |_, _, variables| {
+        Ok((
+            200,
+            if variables["owner"] == "me" {
+                issues(Some("team/repo"), false, &[])
+            } else {
+                issues(None, true, &[(1, &["me"]), (5, &[]), (3, &["grace"])])
+            },
+        ))
+    });
+    let answer = forge.issues(&dir).unwrap();
+    assert_eq!(answer.kind, Some(Kind::GitHub));
+    let listed: Vec<_> = answer
+        .list
+        .iter()
+        .map(|i| (i.number, i.mine, i.project.as_str()))
+        .collect();
+    let team = "github.com/team/repo";
+    assert_eq!(
+        listed,
+        [(1, true, team), (5, false, team), (3, false, team)]
+    );
+    assert_eq!(answer.list[0].labels, ["bug"]);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn offers_to_sign_in_to_see_issues() {
+    let (dir, ..) = repo("forge-issues-signed-out", "https://github.com/me/repo");
+    let (signed_out, _) = forge(&[], |_, _, _| panic!("nobody to ask"));
+    let answer = signed_out.issues(&dir).unwrap();
+    assert_eq!((answer.kind, answer.sign_in), (None, Some(Offer::GitHub)));
+}

@@ -1,6 +1,7 @@
 import type {
   AccountPage,
   CommitRow,
+  EngineProject,
   ForgeKind,
   PullMode,
   RefInfo,
@@ -12,6 +13,7 @@ import type {
 } from "../types";
 import { AUTO_FETCH_CHOICES } from "./autoFetch";
 import { diffLayout, setDiffLayout } from "./diffLayout";
+import { ENGINE_NAMES } from "./engines";
 import { remoteBranchName, shortId } from "./format";
 import { fuzzyMatch, fuzzyMatchPath } from "./fuzzy";
 import { MOD } from "./platform";
@@ -74,6 +76,13 @@ export interface CommandContext {
   recover: () => void;
   /** Asks for a patch file to apply. */
   applyPatch: () => void;
+  /** Asks which folders to check out. */
+  sparse: () => void;
+  /** Checks every folder out again; null when they all are. */
+  checkOutAll: (() => void) | null;
+  /** The Godot and Unreal projects that have setting up left to do. */
+  engineProjects: EngineProject[];
+  setUpEngine: (project: EngineProject) => void;
   /** Whether a Unity project's scenes are merged with Unity's tool; null where they can't be. */
   unityMerge: { on: boolean; set: (on: boolean) => void } | null;
   /** Asks for a file to lock with Git LFS. */
@@ -271,6 +280,34 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
         terms: ["reflog", "dropped stash", "deleted branch"],
         run: ctx.recover,
       },
+      {
+        key: "sparse",
+        kind: "command",
+        label: "Choose folders to check out…",
+        terms: ["sparse checkout", "partial checkout"],
+        disabled: !repo.headId ? "Make a first commit first" : notIdle,
+        run: ctx.sparse,
+      },
+      ...(ctx.checkOutAll
+        ? [
+            {
+              key: "sparse:off",
+              kind: "command" as const,
+              label: "Check out every folder",
+              terms: ["sparse checkout", "disable"],
+              disabled: notIdle,
+              run: ctx.checkOutAll,
+            },
+          ]
+        : []),
+      ...ctx.engineProjects.map((p): PaletteCommand => ({
+        key: `engine:${p.engine}:${p.path}`,
+        kind: "command",
+        label: `Set up ${ENGINE_NAMES[p.engine]} project${p.path ? ` in ${p.path}` : ""}`,
+        terms: ["gitignore", "lfs"],
+        disabled: notIdle,
+        run: () => ctx.setUpEngine(p),
+      })),
       {
         key: "patch:apply",
         kind: "command",

@@ -69,22 +69,47 @@ export function useUnity(path: string | undefined, headId: string | null, status
 
 const NONE: MissingMeta[] = [];
 
-/** What's wrong, in a sentence or two, about files staged without their `.meta`. */
+/** The kind of file a missing one is, such as ".meta" or ".uid". */
+export function companionKind(m: MissingMeta): string {
+  return m.meta.startsWith(m.file) && m.meta.length > m.file.length ? m.meta.slice(m.file.length) : ".meta";
+}
+
+/** The kinds of the missing files, as ".meta" or ".uid or .import". */
+function kinds(missing: MissingMeta[], joiner = " or "): string {
+  return [...new Set(missing.map(companionKind))].join(joiner);
+}
+
+/**
+ * What's wrong, in a sentence or two, about files staged without the file an
+ * editor keeps beside them: Unity's `.meta`, Godot's `.uid` or `.import`.
+ */
 export function metaWarning(missing: MissingMeta[]): string {
   const name = (path: string) => path.slice(path.lastIndexOf("/") + 1);
   const left = missing.filter((m) => m.problem === "leftBehind");
+  // A file can be missing both a .uid and an .import: it's one file.
   const added = missing.filter((m) => m.problem !== "leftBehind");
+  const addedFiles = new Set(added.map((m) => m.file));
+  const leftFiles = new Set(left.map((m) => m.file));
   const parts: string[] = [];
   if (added.length > 0) {
-    const what = added.length === 1 ? `${name(added[0].file)} is` : `${added.length} files or folders are`;
-    parts.push(`${what} staged without a .meta, so whatever uses ${added.length === 1 ? "it" : "them"} may lose it.`);
+    const what = addedFiles.size === 1 ? `${name(added[0].file)} is` : `${addedFiles.size} files or folders are`;
+    parts.push(
+      `${what} staged without a ${kinds(added)}, so whatever uses ${addedFiles.size === 1 ? "it" : "them"} may lose it.`,
+    );
     if (added.some((m) => m.problem === "notMade")) parts.push("Open the project in Unity to have it made.");
   }
   if (left.length > 0)
     parts.push(
-      left.length === 1
-        ? `${name(left[0].file)} is deleted, but its .meta stays.`
-        : `${left.length} files are deleted, but their .meta files stay.`,
+      leftFiles.size === 1
+        ? `${name(left[0].file)} is deleted, but its ${kinds(left)} stays.`
+        : `${leftFiles.size} files are deleted, but their ${kinds(left)} files stay.`,
     );
   return parts.join(" ");
+}
+
+/** The label of the button that stages the missing files. */
+export function stageCompanionsLabel(toStage: string[], missing: MissingMeta[]): string {
+  const staged = missing.filter((m) => toStage.includes(m.meta));
+  if (toStage.length === 1) return `Stage the ${staged[0] ? companionKind(staged[0]) : ".meta"}`;
+  return `Stage the ${kinds(staged, " and ") || ".meta"} files`;
 }

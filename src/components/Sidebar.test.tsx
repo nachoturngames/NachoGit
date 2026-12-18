@@ -353,3 +353,34 @@ describe("Sidebar pull requests", () => {
     localStorage.clear();
   });
 });
+
+describe("Sidebar issues", () => {
+  const issue = (number: number, mine: boolean): import("../types").Issue => ({
+    kind: "github",
+    project: "github.com/team/repo",
+    number,
+    title: `Issue ${number}`,
+    url: `https://github.com/team/repo/issues/${number}`,
+    author: "octo",
+    mine,
+    labels: ["bug"],
+    updated: "2026-12-01T00:00:00Z",
+  });
+
+  it("lists them, marks the ones assigned to you, and opens one's menu", async () => {
+    const user = userEvent.setup();
+    const onIssueMenu = vi.fn();
+    renderBranches({
+      issues: { kind: "github", signIn: null, list: [issue(3, true), issue(9, false)], more: false, retryIn: null },
+      onIssueMenu,
+    });
+    expect(screen.getByText("#3 · you")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Issue 9/ }));
+    expect(onIssueMenu).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ number: 9 }));
+  });
+
+  it("isn't there without a forge to ask", () => {
+    renderBranches({ issues: { kind: null, signIn: null, list: [], more: false, retryIn: null } });
+    expect(screen.queryByText("Issues")).toBeNull();
+  });
+});
