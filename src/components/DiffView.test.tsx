@@ -20,7 +20,7 @@ const diffOf = (kinds: LineKind[], binary = false): FileDiff => ({
       oldLines: 1,
       newStart: 1,
       newLines: 1,
-      lines: kinds.map((kind, i) => ({ kind, oldNo: i + 1, newNo: i + 1, text: `line ${i}`, noNewline: false })),
+      lines: kinds.map((kind, i) => ({ kind, oldNo: i + 1, newNo: i + 1, text: `line${i}`, noNewline: false })),
     },
   ],
 });
@@ -53,7 +53,7 @@ describe("DiffView's history and blame buttons", () => {
   it("blames a commit's version of the file", async () => {
     const user = userEvent.setup();
     const onFileView = renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
-    await screen.findByText("line 1");
+    await screen.findByText("line1");
     await user.click(screen.getByRole("button", { name: "History" }));
     expect(onFileView).toHaveBeenLastCalledWith({ file: "f.txt", historyFile: null, mode: "history", rev: null });
     await user.click(screen.getByRole("button", { name: "Blame" }));
@@ -63,20 +63,20 @@ describe("DiffView's history and blame buttons", () => {
   it("has no blame for a deleted file", async () => {
     commitFileDiff.mockResolvedValueOnce(diffOf(["del", "del"]));
     renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
-    await screen.findByText("line 1");
+    await screen.findByText("line1");
     expect(screen.getByRole("button", { name: "Blame" })).toBeDisabled();
   });
 
   it("doesn't take a cut-short diff of removals for a deleted file", async () => {
     commitFileDiff.mockResolvedValueOnce({ ...diffOf(["del", "del"]), truncated: true });
     renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null });
-    await screen.findByText("line 1");
+    await screen.findByText("line1");
     expect(screen.getByRole("button", { name: "Blame" })).toBeEnabled();
   });
 
   it("offers neither for a staged new file", async () => {
     renderDiff({ kind: "working", file: "new.txt", oldFile: null, source: "staged", status: "added" });
-    await screen.findByText("line 0");
+    await screen.findByText("line0");
     expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   });
 
@@ -89,7 +89,7 @@ describe("DiffView's history and blame buttons", () => {
       source: "staged",
       status: "renamed",
     });
-    await screen.findByText("line 0");
+    await screen.findByText("line0");
     expect(screen.getByRole("button", { name: "Blame" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "History" }));
     expect(onFileView).toHaveBeenLastCalledWith({ file: "g.txt", historyFile: "f.txt", mode: "history", rev: null });
@@ -97,13 +97,13 @@ describe("DiffView's history and blame buttons", () => {
 
   it("offers neither for an untracked file", async () => {
     renderDiff({ kind: "working", file: "new.txt", oldFile: null, source: "untracked" });
-    await screen.findByText("line 0");
+    await screen.findByText("line0");
     expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   });
 
   it("shows no header when embedded", async () => {
     renderDiff({ kind: "commit", id: "c1", file: "f.txt", oldFile: null }, true);
-    await waitFor(() => expect(screen.getByText("line 1")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("line1")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /Graph/ })).toBeNull();
   });
 });
@@ -135,7 +135,7 @@ describe("DiffView for a submodule", () => {
     expect(await screen.findByText(/Submodule moved from/)).toHaveTextContent(
       "Submodule moved from aaaaaaa to bbbbbbb. It also has changed or untracked files inside",
     );
-    expect(screen.queryByText("line 0")).toBeNull();
+    expect(screen.queryByText("line0")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open submodule" }));
     expect(onOpenSubmodule).toHaveBeenCalledWith("lib");
   });
@@ -160,7 +160,7 @@ describe("DiffView for a Git LFS file", () => {
     expect(await screen.findByText(/Large file stored with Git LFS/)).toHaveTextContent(
       "Large file stored with Git LFS, changed from 1.5 KB to 3.0 MB.",
     );
-    expect(screen.queryByText("line 0")).toBeNull();
+    expect(screen.queryByText("line0")).toBeNull();
   });
 
   it("shows the text side of a file moved out of LFS, without the pointer's lines", async () => {
@@ -171,8 +171,8 @@ describe("DiffView for a Git LFS file", () => {
     });
     renderDiff({ kind: "commit", id: "c1", file: "notes.txt", oldFile: null });
     expect(await screen.findByText(/stored with Git LFS/)).toBeInTheDocument();
-    expect(screen.getByText("line 1")).toBeInTheDocument();
-    expect(screen.queryByText("line 0")).toBeNull();
+    expect(screen.getByText("line1")).toBeInTheDocument();
+    expect(screen.queryByText("line0")).toBeNull();
   });
 
   it("says when it's new", async () => {

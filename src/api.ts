@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { error as writeLogError } from "@tauri-apps/plugin-log";
 import type {
   Account,
@@ -29,6 +29,7 @@ import type {
   ImageVersions,
   Integration,
   Identity,
+  CommitTemplate,
   LfsInfo,
   LostCommits,
   NewPull,
@@ -36,6 +37,7 @@ import type {
   MissingMeta,
   NewWorktree,
   OperationKind,
+  PatchResult,
   OperationStep,
   MergedPull,
   MergeMethod,
@@ -520,6 +522,11 @@ export function readIdentity(path: string): Promise<Identity> {
   return invoke("identity", { path });
 }
 
+/** The commit message template `commit.template` names, if any. */
+export function commitTemplate(path: string): Promise<CommitTemplate | null> {
+  return invoke("commit_template", { path });
+}
+
 /** Sets it for this repository alone. An empty name or email goes back to what's set for all of them. */
 export function setIdentity(path: string, name: string, email: string): Promise<void> {
   return invoke("set_identity", { path, name, email });
@@ -602,6 +609,33 @@ export function removeRemote(path: string, name: string): Promise<void> {
 /** Copies the commit `id` onto `branch`, which must be the one checked out (null: a detached HEAD). */
 export function cherryPick(path: string, id: string, branch: string | null): Promise<Integration> {
   return invoke("cherry_pick", { path, id, branch });
+}
+
+/** Asks where to save a patch, then saves commit `id` there. Resolves to the file, or null if the user cancels. */
+export async function exportPatch(path: string, id: string, name: string): Promise<string | null> {
+  const dest = await save({
+    title: "Save commit as patch",
+    defaultPath: name,
+    filters: [{ name: "Patch", extensions: ["patch", "diff"] }],
+  });
+  if (!dest) return null;
+  await invoke("export_patch", { path, id, dest });
+  return dest;
+}
+
+/** Shows a file picker for a patch to apply. Resolves to null if the user cancels. */
+export async function pickPatchFile(): Promise<string | null> {
+  const picked = await open({
+    multiple: false,
+    title: "Apply a patch",
+    filters: [{ name: "Patch", extensions: ["patch", "diff", "eml", "mbox"] }],
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Applies the patch at `file`: as commits when it has them, else as staged changes. */
+export function applyPatch(path: string, file: string): Promise<PatchResult> {
+  return invoke("apply_patch", { path, file });
 }
 
 /** Commits the opposite of the commit `id` to `branch`, which must be the one checked out. */

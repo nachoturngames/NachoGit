@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { splitRows, type DiffLayout, type SplitRow } from "../lib/diffLayout";
+import { hunkWordSpans, type Span } from "../lib/wordDiff";
 import type { DiffLine, Hunk } from "../types";
 import { Code } from "./Code";
 
@@ -29,6 +30,7 @@ const MARGIN = "1200px 0px";
 /** A hunk's lines, in one column or side by side. */
 export function HunkLines({ hunk, layout, rowsBefore, ...rest }: Props) {
   const rows = useMemo(() => (layout === "split" ? splitRows(hunk.lines) : null), [hunk, layout]);
+  const changed = useMemo(() => hunkWordSpans(hunk.lines), [hunk]);
   const count = rows?.length ?? hunk.lines.length;
   // Room for the highest line number, the same in every chunk.
   const digits = String(Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines)).length;
@@ -41,6 +43,7 @@ export function HunkLines({ hunk, layout, rowsBefore, ...rest }: Props) {
       to={Math.min(count, (i + 1) * CHUNK)}
       first={rowsBefore + i * CHUNK < FIRST}
       digits={digits}
+      changed={changed}
       {...rest}
     />
   ));
@@ -53,6 +56,8 @@ interface ChunkProps extends Omit<Props, "layout" | "rowsBefore"> {
   to: number;
   first: boolean;
   digits: number;
+  /** For each line, the characters that changed against the line it pairs with. */
+  changed: (Span[] | undefined)[];
 }
 
 /** Some of a hunk's rows, as blank space of about their height until they come near the screen. */
@@ -86,7 +91,7 @@ const Chunk = memo(function Chunk({ first, ...props }: ChunkProps) {
   return <div ref={ref}>{drawn ? <Rows {...props} /> : <div style={{ height }} />}</div>;
 });
 
-function Rows({ hunk, rows, from, to, digits, kinds, picked, pickable, onLine }: Omit<ChunkProps, "first">) {
+function Rows({ hunk, rows, from, to, digits, kinds, changed, picked, pickable, onLine }: Omit<ChunkProps, "first">) {
   const number = <col style={{ width: `calc(${digits}ch + 14px)` }} />;
   const sign = <col style={{ width: 20 }} />;
   const onMouseDown = (line: number) => (e: React.MouseEvent) => {
@@ -113,7 +118,7 @@ function Rows({ hunk, rows, from, to, digits, kinds, picked, pickable, onLine }:
               <td className="ln">{line.oldNo ?? ""}</td>
               <td className="ln">{line.newNo ?? ""}</td>
               <td className="sign">{SIGNS[line.kind]}</td>
-              <Text line={line} kinds={kinds?.[from + i]} />
+              <Text line={line} kinds={kinds?.[from + i]} changed={changed[from + i]} />
             </tr>
           ))}
         </tbody>
@@ -133,7 +138,13 @@ function Rows({ hunk, rows, from, to, digits, kinds, picked, pickable, onLine }:
         <td className={`sign ${name}`} onMouseDown={onMouseDown(index)}>
           {SIGNS[line.kind]}
         </td>
-        <Text line={line} kinds={kinds?.[index]} name={name} onMouseDown={onMouseDown(index)} />
+        <Text
+          line={line}
+          kinds={kinds?.[index]}
+          changed={changed[index]}
+          name={name}
+          onMouseDown={onMouseDown(index)}
+        />
       </>
     );
   };
@@ -164,13 +175,14 @@ const SIGNS = { add: "+", del: "-", context: " " };
 function Text(props: {
   line: DiffLine;
   kinds: string | undefined;
+  changed: Span[] | undefined;
   name?: string;
   onMouseDown?: (e: React.MouseEvent) => void;
 }) {
-  const { line, kinds, name, onMouseDown } = props;
+  const { line, kinds, changed, name, onMouseDown } = props;
   return (
     <td className={name ? `text ${name}` : "text"} onMouseDown={onMouseDown}>
-      <Code text={line.text} kinds={kinds} />
+      <Code text={line.text} kinds={kinds} changed={changed} />
       {line.noNewline && <span className="no-newline"> ⏎ no newline at end of file</span>}
     </td>
   );

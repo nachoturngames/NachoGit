@@ -72,6 +72,8 @@ export function describeStep(step: UndoStep): string {
           return `cherry-pick onto ${step.branch}`;
         case "revert":
           return `revert on ${step.branch}`;
+        case "patch":
+          return `patch applied to ${step.branch}`;
         default:
           return `${step.operation} into ${step.branch}`;
       }

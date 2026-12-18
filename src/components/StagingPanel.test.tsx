@@ -6,7 +6,7 @@ import type { StatusEntry, WorkingStatus } from "../types";
 import type { DialogSpec } from "./Dialog";
 
 const discardFiles = vi.fn(() => Promise.resolve());
-vi.mock("../api", () => ({ discardFiles }));
+vi.mock("../api", () => ({ discardFiles, commitTemplate: () => Promise.resolve(null) }));
 const { ROWS_PER_PAGE, StagingPanel } = await import("./StagingPanel");
 
 const untracked = (n: number): StatusEntry[] =>

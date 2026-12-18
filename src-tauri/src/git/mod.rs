@@ -18,6 +18,8 @@ pub mod index;
 pub mod lfs;
 pub mod locks;
 pub mod merge;
+pub mod message;
+pub mod patch;
 pub mod pick;
 pub mod pull_request;
 pub mod rebase;

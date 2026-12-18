@@ -56,6 +56,8 @@
   --add-bg: rgb(129 199 132 / 0.12);
   --del: #e57373;
   --del-bg: rgb(229 115 115 / 0.12);
+  --add-word: rgb(129 199 132 / 0.32);
+  --del-word: rgb(229 115 115 / 0.32);
 
   /* Code, over the plain, added and removed backgrounds. */
   --code-keyword: #d0a2ee;
@@ -167,6 +169,8 @@
   --add-bg: rgb(59 122 30 / 0.1);
   --del: #c0392b;
   --del-bg: rgb(192 57 43 / 0.09);
+  --add-word: rgb(59 122 30 / 0.24);
+  --del-word: rgb(192 57 43 / 0.22);
 
   --code-keyword: #8a2da5;
   --code-string: #35691b;
@@ -1950,6 +1954,17 @@ kbd {
 
 .line.del .sign {
   color: var(--del);
+}
+
+/* The words that changed in a line, against the line it pairs with. */
+.add .word-change {
+  background: var(--add-word);
+  border-radius: 2px;
+}
+
+.del .word-change {
+  background: var(--del-word);
+  border-radius: 2px;
 }
 
 .line.pickable {
@@ -5111,4 +5126,21 @@ body.resizing-rows {
   margin: 0;
   color: var(--danger);
   font-size: 12px;
+}
+
+.commit-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.commit-box select.commit-type {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
 }

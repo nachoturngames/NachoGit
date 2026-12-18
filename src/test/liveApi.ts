@@ -6,6 +6,7 @@
 export const liveApi = {
   listEditors: () => Promise.resolve([]),
   readIdentity: () => Promise.resolve({ name: "Ana", email: "ana@example.com", ownName: null, ownEmail: null }),
+  commitTemplate: () => Promise.resolve(null),
   listLocks: () => Promise.resolve([]),
   unityInfo: () => Promise.resolve(null),
   watchRepo: () => () => {},

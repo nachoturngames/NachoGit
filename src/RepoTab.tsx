@@ -13,6 +13,9 @@ import {
   checkoutPull,
   checkoutRemote,
   cherryPick,
+  applyPatch,
+  exportPatch,
+  pickPatchFile,
   cloneRepo,
   commitDetails,
   compare,
@@ -109,6 +112,7 @@ import { UnityBanner } from "./components/UnityBanner";
 import { WorktreeDialog, type WorktreeDialogInitial } from "./components/WorktreeDialog";
 import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./lib/autoFetch";
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
+import { usesConventionalCommits } from "./lib/conventional";
 import { useUnity } from "./lib/unity";
 import { remoteBranchName, shortId } from "./lib/format";
 import { followRange } from "./lib/range";
@@ -352,6 +356,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [recovering, setRecovering] = useState<{ id: string | null } | null>(null);
   const pickLost = useCallback((id: string | null) => setRecovering((r) => (r && r.id !== id ? { id } : r)), []);
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
+  const conventional = useMemo(
+    () => usesConventionalCommits((repo?.commits ?? []).filter((c) => !c.stash).map((c) => c.summary)),
+    [repo?.commits],
+  );
   const [details, setDetails] = useState<CommitDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -1457,6 +1465,46 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         selectHead: true,
         followUp: (message) =>
           /uncommitted changes/.test(message) ? { label: "Stash changes…", run: stashChanges } : undefined,
+      },
+    );
+  }
+
+  async function savePatch(c: CommitRow) {
+    const path = repo?.path;
+    if (!path) return;
+    const slug = c.summary
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 50);
+    try {
+      const saved = await exportPatch(path, c.id, `${shortId(c.id)}${slug ? `-${slug}` : ""}.patch`);
+      if (saved) setNotice(`Saved ${shortId(c.id)} as ${baseName(saved)}.`);
+    } catch (e) {
+      setError(`Couldn't save the patch: ${e}`);
+    }
+  }
+
+  async function applyPatchFile() {
+    const file = await pickPatchFile();
+    if (!file) return;
+    const name = baseName(file);
+    setNotice(null);
+    void runGit(
+      `Applying ${name}…`,
+      async (path) => {
+        const { applied, step } = await applyPatch(path, file);
+        if (applied === "changes") setNotice(`The changes in ${name} are staged.`);
+        if (applied === "conflicts")
+          setNotice(`Some of ${name} clashed with your files: resolve the conflicts, then commit.`);
+        return step;
+      },
+      {
+        selectHead: true,
+        followUp: (message) =>
+          /uncommitted changes|dirty index|does not match index/i.test(message)
+            ? { label: "Stash changes…", run: stashChanges }
+            : undefined,
       },
     );
   }
@@ -2730,6 +2778,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             },
           ]),
       "separator",
+      { label: "Save as patch…", onSelect: () => void savePatch(c) },
       {
         label: "Copy commit SHA",
         onSelect: () =>
@@ -2797,6 +2846,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         newWorktree: () => openWorktreeDialog(),
         compare: () => compareWith(headSide()),
         recover: showLost,
+        applyPatch: applyPatchFile,
         unityMerge:
           unity.info && unity.info.merging !== "noTool"
             ? { on: unity.info.merging === "on", set: mergeWithUnity }
@@ -3165,6 +3215,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 locks={locksHere}
                 identity={identity?.path === repo.path ? identity.now : null}
                 onIdentity={() => setIdentityDialog(true)}
+                conventional={conventional}
               />
             ) : (
               <DetailsPanel
