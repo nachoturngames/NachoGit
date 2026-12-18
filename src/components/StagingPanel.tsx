@@ -94,7 +94,9 @@ const SUMMARY_LIMIT = 72;
 export function StagingPanel(props: Props) {
   const { repoPath, status } = props;
   const { summary, description, amend } = props.draft;
-  const update = (change: Partial<CommitDraft>) => props.onDraftChange({ ...props.draft, ...change });
+  // Once the user has written, a template that comes later doesn't replace it, not even when they cleared it.
+  const update = (change: Partial<CommitDraft>) =>
+    props.onDraftChange({ ...props.draft, ...(props.draft.template === undefined && { template: "" }), ...change });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [template, setTemplate] = useState<CommitTemplate | null>(null);
@@ -190,11 +192,19 @@ export function StagingPanel(props: Props) {
   }
 
   async function toggleAmend(on: boolean) {
-    if (on && !summary && !description && props.headId) {
+    // The new-message template isn't the user's: amending starts from the previous message instead.
+    const empty = (!summary && !description) || isUntouchedTemplate(props.draft);
+    if (on && empty && props.headId) {
       try {
         const head = await commitDetails(repoPath, props.headId);
         const [first, ...rest] = head.message.split("\n");
-        update({ amend: true, summary: first, description: rest.join("\n").trim(), amendSource: head.message });
+        update({
+          amend: true,
+          summary: first,
+          description: rest.join("\n").trim(),
+          amendSource: head.message,
+          template: "",
+        });
       } catch (e) {
         update({ amend: true });
         setError(String(e));

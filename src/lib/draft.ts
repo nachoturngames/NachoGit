@@ -5,7 +5,10 @@ export interface CommitDraft {
   amend: boolean;
   /** The HEAD message loaded for amending, to tell whether the user has edited it. */
   amendSource: string | null;
-  /** The template message it was started from, once it was; the user may have cleared it since. */
+  /**
+   * The template message it was started from, once it was; the user may have cleared it since. Empty when
+   * the user wrote before a template could start it, so none does.
+   */
   template?: string;
 }
 
@@ -30,5 +33,5 @@ export function fromTemplate(text: string): CommitDraft {
 
 /** Whether a draft is still just its template, which git wouldn't commit either. */
 export function isUntouchedTemplate(d: CommitDraft): boolean {
-  return d.template !== undefined && draftMessage(d) === draftMessage(fromTemplate(d.template));
+  return !!d.template && draftMessage(d) === draftMessage(fromTemplate(d.template));
 }

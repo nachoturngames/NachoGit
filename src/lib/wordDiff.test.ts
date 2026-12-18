@@ -62,4 +62,25 @@ describe("hunkWordSpans", () => {
   it("leaves added lines with nothing removed before them alone", () => {
     expect(hunkWordSpans([line("add", "new"), line("context", "x")])).toEqual([undefined, undefined]);
   });
+
+  it("stops comparing a hunk whose lines would take too long, keeping what came before", () => {
+    // Numbers and commas: about 300 tokens a line, so 90,000 cells a pair.
+    const row = (n: number) => Array.from({ length: 150 }, (_, i) => (i === 7 ? n : i)).join(",");
+    const pairs = 2_000;
+    const lines: DiffLine[] = [
+      ...Array.from({ length: pairs }, (_, i) => line("del", row(i))),
+      ...Array.from({ length: pairs }, (_, i) => line("add", row(i + 1))),
+    ];
+    const started = performance.now();
+    const spans = hunkWordSpans(lines);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(spans[0]).toBeDefined();
+    expect(spans[pairs]).toBeDefined();
+    expect(spans[pairs - 1]).toBeUndefined();
+    expect(spans[2 * pairs - 1]).toBeUndefined();
+  });
+
+  it("leaves a pair of lines that are all punctuation alone", () => {
+    expect(wordSpans(",".repeat(600), ",".repeat(599) + ";")).toBeNull();
+  });
 });
