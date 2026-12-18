@@ -62,6 +62,8 @@ function context(): CommandContext {
     nextUndo: null,
     nextRedo: null,
     terminals: { open: false, services: [] },
+    engineProjects: [],
+    checkOutAll: null,
     ...Object.fromEntries(fns.map((f) => [f, vi.fn()])),
   } as unknown as CommandContext;
 }

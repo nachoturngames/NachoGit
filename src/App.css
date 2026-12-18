@@ -5144,3 +5144,67 @@ body.resizing-rows {
   font: inherit;
   font-size: 11px;
 }
+
+.sparse-dialog {
+  width: min(520px, 90vw);
+}
+
+.sparse-tree,
+.sparse-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sparse-tree {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.sparse-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+}
+
+.sparse-row:hover {
+  background: var(--hover-faint);
+}
+
+.sparse-row label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.sparse-toggle {
+  width: 22px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sparse-toggle:disabled {
+  cursor: default;
+}
+
+.sparse-note {
+  padding: 3px 8px;
+}
+
+.dialog-buttons .sparse-all {
+  margin-right: auto;
+}
+
+.commit-box .commit-issue {
+  align-self: flex-start;
+  font-size: 12px;
+}

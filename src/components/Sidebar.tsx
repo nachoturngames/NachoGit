@@ -8,10 +8,13 @@ import { buildTree, folderKeys, type TreeNode } from "../lib/refTree";
 import { ThemeContext } from "../lib/theme";
 import { cantOpen, folderName, worktreeCheckout, worktreeWithBranch } from "../lib/worktree";
 import { submoduleStatus, submoduleTitle } from "../lib/submodule";
+import { issueTitle } from "../lib/issues";
 import { relativeTime } from "../lib/format";
 import type {
   AccountPage,
   FileLock,
+  Issue,
+  Issues,
   PullRequest,
   PullRequests,
   RefInfo,
@@ -71,6 +74,12 @@ interface Props {
   onLockMenu?: (e: React.MouseEvent, lock: FileLock) => void;
   /** Marks each branch with how CI went on its newest commit. */
   ci?: CiFeed | null;
+  /** The + on the Sparse checkout header: picks the folders to check out. */
+  onSparse?: () => void;
+  /** The open issues; null or with no `kind` hides them. */
+  issues?: Issues | null;
+  /** Click or right-click on an issue: start a branch for it, or open it. */
+  onIssueMenu?: (e: React.MouseEvent, issue: Issue) => void;
 }
 
 export function Sidebar(props: Props) {
@@ -176,9 +185,14 @@ export function Sidebar(props: Props) {
   const words = PULL_WORDS[pulls?.kind ?? (offer === "github" ? "github" : "gitlab")];
   const hasLocks = (props.locks?.length ?? 0) > 0;
   const shownLocks = (props.locks ?? []).filter((l) => matches(l.path) || matches(l.owner ?? ""));
-  const sections = 6 + (hasPulls ? 1 : 0) + (hasLocks ? 1 : 0);
-  /** Where a section after the pull requests comes, which aren't always there. */
-  const after = (index: number) => (hasPulls ? index + 1 : index);
+  const sparse = repo.sparse ?? null;
+  const shownSparse = sparse?.cone ? sparse.folders.filter(matches) : (sparse?.patterns ?? []).filter(matches);
+  const issues = props.issues?.kind != null ? props.issues : null;
+  const shownIssues = (issues?.list ?? []).filter((i) => matches(i.title) || matches(`#${i.number}`));
+  const hasIssues = issues !== null;
+  const sections = 6 + (hasPulls ? 1 : 0) + (hasIssues ? 1 : 0) + (hasLocks ? 1 : 0) + (sparse ? 1 : 0);
+  /** Where a section after the pull requests and issues comes, which aren't always there. */
+  const after = (index: number) => index + (hasPulls ? 1 : 0) + (hasIssues ? 1 : 0);
   return (
     <aside className="sidebar">
       <input
@@ -281,6 +295,35 @@ export function Sidebar(props: Props) {
             )}
           </Section>
         )}
+        {issues && (
+          <Section
+            title="Issues"
+            count={shownIssues.length}
+            startOpen={issues.list.some((i) => i.mine)}
+            index={hasPulls ? 3 : 2}
+            of={sections}
+          >
+            {needle === "" && issues.retryIn != null && shownIssues.length === 0 ? (
+              <p className="section-note">Can't reach {PULL_WORDS[issues.kind!].site} right now</p>
+            ) : (
+              needle === "" && shownIssues.length === 0 && <p className="section-note">None open</p>
+            )}
+            {shownIssues.map((i) => (
+              <Item
+                key={i.url}
+                label={i.title}
+                icon="issue"
+                meta={i.mine ? `#${i.number} · you` : `#${i.number}`}
+                title={issueTitle(i)}
+                onClick={(e) => props.onIssueMenu?.(e, i)}
+                onContextMenu={(e) => props.onIssueMenu?.(e, i)}
+              />
+            ))}
+            {issues.more && needle === "" && (
+              <p className="section-note">Only the {issues.list.length} updated last are listed</p>
+            )}
+          </Section>
+        )}
         <Section title="Tags" count={shownTags.length} startOpen={false} index={after(2)} of={sections}>
           {shownTags.map((r) => (
             <Item
@@ -369,6 +412,28 @@ export function Sidebar(props: Props) {
                 title={lockTitle(l)}
                 onClick={(e) => props.onLockMenu?.(e, l)}
                 onContextMenu={(e) => props.onLockMenu?.(e, l)}
+              />
+            ))}
+          </Section>
+        )}
+        {sparse && (
+          <Section
+            title="Sparse checkout"
+            count={shownSparse.length}
+            index={after(hasLocks ? 7 : 6)}
+            of={sections}
+            action={{ label: "Choose folders…", run: props.onSparse }}
+          >
+            {sparse.cone && sparse.folders.length === 0 && (
+              <Item label="Only the files at the top" icon="folder" faded onClick={() => props.onSparse?.()} />
+            )}
+            {shownSparse.map((f) => (
+              <Item
+                key={f}
+                label={f}
+                icon="folder"
+                title={sparse.cone ? `${f} and everything in it` : "A pattern of what's checked out"}
+                onClick={() => props.onSparse?.()}
               />
             ))}
           </Section>
@@ -520,7 +585,7 @@ function Item(props: {
   label: string;
   /** A lane-colored dot, or else an icon. */
   dot?: string;
-  icon?: "tag" | "stash" | "folder" | "pullRequest" | "lock";
+  icon?: "tag" | "stash" | "folder" | "pullRequest" | "lock" | "issue";
   meta?: string;
   /** At the very end of the row. */
   mark?: React.ReactNode;

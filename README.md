@@ -49,6 +49,7 @@ To show how CI went on your commits, and to list and create pull requests, Nacho
 | v0.2 | Interactive rebase, conflict editor, blame & file history, command palette, themes |
 | v0.3 | GitHub/GitLab integration, worktrees, submodules, LFS |
 | v0.4 | Review and merge pull requests, compare branches, find lost commits, bisect, one-step fixup, identity per repository, shallow and partial clones, LFS locks, Unity merging |
+| v0.5 | Word-level diffs, commit templates and Conventional Commits types, save and apply patches, sparse checkout, Godot and Unreal setup, GitHub/GitLab issues |
 
 ## Stack
 

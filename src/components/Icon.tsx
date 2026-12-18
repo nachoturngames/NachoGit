@@ -125,6 +125,12 @@ const PATHS = {
       <circle cx="8" cy="17" r="3" />
     </>
   ),
+  issue: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="1.5" />
+    </>
+  ),
   lock: (
     <>
       <path d="M5 11h14v10H5z" />

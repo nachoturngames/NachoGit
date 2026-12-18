@@ -22,7 +22,19 @@ const status: WorkingStatus = {
   operation: null,
 };
 
-function Panel({ conventional = false }: { conventional?: boolean }) {
+const issue = {
+  kind: "github" as const,
+  project: "github.com/team/repo",
+  number: 12,
+  title: "Crash on load",
+  url: "https://github.com/team/repo/issues/12",
+  author: null,
+  mine: true,
+  labels: [],
+  updated: "2026-12-01T00:00:00Z",
+};
+
+function Panel({ conventional = false, withIssue = false }: { conventional?: boolean; withIssue?: boolean }) {
   const [draft, setDraft] = useState<CommitDraft>(EMPTY_DRAFT);
   return (
     <StagingPanel
@@ -41,6 +53,7 @@ function Panel({ conventional = false }: { conventional?: boolean }) {
       draft={draft}
       onDraftChange={setDraft}
       conventional={conventional}
+      issue={withIssue ? issue : null}
     />
   );
 }
@@ -97,5 +110,16 @@ describe("the commit type picker", () => {
     await user.selectOptions(screen.getByLabelText("Commit type"), "feat");
     expect(summary).toHaveValue("feat: handle nulls");
     expect(screen.getByLabelText("Commit type")).toHaveValue("feat");
+  });
+});
+
+describe("the issue the branch is for", () => {
+  it("is closed by the commit when asked, once", async () => {
+    const user = userEvent.setup();
+    render(<Panel withIssue />);
+    await user.type(screen.getByLabelText("Description"), "Because.");
+    await user.click(screen.getByRole("button", { name: "Add “Closes #12”" }));
+    expect(screen.getByLabelText("Description")).toHaveValue("Because.\n\nCloses #12");
+    expect(screen.queryByRole("button", { name: /Closes #12/ })).toBeNull();
   });
 });

@@ -14,8 +14,11 @@ import {
   checkoutRemote,
   cherryPick,
   applyPatch,
+  disableSparse,
   exportPatch,
   pickPatchFile,
+  setSparse,
+  setUpEngine,
   cloneRepo,
   commitDetails,
   compare,
@@ -93,6 +96,8 @@ import { FileHistoryView } from "./components/FileHistoryView";
 import { LfsBanner } from "./components/LfsBanner";
 import { NewRepoMessage } from "./components/NewRepoMessage";
 import { IdentityDialog } from "./components/IdentityDialog";
+import { SparseDialog } from "./components/SparseDialog";
+import { EngineBanner } from "./components/EngineBanner";
 import { LostCommitsView } from "./components/LostCommitsView";
 import { OperationBanner } from "./components/OperationBanner";
 import { PanelResizer } from "./components/PanelResizer";
@@ -114,6 +119,7 @@ import { AUTO_FETCH_CHOICES, setAutoFetchMinutes, useAutoFetchMinutes } from "./
 import { EMPTY_DRAFT, withoutAmend, type CommitDraft } from "./lib/draft";
 import { usesConventionalCommits } from "./lib/conventional";
 import { useUnity } from "./lib/unity";
+import { ENGINE_NAMES, needsSetUp, useEngines } from "./lib/engines";
 import { remoteBranchName, shortId } from "./lib/format";
 import { followRange } from "./lib/range";
 import { suggestedPattern, trackedBy } from "./lib/lfs";
@@ -138,7 +144,8 @@ import { remoteItems, tagItems, type ActionHost } from "./remoteActions";
 import { useAutoFetch } from "./useAutoFetch";
 import { useCi } from "./useCi";
 import { useCommitSearch } from "./useCommitSearch";
-import { usePulls } from "./usePulls";
+import { useIssues, usePulls } from "./usePulls";
+import { issueBranchName, issueOfBranch } from "./lib/issues";
 import { useMenuCommands } from "./useMenuCommands";
 import { useTerminals, type ServicesState } from "./useTerminals";
 import type {
@@ -150,6 +157,8 @@ import type {
   CompareSpec,
   CommitRow,
   DiffTarget,
+  EngineProject,
+  Issue,
   FileView,
   Integration,
   NewPull,
@@ -316,6 +325,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const [locks, setLocks] = useState<{ path: string; remote: string; list: FileLock[] } | null>(null);
   const [lfsFiles, setLfsFiles] = useState<Set<string> | null>(null);
   const [identityDialog, setIdentityDialog] = useState(false);
+  const [sparseDialog, setSparseDialog] = useState(false);
   const [pullDialog, setPullDialog] = useState<PullDraft | null>(null);
   // The repository whose Git LFS warning was dismissed.
   const [lfsDismissed, setLfsDismissed] = useState<string | null>(null);
@@ -622,6 +632,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   const autoFetchEvery = useAutoFetchMinutes();
   const ci = useCi(repo, active, rowById);
   const { pulls, refresh: refreshPulls } = usePulls(repo, active);
+  const { issues } = useIssues(repo, active);
   const cantCreatePull = newPullBlocked(repo, pulls, status?.headBranch ?? repo?.headBranch ?? null, busy !== null);
 
   // Notice what a terminal or an editor changes as it happens, whether or
@@ -761,6 +772,21 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }, [lfsReady, lfsHead]);
 
   const unity = useUnity(repo?.path, repo?.headId ?? null, status);
+  const engines = useEngines(repo?.path, repo?.headId ?? null, status);
+  const companions = useMemo(
+    () => (engines.missing.length === 0 ? unity.missing : [...unity.missing, ...engines.missing]),
+    [unity.missing, engines.missing],
+  );
+
+  function setUpProject(project: EngineProject) {
+    const name = ENGINE_NAMES[project.engine];
+    const path = repo?.path;
+    void runGit(`Setting up the ${name} project…`, (p) => setUpEngine(p, project.engine, project.path), {
+      keepView: true,
+      onSuccess: () => setNotice(`The ${name} project is set up. Commit .gitignore and .gitattributes to share it.`),
+      // Some of it may be done even when the rest failed.
+    }).finally(() => path && void engines.reload(path));
+  }
 
   function mergeWithUnity(on: boolean) {
     void runGit(on ? "Setting up Unity's merge tool…" : "Updating settings…", (path) => setUnityMerge(path, on), {
@@ -939,7 +965,11 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
       const path = await handle.done;
       setCloning(null);
       // A cancel that came too late to stop git still means don't open it.
-      if (!cancelled) await load(path);
+      if (!cancelled) {
+        await load(path);
+        // Only the files at the top came: the folders are picked next.
+        if (job.amount === "someFolders") setSparseDialog(true);
+      }
     } catch (e) {
       setCloning(null);
       if (!cancelled) setError(e, { label: "Try again…", run: () => openCloneDialog(job) });
@@ -1135,7 +1165,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   }
 
   /** Asks for a name and creates a branch at `start`: the selected commit by default, else HEAD. */
-  function newBranch(start?: { id: string; label: string; name?: string }) {
+  function newBranch(start?: { id: string; label: string; name?: string; checkout?: boolean }) {
     if (!repo) return;
     const at: typeof start | null =
       start ??
@@ -1156,7 +1186,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         </>
       ),
       input: { value: at.name ?? "", placeholder: "Branch name" },
-      checkbox: { label: "Check out the new branch", checked: !at.name },
+      checkbox: { label: "Check out the new branch", checked: at.checkout ?? !at.name },
       confirmLabel: "Create",
       onConfirm: (name, checked) =>
         withLock("Creating branch…", async () => {
@@ -1876,6 +1906,31 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     label: `Open ${pullNumber(pull)} on ${PULL_WORDS[pull.kind].site}`,
     onSelect: () => void openInBrowser(pull.url),
   });
+
+  function issueMenu(e: React.MouseEvent, issue: Issue) {
+    e.preventDefault();
+    const head = repo?.headId;
+    const from = status?.headBranch ?? repo?.headBranch ?? (head ? shortId(head) : null);
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: "Create branch for this issue…",
+          disabled: !head || !from,
+          title: from ? `Starts at ${from}` : "Make a first commit first",
+          onSelect: () =>
+            head && from && newBranch({ id: head, label: from, name: issueBranchName(issue), checkout: true }),
+        },
+        "separator",
+        {
+          label: `Open #${issue.number} on ${PULL_WORDS[issue.kind].site}`,
+          onSelect: () => void openInBrowser(issue.url),
+        },
+        { label: "Copy link", onSelect: () => void navigator.clipboard.writeText(issue.url).catch(setError) },
+      ],
+    });
+  }
 
   function pullMenu(e: React.MouseEvent, pull: PullRequest) {
     e.preventDefault();
@@ -2847,6 +2902,17 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         compare: () => compareWith(headSide()),
         recover: showLost,
         applyPatch: applyPatchFile,
+        sparse: () => setSparseDialog(true),
+        engineProjects: engines.projects.filter(needsSetUp),
+        setUpEngine: setUpProject,
+        checkOutAll: repo?.sparse
+          ? () => {
+              const current = repo;
+              void actionHost(current)
+                .change("Checking out every file…", (path) => disableSparse(path))
+                .then((problem) => problem && setError(problem));
+            }
+          : null,
         unityMerge:
           unity.info && unity.info.merging !== "noTool"
             ? { on: unity.info.merging === "on", set: mergeWithUnity }
@@ -2966,6 +3032,14 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onResolve={showConflicts}
             />
           )}
+          {repo && engines.offer && (
+            <EngineBanner
+              project={engines.offer}
+              busy={busy !== null}
+              onSetUp={() => engines.offer && setUpProject(engines.offer)}
+              onDismiss={() => engines.offer && engines.dismiss(engines.offer)}
+            />
+          )}
           {repo && unity.offer && (
             <UnityBanner busy={busy !== null} onTurnOn={() => mergeWithUnity(true)} onDismiss={unity.dismiss} />
           )}
@@ -3048,6 +3122,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
               onStashMenu={stashMenu}
               locks={locksHere}
               onLockMenu={lockMenu}
+              onSparse={() => setSparseDialog(true)}
+              issues={issues}
+              onIssueMenu={issueMenu}
               onRefDragStart={startDrag}
               onNewBranch={() => newBranch()}
               onStash={dirty && busy === null && repo.headId !== null ? stashChanges : undefined}
@@ -3211,11 +3288,12 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                 }
                 draft={draft}
                 onDraftChange={setDraft}
-                missingMetas={unity.missing}
+                missingMetas={companions}
                 locks={locksHere}
                 identity={identity?.path === repo.path ? identity.now : null}
                 onIdentity={() => setIdentityDialog(true)}
                 conventional={conventional}
+                issue={issueOfBranch(status.headBranch ?? repo.headBranch, issues?.list ?? [])}
               />
             ) : (
               <DetailsPanel
@@ -3344,6 +3422,20 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
             initialName={repo.remotes?.length ? "" : "origin"}
             onAdd={createRemote}
             onClose={() => setRemoteDialog(false)}
+          />
+        )}
+        {sparseDialog && repo && (
+          <SparseDialog
+            repoPath={repo.path}
+            current={repo.sparse ?? null}
+            onSave={(folders) =>
+              actionHost(repo).change(
+                folders.length === 0 ? "Checking out the files at the top…" : "Checking out folders…",
+                (path) => setSparse(path, folders),
+              )
+            }
+            onCheckOutAll={() => actionHost(repo).change("Checking out every file…", (path) => disableSparse(path))}
+            onClose={() => setSparseDialog(false)}
           />
         )}
         {identityDialog && repo && identity?.path === repo.path && (
