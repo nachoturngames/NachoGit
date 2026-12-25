@@ -619,6 +619,12 @@ async fn list_worktrees(path: PathBuf) -> Result<Vec<git::worktree::WorktreeInfo
     blocking(move || git::worktree::list(&path)).await
 }
 
+/// What each folder in `parent` with a name like `filter` is and has going on.
+#[tauri::command]
+async fn survey_folders(parent: PathBuf, filter: String) -> Result<git::folders::Survey, String> {
+    blocking(move || git::folders::survey(&parent, &filter)).await
+}
+
 /// Forgets worktrees whose folders are gone.
 #[tauri::command]
 async fn prune_worktrees(path: PathBuf) -> Result<(), String> {
@@ -1446,6 +1452,7 @@ pub fn run() {
             unlock_worktree,
             prune_worktrees,
             list_worktrees,
+            survey_folders,
             update_submodules,
             list_submodules,
             sync_submodules,

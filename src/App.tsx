@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import "./App.css";
 import { launchPath, logError, repoRoot } from "./api";
 import { Dialog } from "./components/Dialog";
+import { FoldersTab } from "./components/FoldersTab";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { TabBar } from "./components/TabBar";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -40,7 +41,9 @@ function makeTab(initial: TabTarget | null): Tab {
     ? (path.split(/[\\/]/).pop() ?? path)
     : initial?.kind === "clone"
       ? `Cloning ${initial.job.name}…`
-      : "New tab";
+      : initial?.kind === "folders"
+        ? "Folders"
+        : "New tab";
   return { id: nextTabId++, initial, info: { path, label, busy: null, services: null } };
 }
 
@@ -48,6 +51,7 @@ function makeTab(initial: TabTarget | null): Tab {
 function startingTabs(launch: string | null): { tabs: Tab[]; active: Tab } {
   const saved = savedTabs();
   const tabs = saved.paths.map((path) => makeTab({ kind: "open", path }));
+  if (saved.folders !== undefined) tabs.splice(saved.folders, 0, makeTab({ kind: "folders" }));
   let active = tabs[saved.active];
   if (launch) {
     active = tabs.find((t) => t.info.path === launch) ?? makeTab({ kind: "open", path: launch });
@@ -125,13 +129,15 @@ function App() {
   // Remember the open repositories for next time.
   useEffect(() => {
     if (!tabs) return;
-    const open = tabs.filter((t) => t.info.path !== null);
+    const open = tabs.filter((t) => t.info.path !== null || t.initial?.kind === "folders");
+    const folders = open.findIndex((t) => t.initial?.kind === "folders");
     saveTabs({
-      paths: open.map((t) => t.info.path as string),
+      paths: open.flatMap((t) => t.info.path ?? []),
       active: Math.max(
         0,
         open.findIndex((t) => t.id === activeId),
       ),
+      ...(folders >= 0 && { folders }),
     });
   }, [tabs, activeId]);
 
@@ -156,6 +162,17 @@ function App() {
           setActiveId(existing.id);
           return false;
         }
+      }
+      if (target.kind === "folders") {
+        const existing = list.find((t) => t.initial?.kind === "folders");
+        if (existing) setActiveId(existing.id);
+        else if (empty) {
+          // In place of the empty tab.
+          const tab = makeTab(target);
+          setTabs((ts) => ts?.map((t) => (t.id === fromId ? tab : t)) ?? ts);
+          setActiveId(tab.id);
+        } else addTab(target, fromId);
+        return false;
       }
       if (empty) return true;
       addTab(target, fromId);
@@ -292,15 +309,24 @@ function App() {
           progress or a "Later" isn't lost. */}
         <UpdateBanner />
         <SettingsContext.Provider value={openSettings}>
-          {tabs.map((t) => (
-            <RepoTab
-              key={t.id}
-              initial={t.initial}
-              active={t.id === activeId}
-              route={(target, empty) => route(t.id, target, empty)}
-              onInfo={(info) => updateInfo(t.id, info)}
-            />
-          ))}
+          {tabs.map((t) =>
+            t.initial?.kind === "folders" ? (
+              <FoldersTab
+                key={t.id}
+                active={t.id === activeId}
+                onOpen={(path) => route(t.id, { kind: "open", path }, false)}
+                onAsk={(about) => route(t.id, { kind: "ask", about }, false)}
+              />
+            ) : (
+              <RepoTab
+                key={t.id}
+                initial={t.initial}
+                active={t.id === activeId}
+                route={(target, empty) => route(t.id, target, empty)}
+                onInfo={(info) => updateInfo(t.id, info)}
+              />
+            ),
+          )}
         </SettingsContext.Provider>
         {settings && <SettingsDialog page={settings.page} onClose={closeSettings} />}
         {closing && (

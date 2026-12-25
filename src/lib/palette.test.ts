@@ -89,6 +89,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     openPath: vi.fn(),
     clone: vi.fn(),
     create: vi.fn(),
+    folders: vi.fn(),
     settings: vi.fn(),
     checkout: vi.fn(),
     autoFetch: 2,
@@ -169,13 +170,14 @@ describe("buildCommands", () => {
     expect(buildCommands(ctx).map((c) => c.label)).toContain("Check out topic/sub");
   });
 
-  it("offers only opening, cloning, creating and settings without a repository", () => {
+  it("offers only opening, cloning, creating, folders and settings without a repository", () => {
     const ctx = context({ repo: null, status: null, idle: false, recent: ["/code/other"] });
     expect(buildCommands(ctx).map((c) => c.label)).toEqual([
       "Open other",
       "Open a repository…",
       "Clone a repository…",
       "Create a repository…",
+      "Show all folders",
       "Settings…",
       "GitHub account…",
       "GitLab account…",

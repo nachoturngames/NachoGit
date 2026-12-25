@@ -508,6 +508,8 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     started.current = true;
     if (initial?.kind === "open") void load(initial.path);
     else if (initial?.kind === "clone") void runClone(initial.job);
+    else if (initial?.kind === "ask" && initial.about === "create") void newRepo();
+    else if (initial?.kind === "ask") openCloneDialog();
     // Only what the tab started with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -913,6 +915,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
   async function chooseRepo() {
     const path = await pickRepoFolder();
     if (path) void openPath(path);
+  }
+
+  function showFolders() {
+    route({ kind: "folders" }, !repo && !cloning && !opening);
   }
 
   /** Asks for a folder, says what will happen, and starts a repository in it. */
@@ -2974,6 +2980,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
         create: () => void newRepo(),
+        folders: showFolders,
         settings: openSettings,
         checkout: checkoutRef,
         autoFetch: autoFetchEvery,
@@ -3400,6 +3407,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   </button>
                   <button className="secondary" onClick={() => void newRepo()} disabled={opening !== null}>
                     Create a repository
+                  </button>
+                  <button className="secondary" onClick={showFolders} disabled={opening !== null}>
+                    See all folders
                   </button>
                 </div>
                 {recent.length > 0 && (

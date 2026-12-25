@@ -148,6 +148,53 @@ function pullRequestsMade() {
   return { kind: forge, signIn: null, list, more: false, retryIn: null };
 }
 
+/** Folders with something of everything the Folders tab can say. */
+function surveyMade(parent: string, filter: string) {
+  const folder = (name: string, verdict: string, reasons: string[], hoursAgo: number, rest: object = {}) => ({
+    path: `${parent}/${name}`,
+    name,
+    kind: "repository",
+    main: null,
+    branch: "main",
+    head: snapshot.commits[0].id,
+    changes: 0,
+    unpushed: 0,
+    lastActivity: Date.now() / 1000 - hoursAgo * 3600,
+    verdict,
+    reasons,
+    ...rest,
+  });
+  const tree = { kind: "worktree", main: `${parent}/shop` };
+  const folders = [
+    folder("api", "safe", ["Every branch is in origin/main"], 900),
+    folder("shop", "work", ["2 uncommitted changes", "1 stash", "2 worktrees need it: shop-login, shop-old"], 1, {
+      branch: "feature/a-new-way-to-pay-for-everything-at-once",
+      changes: 2,
+      unpushed: 3,
+    }),
+    folder("shop-login", "safe", ["Its branch stays in shop, with 1 unpushed commit"], 30, {
+      ...tree,
+      branch: "feature/login",
+      unpushed: 1,
+    }),
+    folder("shop-old", "check", ["Ignored by git: .env, infra/prod.tfvars and 2 more"], 2000, {
+      ...tree,
+      branch: null,
+    }),
+    folder("site", "check", ["Not in origin/main: redesign, spike"], 200, { branch: "redesign" }),
+    folder(
+      "torn",
+      "check",
+      ["Its repository, /Users/ada/old, is gone", "“git worktree repair” in shop can link it again"],
+      0,
+      { kind: "broken", branch: "spike", lastActivity: null },
+    ),
+    folder("notes", "check", [], 0, { kind: "plain" }),
+  ];
+  const part = filter.replace(/\*/g, "").toLowerCase();
+  return { parent, folders: folders.filter((f) => f.name.includes(part)) };
+}
+
 /** The branch checked out, which the mock does change. */
 function checkOut(name: string) {
   const ref = REFS.find((r) => r.kind === "local" && r.short === name);
@@ -167,6 +214,10 @@ mockIPC(
         return snapshot.path;
       case "open_repo":
         return data.snapshot;
+      case "plugin:dialog|open":
+        return "/Users/ada/code";
+      case "survey_folders":
+        return surveyMade(args.parent, args.filter);
       case "working_status":
         return { ...(data.status as object), bisect };
       case "unity_info":
