@@ -48,6 +48,7 @@ const launchPath = vi.fn(() => Promise.resolve<string | null>(null));
 // The backend resolves a subfolder to its repository's root.
 const cancelClone = vi.fn();
 const cloneRepo = () => ({ done: new Promise<string>(() => {}), cancel: cancelClone });
+const pickNewRepoFolder = vi.fn(() => Promise.resolve<string | null>(null));
 const repoRoot = (path: string) => Promise.resolve(path.replace(/\/src$/, ""));
 vi.mock("./api", async () => ({
   ...(await import("./test/liveApi")).liveApi,
@@ -55,6 +56,9 @@ vi.mock("./api", async () => ({
   cloneRepo,
   launchPath,
   openRepo,
+  homeFolder: () => Promise.resolve("/home"),
+  pickNewRepoFolder,
+  pickRepoFolder: () => Promise.resolve("/code/b/src"),
   repoRoot,
   trackedFiles: () => Promise.resolve({ files: [], truncated: false }),
   workingStatus: () => Promise.resolve(clean),
@@ -65,7 +69,15 @@ vi.mock("./api", async () => ({
   forgeAccount: () => Promise.resolve({ kind: "none" }),
   gitlabHosts: () => Promise.resolve([]),
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
+type MenuListener = (e: { payload: string }) => void;
+const menuListeners = new Set<MenuListener>();
+const menu = (payload: string) => act(async () => [...menuListeners].forEach((run) => run({ payload })));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, run: MenuListener) => {
+    if (name === "menu") menuListeners.add(run);
+    return Promise.resolve(() => menuListeners.delete(run));
+  },
+}));
 vi.mock("./components/UpdateBanner", () => ({ UpdateBanner: () => null }));
 const { default: App } = await import("./App");
 const { RepoTab } = await import("./RepoTab");
@@ -165,6 +177,26 @@ describe("App folders", () => {
     await user.type(await screen.findByRole("combobox"), "show all folders{Enter}");
     await waitFor(async () => expect(await tab("Folders")).toHaveAttribute("aria-selected", "true"));
     expect(screen.getAllByRole("tab")).toHaveLength(3);
+  });
+
+  it("take the Mac menu's commands to open, create and clone", async () => {
+    localStorage.setItem("nachogit.openTabs", JSON.stringify({ paths: ["/code/b"], active: 1, folders: 1 }));
+    render(<App />);
+    expect(await tab("Folders")).toHaveAttribute("aria-selected", "true");
+    await menu("open-repository");
+    // The folder picked is inside the repository that's open already.
+    expect(await tab("b")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+    await userEvent.click(await tab("Folders"));
+    await menu("new-repository");
+    expect(await tab("New tab")).toHaveAttribute("aria-selected", "true");
+    expect(pickNewRepoFolder).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(await tab("Folders"));
+    await menu("clone-repository");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/clone/i);
+    expect(screen.getAllByRole("tab")).toHaveLength(4);
   });
 
   it("are there again next time, where they were", async () => {

@@ -315,6 +315,7 @@ function App() {
                 key={t.id}
                 active={t.id === activeId}
                 onOpen={(path) => route(t.id, { kind: "open", path }, false)}
+                onAsk={(about) => route(t.id, { kind: "ask", about }, false)}
               />
             ) : (
               <RepoTab

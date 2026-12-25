@@ -49,7 +49,7 @@ describe("FoldersTab", () => {
   it("asks for a folder first, and remembers it", async () => {
     localStorage.clear();
     pickParentFolder.mockResolvedValue("/code");
-    render(<FoldersTab active onOpen={() => {}} />);
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     expect(surveyFolders).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Choose a folder" }));
     expect(await row("lib")).toBeVisible();
@@ -58,7 +58,7 @@ describe("FoldersTab", () => {
   });
 
   it("says what each folder has going on and why it can or can't go", async () => {
-    render(<FoldersTab active onOpen={() => {}} />);
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     const app = within(await row("app"));
     expect(app.getByText("Has work")).toBeVisible();
     expect(app.getByText("3 uncommitted changes")).toBeVisible();
@@ -77,23 +77,23 @@ describe("FoldersTab", () => {
 
   it("opens a folder", async () => {
     const onOpen = vi.fn();
-    render(<FoldersTab active onOpen={onOpen} />);
+    render(<FoldersTab active onOpen={onOpen} onAsk={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "app-side" }));
     expect(onOpen).toHaveBeenCalledWith("/code/app-side");
   });
 
   it("looks again when it's shown again, but not while it's hidden", async () => {
-    const { rerender } = render(<FoldersTab active={false} onOpen={() => {}} />);
+    const { rerender } = render(<FoldersTab active={false} onOpen={() => {}} onAsk={() => {}} />);
     expect(surveyFolders).not.toHaveBeenCalled();
-    rerender(<FoldersTab active onOpen={() => {}} />);
+    rerender(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await row("lib");
-    rerender(<FoldersTab active={false} onOpen={() => {}} />);
-    rerender(<FoldersTab active onOpen={() => {}} />);
+    rerender(<FoldersTab active={false} onOpen={() => {}} onAsk={() => {}} />);
+    rerender(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await waitFor(() => expect(surveyFolders).toHaveBeenCalledTimes(2));
   });
 
   it("filters once typing stops, and shows only the newest answer", async () => {
-    render(<FoldersTab active onOpen={() => {}} />);
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await row("lib");
     let late: (found: FolderSurvey) => void = () => {};
     surveyFolders.mockImplementation((_parent, filter) =>
@@ -110,7 +110,7 @@ describe("FoldersTab", () => {
   });
 
   it("clears what it showed when it can't look any more", async () => {
-    render(<FoldersTab active onOpen={() => {}} />);
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await row("lib");
     surveyFolders.mockRejectedValue("couldn't look in /code");
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -123,7 +123,7 @@ describe("FoldersTab", () => {
       done: path === "/code/lib" ? Promise.reject("no access") : Promise.resolve(),
       cancel: () => {},
     }));
-    render(<FoldersTab active onOpen={() => {}} />);
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await row("lib");
     await userEvent.click(screen.getByRole("button", { name: "Fetch all" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't fetch lib. What's shown for it may be");
@@ -131,10 +131,31 @@ describe("FoldersTab", () => {
     expect(surveyFolders).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't blame another folder's repositories for a fetch that failed", async () => {
+    let fail: (why: string) => void = () => {};
+    fetchInBackground.mockImplementation((path) => ({
+      done: path === "/code/lib" ? new Promise((_, reject) => (fail = reject)) : Promise.resolve(),
+      cancel: () => {},
+    }));
+    render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
+    await row("lib");
+    await userEvent.click(screen.getByRole("button", { name: "Fetch all" }));
+    pickParentFolder.mockResolvedValue("/other");
+    await userEvent.click(screen.getByTitle("Look in another folder"));
+    await waitFor(() => expect(surveyFolders).toHaveBeenLastCalledWith("/other", ""));
+    await act(async () => fail("no access"));
+    expect(await screen.findByRole("button", { name: "Fetch all" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    pickParentFolder.mockResolvedValue("/code");
+    await userEvent.click(screen.getByTitle("Look in another folder"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't fetch lib");
+  });
+
   it("stops fetching when it's closed", async () => {
     const cancel = vi.fn();
     fetchInBackground.mockImplementation(() => ({ done: new Promise(() => {}), cancel: () => cancel() }));
-    const { unmount } = render(<FoldersTab active onOpen={() => {}} />);
+    const { unmount } = render(<FoldersTab active onOpen={() => {}} onAsk={() => {}} />);
     await row("lib");
     await userEvent.click(screen.getByRole("button", { name: "Fetch all" }));
     expect(screen.getByRole("button", { name: "Fetching 0 of 2…" })).toBeDisabled();

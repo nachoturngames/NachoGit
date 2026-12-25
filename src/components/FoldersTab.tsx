@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchInBackground, pickParentFolder, pickRepoFolder, surveyFolders } from "../api";
+import { fetchInBackground, pickParentFolder, pickRepoFolder, repoRoot, surveyFolders } from "../api";
 import { arrange, eachOf, savedPlace, savePlace, toFetch, VERDICTS, type FoldersPlace } from "../lib/folders";
 import { fullDate, relativeTime, shortId } from "../lib/format";
 import { folderName } from "../lib/worktree";
@@ -12,6 +12,8 @@ interface Props {
   active: boolean;
   /** Opens a repository in a tab of its own. */
   onOpen: (path: string) => void;
+  /** Opens a tab that asks what repository to create or clone. */
+  onAsk: (about: "create" | "clone") => void;
 }
 
 /** How many repositories to fetch at once. */
@@ -20,14 +22,18 @@ const FETCHES = 4;
 const TYPING = 300;
 
 /** Every repository and worktree in a folder: what each has going on, and whether deleting it would lose anything. */
-export function FoldersTab({ active, onOpen }: Props) {
+export function FoldersTab({ active, onOpen, onAsk }: Props) {
   const [place, setPlace] = useState<FoldersPlace>(savedPlace);
   const [typed, setTyped] = useState(place.filter);
   const [survey, setSurvey] = useState<FolderSurvey | null>(null);
   const [looking, setLooking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fetching, setFetching] = useState<{ done: number; total: number } | null>(null);
-  const [unfetched, setUnfetched] = useState<{ name: string; why: string }[]>([]);
+  const [failures, setFailures] = useState<{ parent: string | null; list: { name: string; why: string }[] } | null>(
+    null,
+  );
+  // Another folder may have been picked while those of the last one were fetched.
+  const unfetched = failures?.parent === place.parent ? failures.list : [];
 
   const change = useCallback((next: FoldersPlace) => {
     setPlace(next);
@@ -70,7 +76,6 @@ export function FoldersTab({ active, onOpen }: Props) {
     const parent = await pickParentFolder();
     if (!parent) return;
     setSurvey(null);
-    setUnfetched([]);
     change({ parent, filter: typed });
   }
 
@@ -88,8 +93,9 @@ export function FoldersTab({ active, onOpen }: Props) {
 
   async function fetchAll() {
     const paths = toFetch(survey?.folders ?? []);
+    const { parent } = place;
     const failed: { name: string; why: string }[] = [];
-    setUnfetched([]);
+    setFailures(null);
     setFetching({ done: 0, total: paths.length });
     await eachOf(paths, FETCHES, async (path) => {
       if (closed.current) return;
@@ -106,15 +112,23 @@ export function FoldersTab({ active, onOpen }: Props) {
     });
     if (closed.current) return;
     setFetching(null);
-    setUnfetched(failed);
+    setFailures({ parent, list: failed });
     await look(latest.current);
   }
   // As it is once a fetch that began earlier is over.
   const latest = useRef(place);
   latest.current = place;
 
+  async function openPicked() {
+    const path = await pickRepoFolder();
+    // Tabs hold repository roots, so a subfolder finds its repository's tab.
+    if (path) onOpen(await repoRoot(path).catch(() => path));
+  }
+
   useMenuCommands(active, {
-    "open-repository": () => void pickRepoFolder().then((path) => path && onOpen(path)),
+    "new-repository": () => onAsk("create"),
+    "open-repository": () => void openPicked(),
+    "clone-repository": () => onAsk("clone"),
   });
 
   const { rows, plain } = arrange(survey?.folders ?? []);

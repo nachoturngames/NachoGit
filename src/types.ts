@@ -755,7 +755,12 @@ export interface SparseInfo {
 }
 
 /** What a tab is asked to show: a repository to open, one to clone and open, or every folder in another. */
-export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob } | { kind: "folders" };
+export type TabTarget =
+  | { kind: "open"; path: string }
+  | { kind: "clone"; job: CloneJob }
+  | { kind: "folders" }
+  /** An empty tab that starts by asking what to create or clone. */
+  | { kind: "ask"; about: "create" | "clone" };
 
 // Mirrors src-tauri/src/git/undo.rs.
 

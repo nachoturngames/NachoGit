@@ -5,7 +5,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
@@ -13,7 +14,7 @@ use std::time::UNIX_EPOCH;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use super::cli::{self, Access};
+use super::cli;
 use super::merge;
 use super::submodule;
 use super::worktree::{self, WorktreeInfo};
@@ -207,7 +208,11 @@ fn look(path: &Path) -> Seen {
     };
     // Asked of the folder itself: git would also find a repository around it.
     let bare = is_bare(path);
-    if !bare && fs::symlink_metadata(path.join(".git")).is_err() {
+    if !bare && let Err(e) = fs::symlink_metadata(path.join(".git")) {
+        if e.kind() != ErrorKind::NotFound {
+            folder.kind = Kind::Broken;
+            folder.reasons.push(format!("Couldn't look in it: {e}"));
+        }
         return Seen {
             folder,
             worktrees: Vec::new(),
@@ -353,9 +358,15 @@ fn inspect(
                 some_of(&hidden)
             ));
         }
-        if submodule::list(path)?
-            .iter()
-            .any(|s| s.checked_out.is_some())
+        // One that was removed or deinitialized leaves its repository behind.
+        let kept = match fs::read_dir(git_dir.join("modules")) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        };
+        if kept
+            || submodule::list(path)?
+                .iter()
+                .any(|s| s.checked_out.is_some())
         {
             why.check("Has submodules, which may have work of their own".to_owned());
         }
@@ -428,7 +439,7 @@ fn inspect_repository(path: &Path, bare: bool, folder: &mut Folder, why: &mut Wh
     }
     if mains.is_empty() {
         if head.is_some() || !unmerged.is_empty() {
-            why.check("No remote has a main branch to compare with".to_owned());
+            why.check("No remote's main branch is known, to compare with".to_owned());
         }
     } else {
         if !unmerged.is_empty() {
@@ -458,17 +469,12 @@ fn inspect_repository(path: &Path, bare: bool, folder: &mut Folder, why: &mut Wh
     Ok(())
 }
 
-/// The branch each remote calls its main one, such as `origin/main`.
+/// The branch each remote calls its main one, such as `origin/main`. Not
+/// guessed when there's no record of it: `main` may be nobody's main branch.
 fn main_branches(path: &Path) -> Result<Vec<String>> {
     let format = "--format=%(symref:short)";
     let mut mains = lines(path, &["for-each-ref", format, "refs/remotes/*/HEAD"])?;
     mains.retain(|m| !m.is_empty());
-    if mains.is_empty() {
-        // Only a clone records it.
-        let format = "--format=%(refname:short)";
-        let usual = ["refs/remotes/origin/main", "refs/remotes/origin/master"];
-        mains = lines(path, &["for-each-ref", format, usual[0], usual[1]])?;
-    }
     // origin's first, for the text.
     mains.sort_by_key(|m| !m.starts_with("origin/"));
     Ok(mains)
@@ -498,12 +504,18 @@ fn branches_outside(path: &Path, mains: &[String]) -> Result<Vec<String>> {
 /// Whether a remote is a folder rather than a server. What's pushed there may
 /// go with the next folder deleted.
 fn has_local_remote(path: &Path) -> Result<bool> {
-    let args = ["config", "--get-regexp", r"^remote\..*\.url$"];
-    let out = cli::run(path, Access::Read, &args, None, &[1])?;
-    Ok(String::from_utf8_lossy(&out)
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .any(|(_, url)| is_local(url)))
+    for remote in lines(path, &["remote"])? {
+        // As git uses them, after any `insteadOf`. Pushing can go elsewhere.
+        for args in [
+            &["remote", "get-url", "--all", &remote][..],
+            &["remote", "get-url", "--push", "--all", &remote],
+        ] {
+            if lines(path, args)?.iter().any(|url| is_local(url)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn is_local(url: &str) -> bool {
@@ -587,10 +599,15 @@ fn hidden_changes(path: &Path) -> Result<Vec<String>> {
         .filter(|(tag, file)| {
             // `S` is also what a sparse checkout leaves out, which isn't there.
             tag.starts_with(|c: char| c.is_ascii_lowercase())
-                || (*tag == "S" && path.join(file).exists())
+                || (*tag == "S" && !is_missing(&path.join(file)))
         })
         .map(|(_, file)| file.to_owned())
         .collect())
+}
+
+/// Whether nothing is there, not even a symlink that leads nowhere.
+fn is_missing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
 }
 
 /// Ignored files are the ones git deletes without a word, so says which look
@@ -616,7 +633,7 @@ fn inspect_ignored(path: &Path, ignored: &[String], worktrees: &[WorktreeInfo], 
         if REBUILT.contains(&name_of(&folder).to_lowercase().as_str()) {
             continue;
         }
-        if folder.join(".git").exists() {
+        if folder.join(".git").exists() || is_bare(&folder) {
             // This repository's own worktrees are counted apart.
             if !worktrees.iter().any(|w| real(w) == folder) {
                 repositories.push(shown(&folder));
@@ -638,10 +655,11 @@ fn inspect_ignored(path: &Path, ignored: &[String], worktrees: &[WorktreeInfo], 
                 continue;
             };
             let file = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                folders.push(file);
-            } else if matters(&name_of(&file)) {
-                kept.push(shown(&file));
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(file),
+                Ok(_) if matters(&name_of(&file)) => kept.push(shown(&file)),
+                Ok(_) => {}
+                Err(_) => unread = true,
             }
         }
     }
@@ -731,8 +749,9 @@ fn reflog_time(line: &str) -> Option<i64> {
 /// `.git` file says.
 fn broken_link(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path.join(".git")).ok()?;
-    let target = Path::new(text.trim().strip_prefix("gitdir:")?.trim());
-    if path.join(target).exists() {
+    // From the folder the file is in, when it's relative.
+    let target = without_dots(&path.join(text.trim().strip_prefix("gitdir:")?.trim()));
+    if target.exists() {
         return None;
     }
     // `<repository>/.git/worktrees/<name>`
@@ -740,12 +759,26 @@ fn broken_link(path: &Path) -> Option<String> {
         .ancestors()
         .find(|p| p.file_name().is_some_and(|n| n == ".git"))
         .and_then(Path::parent)
-        .unwrap_or(target);
+        .unwrap_or(&target);
     Some(if repository.exists() {
         format!("{} no longer knows it", name_of(repository))
     } else {
         format!("Its repository, {}, is gone", repository.display())
     })
+}
+
+/// Works out each `..` by name alone, as what it leads to may be gone.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
 }
 
 /// A repository that was moved or renamed still knows its worktrees, though
@@ -1085,6 +1118,115 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_repository_in_an_ignored_folder() {
+        let dir = parent("ignored-bare");
+        let repo = cloned(&dir, "repo");
+        commit(&repo, ".gitignore", "backups/\n", "ignore", 2_000);
+        push(&repo, "main");
+        fs::create_dir(repo.join("backups")).unwrap();
+        assert_eq!(one(&dir, "repo").verdict, Verdict::Safe);
+        git(
+            &repo.join("backups"),
+            &["init", "-q", "--bare", "archive.git"],
+        );
+        let found = one(&dir, "repo");
+        assert_eq!(found.verdict, Verdict::Check);
+        assert!(found.reasons[0].starts_with("Has another repository in it: backups"));
+        assert!(found.reasons[0].ends_with("archive.git"));
+    }
+
+    #[test]
+    fn a_submodule_that_is_no_longer_checked_out() {
+        let dir = parent("submodule");
+        let repo = cloned(&dir, "repo");
+        let library = bare_remote("folders-submodule-library");
+        let seed = dir.join("seed");
+        git(&dir, &["init", "-q", "seed"]);
+        commit(&seed, "a.txt", "1", "first", 1_000);
+        git(
+            &seed,
+            &["push", "-q", library.to_str().unwrap(), "HEAD:main"],
+        );
+        let allow = "protocol.file.allow=always";
+        let url = library.to_str().unwrap();
+        git(
+            &repo,
+            &[
+                "-c",
+                allow,
+                "submodule",
+                "add",
+                "-q",
+                "-b",
+                "main",
+                url,
+                "lib",
+            ],
+        );
+        git(&repo, &["commit", "-q", "-m", "add lib"]);
+        push(&repo, "main");
+        let expected = ["Has submodules, which may have work of their own"];
+        assert_eq!(one(&dir, "repo").reasons, expected);
+
+        // Its commits stay in `.git/modules`.
+        git(&repo, &["submodule", "deinit", "-q", "-f", "lib"]);
+        assert_eq!(one(&dir, "repo").reasons, expected);
+        fs::remove_dir_all(repo.join(".git/modules")).unwrap();
+        assert_eq!(one(&dir, "repo").verdict, Verdict::Safe);
+    }
+
+    #[test]
+    fn a_main_branch_is_not_guessed() {
+        let dir = parent("no-main");
+        let repo = cloned(&dir, "repo");
+        git(&repo, &["remote", "set-head", "origin", "--delete"]);
+        let found = one(&dir, "repo");
+        assert_eq!(found.verdict, Verdict::Check);
+        assert_eq!(
+            found.reasons,
+            ["No remote's main branch is known, to compare with"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_looked_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = parent("unreadable");
+        let shut = dir.join("shut");
+        fs::create_dir(&shut).unwrap();
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root can look in anyway.
+        let locked = fs::read_dir(&shut).is_err();
+        let found = one(&dir, "shut");
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+        if locked {
+            assert_eq!((found.kind, found.verdict), (Kind::Broken, Verdict::Check));
+            assert!(found.reasons[0].starts_with("Couldn't look in it"));
+        }
+        assert_eq!(one(&dir, "shut").kind, Kind::Plain);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_overlooked_symlink_that_leads_nowhere() {
+        let dir = parent("hidden-link");
+        let repo = cloned(&dir, "repo");
+        let link = repo.join("link");
+        std::os::unix::fs::symlink("nowhere", &link).unwrap();
+        git(&repo, &["add", "link"]);
+        git(&repo, &["commit", "-q", "-m", "link"]);
+        push(&repo, "main");
+        git(&repo, &["update-index", "--skip-worktree", "link"]);
+        fs::remove_file(&link).unwrap();
+        // As a sparse checkout has it.
+        assert_eq!(one(&dir, "repo").verdict, Verdict::Safe);
+        std::os::unix::fs::symlink("elsewhere", &link).unwrap();
+        let found = one(&dir, "repo");
+        assert_eq!((found.verdict, found.changes), (Verdict::Check, 0));
+    }
+
+    #[test]
     fn edits_git_was_told_to_overlook() {
         let dir = parent("hidden");
         let repo = cloned(&dir, "repo");
@@ -1127,6 +1269,19 @@ mod tests {
         git(&repo, &["remote", "set-url", "origin", "../empty"]);
         let found = one(&dir, "repo");
         assert_eq!(found.reasons, ["Its remote is a folder on this computer"]);
+
+        // Nor when that's only where its address leads, or where it pushes.
+        let expected = ["Its remote is a folder on this computer"];
+        git(&repo, &["remote", "set-url", "origin", "mirror:repo.git"]);
+        assert_eq!(one(&dir, "repo").verdict, Verdict::Safe);
+        git(&repo, &["config", "url./backups/.insteadOf", "mirror:"]);
+        assert_eq!(one(&dir, "repo").reasons, expected);
+        git(&repo, &["config", "--unset", "url./backups/.insteadOf"]);
+        git(
+            &repo,
+            &["remote", "set-url", "--push", "origin", "../empty"],
+        );
+        assert_eq!(one(&dir, "repo").reasons, expected);
 
         git(&dir, &["init", "-q", "--bare", "bare.git"]);
         let found = one(&dir, "bare.git");
@@ -1179,6 +1334,23 @@ mod tests {
         // What it says to do works.
         git(&dir.join("after"), &["worktree", "repair"]);
         assert_eq!(one(&dir, "tree").verdict, Verdict::Safe);
+    }
+
+    #[test]
+    fn a_relative_link_is_from_the_worktree() {
+        let dir = parent("relative");
+        cloned(&dir, "repo");
+        let tree = dir.join("tree");
+        fs::create_dir(&tree).unwrap();
+        let link = |to: &str| fs::write(tree.join(".git"), format!("gitdir: {to}\n")).unwrap();
+        link("../repo/.git/worktrees/tree");
+        assert_eq!(one(&dir, "tree").reasons, ["repo no longer knows it"]);
+        link("../moved/.git/worktrees/tree");
+        let gone = dir.join("moved").display().to_string();
+        assert_eq!(
+            one(&dir, "tree").reasons,
+            [format!("Its repository, {gone}, is gone")]
+        );
     }
 
     #[test]
