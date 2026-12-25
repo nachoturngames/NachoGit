@@ -115,6 +115,8 @@ export interface CommandContext {
   openPath: (path: string) => void;
   clone: () => void;
   create: () => void;
+  /** Shows every repository in a folder. */
+  folders: () => void;
   /** Opens the settings, at an account if one is given. */
   settings: (page?: AccountPage) => void;
   checkout: (ref: RefInfo) => void;
@@ -447,6 +449,13 @@ export function buildCommands(ctx: CommandContext): PaletteCommand[] {
     { key: "open", kind: "command", label: "Open a repository…", run: ctx.open },
     { key: "clone", kind: "command", label: "Clone a repository…", run: ctx.clone },
     { key: "create", kind: "command", label: "Create a repository…", run: ctx.create },
+    {
+      key: "folders",
+      kind: "command",
+      label: "Show all folders",
+      terms: ["Folders", "Worktree dashboard", "Repositories", "Safe to delete"],
+      run: ctx.folders,
+    },
     {
       key: "settings",
       kind: "command",

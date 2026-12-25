@@ -23,6 +23,7 @@ import type {
   EngineProject,
   FileDiff,
   FileHistory,
+  FolderSurvey,
   FileLock,
   ForgeKind,
   GitLabHost,
@@ -126,6 +127,12 @@ export function launchPath(): Promise<string | null> {
 /** Shows a folder picker. Resolves to null if the user cancels. */
 export async function pickRepoFolder(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: "Open a Git repository" });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** Shows a folder picker for the folder repositories are kept in. Resolves to null if the user cancels. */
+export async function pickParentFolder(): Promise<string | null> {
+  const picked = await open({ directory: true, multiple: false, title: "Choose the folder your repositories are in" });
   return typeof picked === "string" ? picked : null;
 }
 
@@ -241,6 +248,14 @@ export function unlockWorktree(path: string, worktree: string): Promise<void> {
 /** Re-reads the worktree list, which another tab may have changed. */
 export function listWorktrees(path: string): Promise<WorktreeInfo[]> {
   return invoke("list_worktrees", { path });
+}
+
+/**
+ * What each folder in `parent` is and has going on. `filter` is part of a name, or with `*` for any
+ * characters, a whole one; blank is every folder.
+ */
+export function surveyFolders(parent: string, filter: string): Promise<FolderSurvey> {
+  return invoke("survey_folders", { parent, filter });
 }
 
 /** Forgets worktrees whose folders are gone. */

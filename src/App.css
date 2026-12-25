@@ -3157,6 +3157,210 @@ kbd {
   font-weight: 600;
 }
 
+/* ---------- Folders ---------- */
+
+.folders {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.folders[hidden] {
+  display: none;
+}
+
+.folders-empty {
+  align-items: center;
+  gap: 14px;
+  padding: 15vh 24px 0;
+  text-align: center;
+}
+
+.folders-empty :is(h1, p) {
+  margin: 0;
+}
+
+.folders-empty h1 {
+  font-size: 22px;
+}
+
+.folders-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--toolbar);
+}
+
+.folders-parent {
+  display: flex;
+  align-items: center;
+  flex-shrink: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folders-parent span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folders-filter {
+  width: 210px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.folders-totals {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.folders-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.folders-list table {
+  width: 100%;
+  min-width: 760px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.folders-list :is(th, td) {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--divider);
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.folders-list .folders-name {
+  width: 23%;
+}
+
+.folders-list .folders-branch {
+  width: 21%;
+}
+
+.folders-list .folders-when {
+  width: 116px;
+}
+
+.folders-list th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.folders-list tbody tr:hover {
+  background: var(--hover-faint);
+}
+
+.folders-list .number {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.folders-list td.nested {
+  padding-left: 32px;
+}
+
+.folders-open {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  border: none;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nested .folders-open {
+  font-weight: 400;
+}
+
+.folders-open:hover {
+  text-decoration: underline;
+}
+
+.folders-status {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.folders-status > * {
+  flex: none;
+  font-size: 12px;
+}
+
+.folders-status > .folders-why {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folders-note {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.folders-note.error {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.folders-note summary {
+  cursor: pointer;
+}
+
+.verdict {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.verdict.safe {
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+
+.verdict.check {
+  background: var(--mod-tint);
+  color: var(--mod);
+}
+
+.verdict.work {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
 /* ---------- File history and blame ---------- */
 
 /* A quiet header button, sized like the Graph button beside it. */

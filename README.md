@@ -39,6 +39,7 @@ To show how CI went on your commits, and to list and create pull requests, Nacho
 - Interactive rebase and merge conflict resolution, all in the GUI
 - GitHub and GitLab integration: CI status on commits, and pull requests to review and merge
 - Made for game projects too: Git LFS with file locking, and Unity scenes merged with Unity's own tool
+- Every repository and worktree in a folder at a glance, with which are safe to delete
 - Terminals in the app, and saved commands to run dev servers next to the branch they're on
 
 ## Roadmap

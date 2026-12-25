@@ -1,9 +1,11 @@
 const KEY = "nachogit.openTabs";
 
-/** The repositories open in tabs when NachoGit last ran, and which was on screen. */
+/** The repositories open in tabs when NachoGit last ran, and which tab was on screen, counting the Folders tab. */
 export interface SavedTabs {
   paths: string[];
   active: number;
+  /** Where the Folders tab was among them, if it was open. */
+  folders?: number;
 }
 
 export function savedTabs(): SavedTabs {
@@ -12,7 +14,10 @@ export function savedTabs(): SavedTabs {
     if (parsed && typeof parsed === "object" && "paths" in parsed && Array.isArray(parsed.paths)) {
       const paths = parsed.paths.filter((p): p is string => typeof p === "string");
       const active = "active" in parsed && typeof parsed.active === "number" ? parsed.active : 0;
-      return { paths, active: Math.min(Math.max(0, active), Math.max(0, paths.length - 1)) };
+      const within = (n: number, last: number) => Math.min(Math.max(0, n), Math.max(0, last));
+      if ("folders" in parsed && typeof parsed.folders === "number")
+        return { paths, active: within(active, paths.length), folders: within(parsed.folders, paths.length) };
+      return { paths, active: within(active, paths.length - 1) };
     }
   } catch {
     // Unreadable: start fresh.

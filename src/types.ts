@@ -60,6 +60,38 @@ export interface RemoteInfo {
   pushUrl: string | null;
 }
 
+/** Whether deleting a folder would lose anything: no, maybe or yes. */
+export type FolderVerdict = "safe" | "check" | "work";
+
+/** Mirrors `Folder` in src-tauri/src/git/folders.rs. */
+export interface Folder {
+  path: string;
+  name: string;
+  /** A broken one has a `.git` that git can't use; a plain one has none. */
+  kind: "repository" | "worktree" | "broken" | "plain";
+  /** For a worktree, the path of its repository's main folder. */
+  main: string | null;
+  /** The branch checked out; null when detached. */
+  branch: string | null;
+  /** The commit checked out; null before the first one. */
+  head: string | null;
+  changes: number;
+  /** Commits no remote has, on any branch of a repository or on what a worktree has checked out. */
+  unpushed: number;
+  /** In seconds. */
+  lastActivity: number | null;
+  /** Means nothing for a plain folder. */
+  verdict: FolderVerdict;
+  /** Why, the most serious first. */
+  reasons: string[];
+}
+
+export interface FolderSurvey {
+  /** The folder looked in. */
+  parent: string;
+  folders: Folder[];
+}
+
 /** Mirrors `WorktreeInfo` in src-tauri/src/git/worktree.rs. */
 export interface WorktreeInfo {
   /** Absolute path of the worktree's folder, as git records it. */
@@ -722,8 +754,8 @@ export interface SparseInfo {
   patterns: string[];
 }
 
-/** What a tab is asked to show: a repository to open, or one to clone and open. */
-export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob };
+/** What a tab is asked to show: a repository to open, one to clone and open, or every folder in another. */
+export type TabTarget = { kind: "open"; path: string } | { kind: "clone"; job: CloneJob } | { kind: "folders" };
 
 // Mirrors src-tauri/src/git/undo.rs.
 

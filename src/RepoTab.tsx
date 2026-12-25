@@ -915,6 +915,10 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
     if (path) void openPath(path);
   }
 
+  function showFolders() {
+    route({ kind: "folders" }, !repo && !cloning && !opening);
+  }
+
   /** Asks for a folder, says what will happen, and starts a repository in it. */
   async function newRepo() {
     setMenu(null);
@@ -2974,6 +2978,7 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
         openPath: (p) => void openPath(p),
         clone: () => openCloneDialog(),
         create: () => void newRepo(),
+        folders: showFolders,
         settings: openSettings,
         checkout: checkoutRef,
         autoFetch: autoFetchEvery,
@@ -3400,6 +3405,9 @@ export function RepoTab({ initial, active, route, onInfo }: RepoTabProps) {
                   </button>
                   <button className="secondary" onClick={() => void newRepo()} disabled={opening !== null}>
                     Create a repository
+                  </button>
+                  <button className="secondary" onClick={showFolders} disabled={opening !== null}>
+                    See all folders
                   </button>
                 </div>
                 {recent.length > 0 && (

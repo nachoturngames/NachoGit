@@ -11,6 +11,7 @@ pub mod create;
 pub mod diff;
 pub mod engines;
 pub mod files;
+pub mod folders;
 pub mod graph;
 pub mod history;
 pub mod identity;

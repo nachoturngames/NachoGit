@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RepoSnapshot, WorkingStatus } from "./types";
+import type { Folder, RepoSnapshot, WorkingStatus } from "./types";
 
 const snapshot = (path: string): RepoSnapshot => ({
   path,
@@ -29,6 +29,20 @@ const clean: WorkingStatus = {
   operation: null,
 };
 
+const surveyed: Folder = {
+  path: "/code/a",
+  name: "a",
+  kind: "repository",
+  main: null,
+  branch: "main",
+  head: null,
+  changes: 0,
+  unpushed: 0,
+  lastActivity: null,
+  verdict: "safe",
+  reasons: [],
+};
+
 const openRepo = vi.fn((path: string) => Promise.resolve(snapshot(path)));
 const launchPath = vi.fn(() => Promise.resolve<string | null>(null));
 // The backend resolves a subfolder to its repository's root.
@@ -47,6 +61,7 @@ vi.mock("./api", async () => ({
   listWorktrees: () => Promise.resolve([]),
   listSubmodules: () => Promise.resolve([]),
   logError: vi.fn(),
+  surveyFolders: () => Promise.resolve({ parent: "/code", folders: [surveyed] }),
   forgeAccount: () => Promise.resolve({ kind: "none" }),
   gitlabHosts: () => Promise.resolve([]),
 }));
@@ -122,6 +137,48 @@ describe("App tabs", () => {
     expect(cancelClone).not.toHaveBeenCalled();
     unmount();
     await waitFor(() => expect(cancelClone).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("App folders", () => {
+  beforeEach(() => localStorage.setItem("nachogit.folders", JSON.stringify({ parent: "/code", filter: "" })));
+
+  it("shows them in place of an empty tab, once, and opens one beside them", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("nachogit.openTabs", JSON.stringify({ paths: ["/code/b"], active: 0 }));
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "New tab" }));
+    await tab("New tab");
+    const shown = await screen.findAllByRole("button", { name: "See all folders" });
+    await user.click(shown[shown.length - 1]);
+    expect(await tab("Folders")).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "New tab" })).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: "a" }));
+    expect(await tab("a")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+
+    // From a repository's tab, it's back to the one there is.
+    Element.prototype.scrollIntoView = () => {};
+    await waitFor(() => expect(screen.queryByText(/^Opening/)).toBeNull());
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox"), "show all folders{Enter}");
+    await waitFor(async () => expect(await tab("Folders")).toHaveAttribute("aria-selected", "true"));
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+  });
+
+  it("are there again next time, where they were", async () => {
+    localStorage.setItem("nachogit.openTabs", JSON.stringify({ paths: ["/code/b", "/code/c"], active: 1, folders: 1 }));
+    render(<App />);
+    expect(await tab("Folders")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["b", "Folders", "c"]);
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("nachogit.openTabs") ?? "{}")).toEqual({
+        paths: ["/code/b", "/code/c"],
+        active: 1,
+        folders: 1,
+      }),
+    );
   });
 });
 

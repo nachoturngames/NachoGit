@@ -92,7 +92,7 @@ fn parse(out: &[u8], here: &Path) -> Vec<WorktreeInfo> {
 }
 
 /// `path` with symlinks resolved, or as given if it can't be (a missing folder).
-fn canonical(path: &Path) -> PathBuf {
+pub(super) fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
 

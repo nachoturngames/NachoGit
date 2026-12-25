@@ -9,6 +9,13 @@ describe("saved tabs", () => {
     expect(savedTabs()).toEqual({ paths: ["/a", "/b"], active: 1 });
   });
 
+  it("keeps the Folders tab's place, even as the only one", () => {
+    saveTabs({ paths: ["/a"], active: 1, folders: 1 });
+    expect(savedTabs()).toEqual({ paths: ["/a"], active: 1, folders: 1 });
+    saveTabs({ paths: [], active: 5, folders: 5 });
+    expect(savedTabs()).toEqual({ paths: [], active: 0, folders: 0 });
+  });
+
   it("starts empty when nothing or nonsense was saved", () => {
     expect(savedTabs()).toEqual({ paths: [], active: 0 });
     localStorage.setItem("nachogit.openTabs", "{not json");
